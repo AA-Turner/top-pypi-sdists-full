@@ -1,6 +1,6 @@
-Metadata-Version: 1.2
+Metadata-Version: 2.1
 Name: vobject
-Version: 0.9.9
+Version: 0.9.10
 Summary: A full-featured Python package for parsing and creating iCalendar and vCard files
 Home-page: UNKNOWN
 Author: Jeffrey Harris
@@ -8,9 +8,9 @@ Author-email: jeffrey@osafoundation.org
 Maintainer: David Arnold
 Maintainer-email: davida@pobox.com
 License: Apache
+Project-URL: Download, https://github.com/py-vobject/vobject/releases
 Project-URL: Home, http://py-vobject.github.io/
 Project-URL: GitHub, https://github.com/py-vobject/vobject
-Project-URL: Download, https://github.com/py-vobject/vobject/releases
 Project-URL: Issues, https://github.com/py-vobject/vobject/issues
 Description: 
         Description
@@ -23,25 +23,27 @@ Description:
         Requirements
         ------------
         
-        Requires python 2.7 or later, dateutil 2.4.0 or later and six.
+        Requires Python 2.7 or later, with dateutil, pytz, and six.
         
         Recent changes
         --------------
-            - Revert too-strict serialization of timestamp values - broke too many other
-               implementations
+        See the release notes at
         
-        For older changes, see
-           - http://py-vobject.github.io/#release-history or
-           - http://vobject.skyhouseconsulting.com/history.html
+        - https://github.com/py-vobject/vobject/releases
+        
+        For older releases, see
+        
+        - http://py-vobject.github.io/#release-history
 Keywords: vobject,icalendar,vcard,ics,vcs,hcalendar
 Platform: any
 Classifier: Development Status :: 5 - Production/Stable
-Classifier:       Environment :: Console
-Classifier:       Intended Audience :: Developers
-Classifier:       License :: OSI Approved :: Apache Software License
-Classifier:       Natural Language :: English
-Classifier:       Operating System :: OS Independent
-Classifier:       Programming Language :: Python
-Classifier:       Programming Language :: Python :: 2.7
-Classifier:       Programming Language :: Python :: 3
-Classifier:       Topic :: Text Processing
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: Apache Software License
+Classifier: Natural Language :: English
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python
+Classifier: Programming Language :: Python :: 2.7
+Classifier: Programming Language :: Python :: 3
+Classifier: Topic :: Text Processing
+Description-Content-Type: text/x-rst

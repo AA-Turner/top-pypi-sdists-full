@@ -23,18 +23,25 @@ pub(super) fn project_check() -> LoadCheck {
     }
 }
 
-/// `settings` checked as the load `shop` with `sources`, each declaring `on_schema_change`: its `tables` as TOML text, or the message and path.
+/// `settings` checked as the load `shop` with `sources`, each declaring `on_schema_change` and reading its table in `source_tables` or its own name: its `tables` as TOML text, or the message and path.
 pub(super) fn checked(
     settings: &str,
-    (sources, on_schema_change): (ListedSources, Option<&str>),
+    (sources, source_tables): (ListedSources, &[(&str, &str)]),
+    on_schema_change: Option<&str>,
 ) -> Result<String, (String, Vec<String>)> {
     let load = LoadDeclaration {
         name: "shop".to_owned(),
+        depends_on: Vec::new(),
         settings: toml::from_str(settings).expect("settings"),
         sources: sources
             .iter()
             .map(|(name, columns)| FilledSource {
                 name: (*name).to_owned(),
+                table: source_tables
+                    .iter()
+                    .find(|(source, _)| source == name)
+                    .map_or(*name, |(_, table)| table)
+                    .to_owned(),
                 columns: columns
                     .iter()
                     .map(|(column, kind)| ((*column).to_owned(), (*kind).to_owned()))

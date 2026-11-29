@@ -165,7 +165,7 @@ def _creation(
         or max_robots % robots_per_replica
         or max_robots // robots_per_replica > 8
     ):
-        raise ValueError("capacity must align with density and use at most eight H100s")
+        raise ValueError("capacity must align with density and use at most eight replicas")
     if internal_model(model) not in _ACTION_STEPS:
         raise ValueError("unsupported pooled model")
     body = dict(model=model, warm_robots=warm_robots, max_robots=max_robots)

@@ -292,12 +292,12 @@ test("a lemon hanging in a crown is a tap target of its own on a touch screen on
 
 for (const many of [12, 20]) test(`each of ${many} lemons in a tree opened on a short touch screen has its own row on the screen to tap`, () => {
   const lemons = Array.from({length: many}, (_, i) => ({channel: `claude:${i}`, name: `lemon ${i}`, status: "merge"}));
-  const tree = {key: "t", label: "mops", letter: "t", lemons};
+  const tree = {key: "t", label: "billing", letter: "t", lemons};
   const context = {
     W: () => 500, H: () => 269, RH: 18, CW: 9, BG: "#000", TEXT: "#fff", TAG: "#333", STATUS: {}, ASKS: ["merge"],
     view: {treeZ: 1}, hits: [], focus: {digit: "6", key: "t"},
     ctx: {fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}},
-    focused: () => ({b: {digit: "6", group: many === 20 ? "mops" : ""}, t: tree, each: () => tree}),
+    focused: () => ({b: {digit: "6", group: many === 20 ? "billing" : ""}, t: tree, each: () => tree}),
     crownExtent: () => ({left: -4, right: 4, top: -6, bottom: 0}), crownShape: () => ({}),
     drawTree: (b, t, cx, cy) => ({groundY: cy + 18 * context.view.treeZ, fruit: []}),
     fruitHits: () => {}, txtAt: () => {}, mix: c => c,
@@ -323,7 +323,7 @@ test("the browser's back button closes an open tree, then the block, and the pag
   const context = {history, window: {addEventListener: (n, f) => { listeners[n] = f; }}, zoomed: null, focus: null};
   context.goTo = d => { context.zoomed = d; };
   vm.createContext(context);
-  vm.runInContext(page.match(/let leaving = false;[^]*?\n\}\);/)[0] + "\nfunction draw() { inHistory(); }", context);
+  vm.runInContext(page.match(/let leaving = false;[^]*?\n\}\);(?=\nfunction back)/)[0] + "\nfunction draw() { inHistory(); }", context);
   const at = () => [vm.runInContext("zoomed", context), Boolean(vm.runInContext("focus", context)), stack.length];
 
   vm.runInContext('zoomed = "6"; draw(); focus = {digit: "6", key: "t"}; draw()', context);
@@ -334,4 +334,25 @@ test("the browser's back button closes an open tree, then the block, and the pag
   assert.deepEqual(at(), [null, false, 1]);
   vm.runInContext('zoomed = "6"; draw(); zoomed = null; draw()', context);  // a tap back out to the whole grove
   assert.deepEqual(at(), [null, false, 1]);
+});
+
+for (const loaded of [true, false]) test(`a home key return ${loaded ? "to a restored page" : "before its data arrives"} shows the whole grove and keeps the zoom's history entry as a plain one`, () => {
+  const listeners = {}, stack = [null, {grove: "inside"}], store = {"lemonaid-grove-home": "1"}, calls = [];
+  const history = {
+    get state() { return stack[stack.length - 1]; },
+    replaceState: s => { stack[stack.length - 1] = s; },
+    back: () => calls.push("back"),
+  };
+  const sessionStorage = {getItem: k => store[k] ?? null, removeItem: k => { delete store[k]; }};
+  const context = {history, sessionStorage, window: {addEventListener: (n, f) => { listeners[n] = f; }}, DATA: loaded ? {} : null, zoomed: "6", focus: null};
+  context.wholeGrove = () => { context.zoomed = null; calls.push("whole"); };
+  context.draw = () => calls.push("draw");
+  vm.createContext(context);
+  vm.runInContext(page.match(/let leaving = false;[^]*?\n\}\);(?=\nfunction back)/)[0], context);
+  listeners.pageshow();
+  assert.deepEqual(calls, loaded ? ["whole", "draw"] : []);
+  assert.equal(history.state, null);
+  assert.equal(store["lemonaid-grove-home"], undefined);
+  listeners.pageshow();  // an ordinary restore afterwards leaves the grove as it is
+  assert.deepEqual(calls, loaded ? ["whole", "draw"] : []);
 });

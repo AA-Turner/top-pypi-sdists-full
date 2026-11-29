@@ -10,13 +10,21 @@ from re import Match
 
 import black
 from black.const import DEFAULT_LINE_LENGTH
+from black.files import find_pyproject_toml, parse_pyproject_toml
 from black.mode import TargetVersion
 
 PYGMENTS_PY_LANGS = frozenset(("python", "py", "sage", "python3", "py3", "numpy"))
 PYGMENTS_PY_LANGS_RE_FRAGMENT = f"({'|'.join(PYGMENTS_PY_LANGS)})"
+MD_ATTRIBUTES_RE_FRAGMENT = (
+    r"\{[^\S\r\n]*"
+    r"(#[^\s}]+[^\S\r\n]+)?"
+    rf"\.{PYGMENTS_PY_LANGS_RE_FRAGMENT}"
+    r"([^\S\r\n][^}\n]*)?"
+    r"\}"
+)
 MD_RE = re.compile(
     r"(?P<before>^(?P<indent> *)```[^\S\r\n]*"
-    + PYGMENTS_PY_LANGS_RE_FRAGMENT
+    + rf"({PYGMENTS_PY_LANGS_RE_FRAGMENT}|{MD_ATTRIBUTES_RE_FRAGMENT})"
     + r"( .*?)?\n)"
     r"(?P<code>.*?)"
     r"(?P<after>^(?P=indent)```[^\S\r\n]*$)",
@@ -41,6 +49,15 @@ RST_RE = re.compile(
     rf"( *\n)*"
     rf")"
     rf"(?P<code>(^((?P=indent) +.*)?\n)+)",
+    re.MULTILINE,
+)
+RST_CODE_DIRECTIVE_RE = re.compile(
+    rf"^(?P<indent> *)\.\. "
+    rf"(jupyter-execute|{BLOCK_TYPES}|{DOCTEST_TYPES}|"
+    rf"doctest|testoutput|parsed-literal)::.*\n"
+    rf"((?P=indent) +:.*\n)*"
+    rf"( *\n)*"
+    rf"(^((?P=indent) +.*)?\n)+",
     re.MULTILINE,
 )
 RST_LITERAL_BLOCKS_RE = re.compile(
@@ -69,20 +86,20 @@ PYCON_CONTINUATION_RE = re.compile(
 LATEX_RE = re.compile(
     r"(?P<before>^(?P<indent> *)\\begin{minted}(\[.*?\])?{python}\n)"
     r"(?P<code>.*?)"
-    r"(?P<after>^(?P=indent)\\end{minted}\s*$)",
+    r"(?P<after>^ *\\end{minted}\s*$)",
     re.DOTALL | re.MULTILINE,
 )
 LATEX_PYCON_RE = re.compile(
     r"(?P<before>^(?P<indent> *)\\begin{minted}(\[.*?\])?{pycon}\n)"
     r"(?P<code>.*?)"
-    r"(?P<after>^(?P=indent)\\end{minted}\s*$)",
+    r"(?P<after>^ *\\end{minted}\s*$)",
     re.DOTALL | re.MULTILINE,
 )
 PYTHONTEX_LANG = r"(?P<lang>pyblock|pycode|pyconsole|pyverbatim)"
 PYTHONTEX_RE = re.compile(
     rf"(?P<before>^(?P<indent> *)\\begin{{{PYTHONTEX_LANG}}}\n)"
     rf"(?P<code>.*?)"
-    rf"(?P<after>^(?P=indent)\\end{{(?P=lang)}}\s*$)",
+    rf"(?P<after>^ *\\end{{(?P=lang)}}\s*$)",
     re.DOTALL | re.MULTILINE,
 )
 INDENT_RE = re.compile("^ +(?=[^ ])", re.MULTILINE)
@@ -107,7 +124,7 @@ class CodeBlockError:
 
 def format_str(
     src: str,
-    black_mode: black.FileMode,
+    black_mode: black.Mode,
     *,
     rst_literal_blocks: bool = False,
 ) -> tuple[str, Sequence[CodeBlockError]]:
@@ -127,14 +144,16 @@ def format_str(
     if off_start is not None:
         off_ranges.append((off_start, len(src)))
 
-    def _within_off_range(code_range: tuple[int, int]) -> bool:
-        index = bisect(off_ranges, code_range)
+    def _within_ranges(
+        ranges: list[tuple[int, int]], code_range: tuple[int, int]
+    ) -> bool:
+        index = bisect(ranges, code_range)
         try:
-            off_start, off_end = off_ranges[index - 1]
+            start, end = ranges[index - 1]
         except IndexError:
             return False
         code_start, code_end = code_range
-        return code_start >= off_start and code_end <= off_end
+        return code_start >= start and code_end <= end
 
     @contextlib.contextmanager
     def _collect_error(match: Match[str]) -> Generator[None]:
@@ -144,7 +163,7 @@ def format_str(
             errors.append(CodeBlockError(match.start(), e))
 
     def _md_match(match: Match[str]) -> str:
-        if _within_off_range(match.span()):
+        if _within_ranges(off_ranges, match.span()):
             return match[0]
         code = textwrap.dedent(match["code"])
         with _collect_error(match):
@@ -153,7 +172,7 @@ def format_str(
         return f"{match['before']}{code}{match['after']}"
 
     def _rst_match(match: Match[str]) -> str:
-        if _within_off_range(match.span()):
+        if _within_ranges(off_ranges, match.span()):
             return match[0]
         lang = match["lang"]
         if lang is not None and lang not in PYGMENTS_PY_LANGS:
@@ -171,7 +190,9 @@ def format_str(
         return f"{match['before']}{code.rstrip()}{trailing_ws}"
 
     def _rst_literal_blocks_match(match: Match[str]) -> str:
-        if _within_off_range(match.span()):
+        if _within_ranges(off_ranges, match.span()):
+            return match[0]
+        if _within_ranges(rst_directive_ranges, match.span()):
             return match[0]
         if not match["code"].strip():
             return match[0]
@@ -231,14 +252,14 @@ def format_str(
         return code
 
     def _md_pycon_match(match: Match[str]) -> str:
-        if _within_off_range(match.span()):
+        if _within_ranges(off_ranges, match.span()):
             return match[0]
         code = _pycon_match(match)
         code = textwrap.indent(code, match["indent"])
         return f"{match['before']}{code}{match['after']}"
 
     def _rst_pycon_match(match: Match[str]) -> str:
-        if _within_off_range(match.span()):
+        if _within_ranges(off_ranges, match.span()):
             return match[0]
         code = _pycon_match(match)
         if not code.strip():
@@ -248,7 +269,7 @@ def format_str(
         return f"{match['before']}{code}"
 
     def _latex_match(match: Match[str]) -> str:
-        if _within_off_range(match.span()):
+        if _within_ranges(off_ranges, match.span()):
             return match[0]
         code = textwrap.dedent(match["code"])
         with _collect_error(match):
@@ -257,7 +278,7 @@ def format_str(
         return f"{match['before']}{code}{match['after']}"
 
     def _latex_pycon_match(match: Match[str]) -> str:
-        if _within_off_range(match.span()):
+        if _within_ranges(off_ranges, match.span()):
             return match[0]
         code = _pycon_match(match)
         code = textwrap.indent(code, match["indent"])
@@ -268,6 +289,12 @@ def format_str(
     src = RST_RE.sub(_rst_match, src)
     src = RST_PYCON_RE.sub(_rst_pycon_match, src)
     if rst_literal_blocks:
+        # Skip literal blocks within directives, since these are the content
+        # of the directive rather than prose, such as the reStructuredText
+        # source within a ``.. code-block:: rst`` body.
+        rst_directive_ranges = [
+            match.span() for match in RST_CODE_DIRECTIVE_RE.finditer(src)
+        ]
         src = RST_LITERAL_BLOCKS_RE.sub(
             _rst_literal_blocks_match,
             src,
@@ -280,7 +307,7 @@ def format_str(
 
 def format_file(
     filename: str,
-    black_mode: black.FileMode,
+    black_mode: black.Mode,
     skip_errors: bool,
     rst_literal_blocks: bool,
     check_only: bool,
@@ -340,6 +367,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--pyi", action="store_true")
     parser.add_argument("filenames", nargs="*")
     args = parser.parse_args(argv)
+
+    if not args.target_versions and args.filenames:
+        try:
+            config_path = find_pyproject_toml(tuple(args.filenames))
+            if config_path:
+                config = parse_pyproject_toml(config_path)
+                target_versions = config.get("target_version", [])
+                if not isinstance(target_versions, list):
+                    parser.error(f"{config_path}: target-version must be a list")
+                try:
+                    args.target_versions = [
+                        TargetVersion[v.upper()] for v in target_versions
+                    ]
+                except (KeyError, AttributeError):
+                    parser.error(f"{config_path}: invalid target-version")
+        except (OSError, ValueError) as exc:
+            parser.error(f"Cannot read Black configuration: {exc}")
 
     black_mode = black.Mode(
         target_versions=set(args.target_versions),

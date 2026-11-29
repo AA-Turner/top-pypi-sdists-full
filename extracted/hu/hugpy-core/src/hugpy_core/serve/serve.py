@@ -246,7 +246,7 @@ def console_workers(door, args, query):
 
 
 def console_models(door, args, query):
-    return 200, console.catalog.models()
+    return 200, console.catalog.allocation_models() if query.get('view') == 'allocation' else console.catalog.models()
 
 
 def console_calls_raw(door, args, query):

@@ -17,7 +17,8 @@ if TYPE_CHECKING:
 
     from coord.merge_queue import TrancheMergeResult
     from coord.milestone_dispatch import OracleReadiness
-    from coord.models import Board, TrancheChild, TrancheRow
+    from coord.models import Board, RideAlongMember, TrancheChild, TrancheRow
+    from coord.preflight_size import SizeScore
     from coord.smoke import SmokeCommand
 
 from coord import github_ops
@@ -34,6 +35,7 @@ from coord.config import Config, SmokeRule
 from coord.dispatch_liveness import check_dispatch_liveness, record_dispatch_refusal
 from coord.models import (
     EPIC_DECOMPOSE_TYPE,
+    MODE_WORKFLOW,
     Assignment,
     Machine,
     Proposal,
@@ -318,6 +320,35 @@ def _sealed_verify_kwargs(config: Config, repo: Repo) -> dict:
     return {"sealed_paths": sealed_paths, "sealed_repo_root": repo_root}
 
 
+@dataclass(frozen=True)
+class PreflightGuardResult:
+    """What :func:`enforce_preflight_guard` already computed on its way to
+    NOT refusing (#4242) — handed back to the caller instead of silently
+    discarded, so :func:`coord.preflight_size.choose_work_mode` doesn't
+    need a second `get_issue`/scoring pass for the same issue.
+
+    ``score`` is `None` whenever the gate never reached the heuristic
+    scorer at all (non-`"work"` proposal, unresolved repo, the guard off
+    for this repo, an unfetchable or closed issue) — every one of those is
+    the EARLY-RETURN path, before `score_issue_size` is ever called.
+
+    ``triage_cleared`` is `True` only on the ONE path where a size-triage
+    review for this exact issue already reached a terminal status and did
+    NOT split it (a PROCEED verdict, an unparseable/unfetchable log, or a
+    SPLIT verdict the mechanical gate rejected) — see the "already
+    triaged" branch below. `False` everywhere else, including "never
+    triaged at all" and "triage is still in flight", which both read
+    identically to `choose_work_mode` (score.triage_worthy gates on its
+    own un-cleared default).
+    """
+
+    score: "SizeScore | None"
+    triage_cleared: bool
+
+
+_PREFLIGHT_GUARD_NOT_SCORED = PreflightGuardResult(score=None, triage_cleared=False)
+
+
 def enforce_preflight_guard(
     *,
     proposal_type: str,
@@ -326,7 +357,7 @@ def enforce_preflight_guard(
     issue_number: int,
     machine: Machine | None = None,
     board: "Board | None" = None,
-) -> None:
+) -> PreflightGuardResult:
     """#3817: pre-dispatch half of the preflight decomposition guard.
 
     Two checks run in order, both short-circuiting straight to a split
@@ -395,16 +426,25 @@ def enforce_preflight_guard(
     queued (`coord.decomposition_chat.file_and_queue_split_proposal`),
     superseding the original. A gate-rejected split also falls through
     to the original dispatch — a broken epic is never filed.
+
+    Returns a :class:`PreflightGuardResult` (#4242) on every fall-through
+    path instead of ``None`` — the same `SizeScore` this call already
+    computed, and whether a terminal non-split triage was found — so
+    `coord.preflight_size.choose_work_mode` can read off this ONE call's
+    work rather than re-fetching/re-scoring the same issue a second time.
+    Every refusal path still raises :class:`DispatchRefused` exactly as
+    before; a caller that gets a return value at all is, by construction,
+    on a path this gate decided not to block.
     """
     if proposal_type != "work" or repo is None:
-        return
+        return _PREFLIGHT_GUARD_NOT_SCORED
     if not config.preflight_guard_enabled(repo.name):
-        return
+        return _PREFLIGHT_GUARD_NOT_SCORED
 
     try:
         issue_data = github_ops.get_issue(repo.github, issue_number)
     except RuntimeError:
-        return
+        return _PREFLIGHT_GUARD_NOT_SCORED
 
     # #3830: a now-closed issue never re-enters the triage/split path. The
     # common way this fires is the *success* case this gate itself just
@@ -417,7 +457,7 @@ def enforce_preflight_guard(
     # a duplicate set of children every time. `state` is already on this
     # same `get_issue` response, so this costs no extra fetch.
     if str(issue_data.get("state") or "").upper() == "CLOSED":
-        return
+        return _PREFLIGHT_GUARD_NOT_SCORED
 
     # #3866: the decomposition-rule check — fully mechanical, no paid agent
     # involved — runs before the heuristic scorer below. A repo that has
@@ -500,12 +540,12 @@ def enforce_preflight_guard(
         thresholds=thresholds,
     )
     if not score.triage_worthy:
-        return
+        return PreflightGuardResult(score=score, triage_cleared=False)
 
     if machine is None or board is None:
         # No board in scope at this call site — fall through rather than
         # refusing with no way for the refusal to ever clear.
-        return
+        return PreflightGuardResult(score=score, triage_cleared=False)
 
     from coord.decomposition_chat import (  # noqa: PLC0415
         SIZE_TRIAGE_PENDING_MARKER,
@@ -594,7 +634,12 @@ def enforce_preflight_guard(
                             "original is superseded; work continues on the "
                             "child issues."
                         )
-        return
+        # A triage review for this issue already reached a terminal status
+        # and did NOT result in a (successful) split above — #4242's
+        # `triage_cleared=True`: `choose_work_mode` may treat this issue as
+        # cleared for the workflow band even though `score.triage_worthy`
+        # is `True`.
+        return PreflightGuardResult(score=score, triage_cleared=True)
 
     if in_flight is None:
         try:
@@ -613,7 +658,7 @@ def enforce_preflight_guard(
             # Couldn't even get the triage review out the door — let the
             # original dispatch proceed rather than refuse with no
             # follow-up in flight to ever clear the refusal.
-            return
+            return PreflightGuardResult(score=score, triage_cleared=False)
 
     # #3971: this refusal is TEMPORARY — the triage leg just dispatched (or
     # already in flight) clears it on its own the moment it posts a
@@ -726,6 +771,84 @@ cause analysis forward so it isn't lost — closing reads as terminal to the
 drive queue, so it also stops further dispatch against this issue. Still
 commit and push whatever is genuinely done first if you made any progress.
 """
+
+# #4246 (part 8, #4220 Phase 2): a ride-along member's own ``## What``
+# heading, same leniency `coord.board_doctor_followthrough`'s own
+# ``## Acceptance`` matcher gives its headings (any level, trailing words
+# allowed on the heading line itself).
+_RIDE_ALONG_WHAT_HEADING_RE = re.compile(
+    r"^#{1,6}[ \t]*What\b.*$", re.IGNORECASE | re.MULTILINE
+)
+_RIDE_ALONG_ACCEPTANCE_HEADING_RE = re.compile(
+    r"^#{1,6}[ \t]*Acceptance(?:\s+criteria)?\b.*$", re.IGNORECASE | re.MULTILINE
+)
+_RIDE_ALONG_ANY_HEADING_RE = re.compile(r"^#{1,6}[ \t]+\S", re.MULTILINE)
+
+
+def _ride_along_member_section(body: str) -> str:
+    """A ride-along member's own ``## What`` and ``## Acceptance``
+    sections, each through to the next heading of any level, in that
+    order — *body* whole and stripped when NEITHER heading is present
+    (#4246's own "included whole" fallback).
+    """
+    text = body or ""
+    sections: list[str] = []
+    for heading_re in (
+        _RIDE_ALONG_WHAT_HEADING_RE,
+        _RIDE_ALONG_ACCEPTANCE_HEADING_RE,
+    ):
+        match = heading_re.search(text)
+        if match is None:
+            continue
+        start = match.start()
+        nxt = _RIDE_ALONG_ANY_HEADING_RE.search(text, match.end())
+        end = nxt.start() if nxt else len(text)
+        sections.append(text[start:end].strip())
+    if not sections:
+        return text.strip()
+    return "\n\n".join(sections)
+
+
+#: Appended once, after every member block, by `ride_along_briefing_block`
+#: below — a module-level constant (not inlined) so a test can assert
+#: against the exact instruction text without re-deriving it, same
+#: discipline as `EPIC_DECOMPOSE_CONTRACT` just below.
+RIDE_ALONG_BRIEFING_INSTRUCTION = (
+    "\nImplement every member above in this leg, in the listed order, and "
+    "end with one `ISSUE_RESOLUTION:` line covering the anchor and every "
+    "member listed above.\n"
+)
+
+
+def ride_along_briefing_block(members: Sequence[tuple[int, str, str]]) -> str:
+    """The ``## Riding along`` briefing section (#4246, part 8 of #4220
+    Phase 2) for an anchor whose one Work leg carries *members* — each a
+    ``(issue_number, title, body)`` triple, already fetched by the caller
+    (`coord.github_ops.get_issue`) in `coord.preflight_size.
+    RideAlongProposal.ordered_issue_numbers` order. Returns ``""`` for an
+    empty *members* — an anchor with no riders gets exactly today's
+    briefing, byte-identical.
+
+    Every member gets a ``### #M: <title>`` heading followed by its own
+    ``## What``/``## Acceptance`` sections (see `_ride_along_member_section`
+    for the "included whole" fallback), in the given order. One instruction
+    (`RIDE_ALONG_BRIEFING_INSTRUCTION`) follows the full list: implement
+    every member in this leg, in the listed order, and end with one
+    ``ISSUE_RESOLUTION:`` line covering the anchor and every member.
+    """
+    if not members:
+        return ""
+    blocks = [
+        f"### #{number}: {title}\n\n{_ride_along_member_section(body)}"
+        for number, title, body in members
+    ]
+    return (
+        "\n\n## Riding along\n\n"
+        + "\n\n".join(blocks)
+        + "\n"
+        + RIDE_ALONG_BRIEFING_INSTRUCTION
+    )
+
 
 # #3132: the addendum appended to a ``type="epic-decompose"`` dispatch's
 # briefing — see ``epic_decompose_briefing`` below. Kept as a module-level
@@ -1452,7 +1575,11 @@ def dispatch(
     # `enforce_preflight_guard`'s docstring). Placed alongside the two
     # gates above, before the TOS gate, for the same reason: a refusal
     # should never depend on provider resolution succeeding first.
-    enforce_preflight_guard(
+    #
+    # #4242: the result is kept (not discarded) — `choose_work_mode` below
+    # reads this SAME `SizeScore`/`triage_cleared` reading rather than
+    # re-fetching and re-scoring the issue a second time.
+    preflight_guard_result = enforce_preflight_guard(
         proposal_type=proposal.type, repo=repo, config=config,
         issue_number=proposal.issue_number, machine=machine, board=board,
     )
@@ -1653,6 +1780,24 @@ def dispatch(
     if proposal.type == "work" and repo is not None:
         artifact_paths = list(repo.artifact_paths)
 
+    # #4246 (part 8, #4220 Phase 2): every rider still `state="riding"` on
+    # THIS anchor — loaded ONCE here via `coord.state.riding_members_for_anchor`
+    # (the SAME helper `coord.review`'s PR-body closing lines use, #4246
+    # review) so the `## Riding along` briefing section below and the
+    # `payload["workflow"]` override further down both read the identical
+    # list, rather than two independent DB reads that could disagree
+    # mid-dispatch. Already ordered by `position` — the member's index in
+    # `RideAlongProposal.ordered_issue_numbers`, the dependency order the
+    # anchor's own leg is meant to work through them in (see
+    # `RideAlongMember`'s docstring) — NOT insertion order.
+    riding_members: list["RideAlongMember"] = []
+    if proposal.type == "work" and proposal.issue_number and repo is not None:
+        from coord.state import riding_members_for_anchor  # noqa: PLC0415
+
+        riding_members = riding_members_for_anchor(
+            proposal.repo_name, proposal.issue_number
+        )
+
     # #352: resolve new-issue guidance for new-issue-chat assignments.
     # Only resolve when the repo *explicitly configured* new_issue_guidance —
     # the resolver always returns a non-empty _DEFAULT, so checking
@@ -1801,6 +1946,50 @@ def dispatch(
             + UPSTREAM_GAP_BRIEFING_NOTE
             + WRONG_REPO_BRIEFING_NOTE
         )
+
+        # #4246 (part 8, #4220 Phase 2): an anchor with riders bundled onto
+        # it must have its OWN leg implement every member too — the bundle
+        # only exists because `coord.preflight_size.propose_ride_along`
+        # already decided they belong in the same leg, and the anchor's PR
+        # closes every member below (`coord.review.open_pr_for_completed_
+        # work`). A failed fetch refuses the WHOLE dispatch rather than
+        # send a briefing with a member silently missing — re-dispatch
+        # (not a partial briefing) is the recovery path for a transient
+        # GitHub hiccup here, unlike the fail-open gates above this
+        # function, because unlike those a missing member here is never
+        # noticed again once the leg starts.
+        if riding_members:
+            member_triples: list[tuple[int, str, str]] = []
+            for rider in riding_members:
+                try:
+                    member_issue_data = github_ops.get_issue(
+                        repo.github, rider.member_issue
+                    )
+                except RuntimeError as exc:
+                    raise DispatchRefused(
+                        f"#4246: could not fetch rider #{rider.member_issue} "
+                        f"(riding on anchor {proposal.repo_name}#"
+                        f"{proposal.issue_number}) to build its briefing "
+                        f"section: {exc}"
+                    ) from exc
+                if not member_issue_data:
+                    raise DispatchRefused(
+                        f"#4246: fetching rider #{rider.member_issue} "
+                        f"(riding on anchor {proposal.repo_name}#"
+                        f"{proposal.issue_number}) came back empty — "
+                        "refusing rather than dispatching a briefing with "
+                        "that member missing."
+                    )
+                member_triples.append(
+                    (
+                        rider.member_issue,
+                        member_issue_data.get("title") or rider.title,
+                        member_issue_data.get("body") or "",
+                    )
+                )
+            briefing_text = briefing_text + ride_along_briefing_block(
+                member_triples
+            )
     elif proposal.type == EPIC_DECOMPOSE_TYPE and proposal.issue_number:
         # #3132 review: an epic-decompose worker gets a real worktree + branch
         # and implements the first slice (see WRITE_CAPABLE_SPEC_TYPES'
@@ -1911,22 +2100,81 @@ def dispatch(
     # kwarg.
     if proposal.issue_labels:
         payload["issue_labels"] = list(proposal.issue_labels)
-    # #3681/#3722: the `coord:workflow` opt-in label — or `ultracode`, which
-    # implies it (operators read "ultracode" as "do the most thorough thing",
-    # not just "pick opus") — only for `type="work"` dispatches, mirroring
-    # `provider_issue_labels`'s identical `type == "work"` gate above (a
-    # label meant for the eventual work leg must not leak into a
-    # review/smoke/plan proposal). Only sent when True — never False — same
-    # "don't 400 an older agent on an unknown kwarg" discipline as every
-    # other optional field in this block; an agent predating
-    # `AssignmentSpec.workflow` simply runs the leg as a normal
-    # (non-workflow) Work leg. `is_workflow_leg` is the single source of
-    # truth for this question — `coord.state`'s recorded `mode` column
-    # calls the same function.
-    from coord.agent import is_tranche_leg, is_workflow_leg  # noqa: PLC0415
+    # #3681/#3722/#4242: the `coord:workflow` opt-in label — or `ultracode`,
+    # which implies it (operators read "ultracode" as "do the most thorough
+    # thing", not just "pick opus") — OR, now, the free size heuristic
+    # (`coord.preflight_size.choose_work_mode`, #4220 Phase 2), only for
+    # `type="work"` dispatches, mirroring `provider_issue_labels`'s
+    # identical `type == "work"` gate above (a label/score meant for the
+    # eventual work leg must not leak into a review/smoke/plan proposal).
+    # Only sent when True — never False — same "don't 400 an older agent on
+    # an unknown kwarg" discipline as every other optional field in this
+    # block; an agent predating `AssignmentSpec.workflow` simply runs the
+    # leg as a normal (non-workflow) Work leg.
+    from coord.agent import is_tranche_leg  # noqa: PLC0415
+    from coord.preflight_size import WorkModeDecision, choose_work_mode  # noqa: PLC0415
 
-    if is_workflow_leg(proposal.type, proposal.issue_labels):
-        payload["workflow"] = True
+    if proposal.type == "work":
+        workflow_threshold = None
+        if repo is not None and config.preflight_guard_enabled(repo.name):
+            workflow_threshold = config.preflight_guard.for_repo(
+                repo.name
+            ).workflow_threshold
+
+        # The `/usage` pace probe only matters once a size-based workflow
+        # is even reachable — a repo with the guard off, or with no
+        # `workflow_threshold`, never pays for it (same posture
+        # `current_pace_decision` itself takes for `pacing.enabled: false`).
+        pace_decision = None
+        if workflow_threshold is not None:
+            from coord.usage_limits import current_pace_decision  # noqa: PLC0415
+
+            pace_decision = current_pace_decision(config.pacing)
+
+        work_mode_decision = choose_work_mode(
+            proposal_type=proposal.type,
+            issue_labels=proposal.issue_labels,
+            score=preflight_guard_result.score,
+            triage_cleared=preflight_guard_result.triage_cleared,
+            pace=pace_decision,
+            workflow_threshold=workflow_threshold,
+        )
+        # #4246 (part 8, #4220 Phase 2): a rider record already bundled THIS
+        # issue's siblings onto its leg (part 7) on the strength of a
+        # workflow decision made BEFORE this leg started — pace or today's
+        # score reading "single" now must never un-bundle them onto a
+        # single leg that can't carry them, so riders hold the mode in
+        # place regardless of what `choose_work_mode` just said.
+        if riding_members:
+            work_mode_decision = WorkModeDecision(
+                "workflow", f"ride-along:{len(riding_members)} riders"
+            )
+        if work_mode_decision.mode == "workflow":
+            payload["workflow"] = True
+
+        from coord.audit import record_audit  # noqa: PLC0415
+
+        record_audit(
+            tier="business",
+            category="dispatch",
+            event_type="work_mode_chosen",
+            actor="dispatch",
+            summary=(
+                f"{proposal.repo_name}#{proposal.issue_number}: "
+                f"{work_mode_decision.mode} ({work_mode_decision.reason})"
+            ),
+            repo=proposal.repo_name,
+            issue=proposal.issue_number,
+            details={
+                "mode": work_mode_decision.mode,
+                "reason": work_mode_decision.reason,
+                "score": (
+                    preflight_guard_result.score.total
+                    if preflight_guard_result.score is not None
+                    else None
+                ),
+            },
+        )
     # #4128: the canned tranche-template opt-in, independent of (but only
     # ever True alongside) `workflow` above — `is_tranche_leg` only matches
     # the explicit `coord:tranche` label, never `ultracode`, so an
@@ -3105,6 +3353,44 @@ def fix_machine_capability_note(machine_name: str, uncovered: "tuple[str, ...]")
         "as done — a verdict you could not personally reproduce is not a "
         "confirmed one."
     )
+
+
+def fix_leg_should_run_as_workflow(work_mode: str | None) -> bool:
+    """Whether a review-triggered fix round for *work* should run through
+    the #4234 in-leg implement/review/fix orchestrator instead of a plain
+    single ``claude -p`` session (#4220 part 3).
+
+    *work_mode* is the ORIGINAL work leg's own recorded ``Assignment.mode``
+    (``coord.models.derive_leg_mode``, #4233) — i.e. what that leg actually
+    ran, not whatever opt-in label the issue carries. This is deliberately
+    NOT re-derived from ``coord.agent.is_workflow_leg``/the issue's labels:
+    a fix round has no proposal of its own to carry a label on, and #3681's
+    whole label-opt-in gap (dispatched intending to run as a workflow,
+    then silently falling back) is exactly why #4233 replaced it with the
+    observed-phases signal in the first place — reopening that gap here by
+    reading the label again would just move the bug, not fix it.
+
+    True only for :data:`coord.models.MODE_WORKFLOW` — the leg recorded at
+    least one actual review turn. :data:`coord.models.MODE_WORKFLOW_
+    DEGRADED` (the leg was dispatched intending to run as a workflow but a
+    phase dispatch fell back before ever reaching a review turn) and
+    :data:`coord.models.MODE_SINGLE`/``None`` (every ordinary leg, and
+    every row predating the ``mode`` column) all keep today's plain
+    single-session fix — a leg that itself never completed one workflow
+    turn has nothing to show the orchestrator would behave differently for
+    its own fix round.
+
+    #4174: a workflow-mode issue's fix round ran as a plain single session
+    because nothing asked this question at all — this is that question.
+    Lives in ``coord.dispatch`` (rather than, say, ``coord.auto_loop``
+    itself) because this module already owns same-branch-fix dispatch
+    policy shared by both doors onto it (see ``FixMachineSelection``'s
+    docstring) — only the request-changes-review door
+    (``coord.auto_loop._dispatch_fix``) calls it today; the failed-test/
+    CI/acceptance door (``coord.commands.plan_followup._dispatch_
+    followup``) is a separate call site this issue does not wire.
+    """
+    return work_mode == MODE_WORKFLOW
 
 
 def select_fix_machine(

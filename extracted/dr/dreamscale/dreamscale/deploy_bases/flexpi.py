@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from dreamscale_core import flexpi_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, Session, Upload, cli, cmd
 from dreamscale.deploy_bases._preset import PresetUnits
 
 NAME = "flexpi"
@@ -172,9 +172,9 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="flexpi", name=NAME, label="Flex-π", cli=CLI,
-    exported=EXPORTED, runner=runner, run_command=run_command, robots=(_YAM,),
+    session=Session(exported=EXPORTED, runner=runner, run_command=run_command, robots=(_YAM,)),
     # Its runs' step_N.pt is a torch archive: Detect reads it from the listing's spans
     # (``archives``), and the upload sends only the members a build reads.
-    local_archive=True,
-    **UNITS.hooks(),
+    upload=Upload(local_archive=True),
+    **UNITS.sections(),
 )

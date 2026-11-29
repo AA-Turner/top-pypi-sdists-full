@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycrashreport
-Version: 2.8.0
+Version: 2.10.0
 Summary: Pure python3 for parsing Apple's crash reports
 Author-email: doronz88 <doron88@gmail.com>
 Maintainer-email: doronz88 <doron88@gmail.com>
@@ -20,9 +20,9 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: apple-symbols[remote]>=0.0.4
+Requires-Dist: apple-symbols[remote]>=0.0.5
 Requires-Dist: rich
-Requires-Dist: symbolicator-server>=0.5.0
+Requires-Dist: symbolicator-server>=0.6.0
 Requires-Dist: typer
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"
@@ -40,6 +40,7 @@ Currently supported crash types:
 - Stackshots (`stacks-*.ips`, as sysdiagnose takes)
 - Spindump reports of a process over a resource limit (`*.diskwrites_resource-*.ips`,
   `*.cpu_resource-*.ips`, `*.wakeups_resource-*.ips`)
+- Spindumps of the whole system (`spindump-nosymbols.txt`, as sysdiagnose takes)
 
 All other crash reports will parse only basic metadata information.
 
@@ -170,6 +171,9 @@ build of the report. What the server could not help with is logged as a warning.
 not tell which kernelcache the device ran, so the server is asked for the one of its device and
 build which holds its kernel images.
 
+The names of all the frames of a report are asked for in one request, with the images they are in,
+whatever the number of frames and images. That takes a symbolicator-server 0.6.0 or later.
+
 `PYCRASHREPORT_SERVER` goes for every report parsed from Python as well, whatever parses it.
 `report.symbol_server` holds the URL: assign another, or `None` for none, before reading any frame.
 A server which cannot be reached raises `pycrashreport.symbols.SymbolServerError` once frames are
@@ -254,6 +258,20 @@ for frame in report.heaviest_stack:
 for process in report.processes:            # also .target_process, .get_process(pid), .find_processes()
     for depth, frame in process.walk():     # or process.frames and frame.children
         print("  " * depth, frame.count, frame.image, hex(frame.address or 0), frame.symbol or frame.note)
+```
+
+A spindump of the whole system, as sysdiagnose takes it (`spindump-nosymbols.txt`), is read the
+same way and holds a call tree for each thread instead. Its kernel frames are named as those of a
+stackshot are, given `--kernelcache` or `--server`, and `--running` prints the threads a sample
+caught on a CPU:
+
+```python
+report = parse_report("/path/to/spindump-nosymbols.txt")
+for process in report.processes:            # also .running_processes
+    for thread in process.threads:
+        print(hex(thread.tid), thread.name, thread.queue, thread.details, thread.running)
+        for depth, frame in thread.walk():
+            print("  " * depth, frame.count, frame.kernel, frame.image, frame.symbol, frame.state)
 ```
 
 `render_processes(report, processes, all_processes, running)` renders what `-p`, `--all` and

@@ -149,8 +149,8 @@ class CombinedAddress(Address):
     def data_list(self):
         # 'K': combined address
         return [
-            'K', self.name.replace('\n', ' '), self.line1.replace('\n', ' '),
-            self.line2.replace('\n', ' '), '', '', self.country
+            'K', replace_linebreaks(self.name), replace_linebreaks(self.line1),
+            replace_linebreaks(self.line2), '', '', self.country
         ]
 
     def as_paragraph(self, max_chars=MAX_CHARS_PAYMENT_LINE):
@@ -190,8 +190,9 @@ class StructuredAddress(Address):
         """Return address values as a list, appropriate for qr generation."""
         # 'S': structured address
         return [
-            'S', self.name.replace('\n', ' '), self.street.replace('\n', ' '),
-            self.house_num, self.pcode, self.city, self.country
+            'S', replace_linebreaks(self.name), replace_linebreaks(self.street),
+            replace_linebreaks(self.house_num), replace_linebreaks(self.pcode),
+            replace_linebreaks(self.city), self.country
         ]
 
     def as_paragraph(self, max_chars=MAX_CHARS_PAYMENT_LINE):
@@ -570,8 +571,8 @@ class QRBill:
                 y_pos += line_space
         else:
             self.draw_blank_rect(
-                dwg, grp, x=margin, y=mm(y_pos),
-                width=mm(52), height=mm(25)
+                dwg, grp, x=margin, y=mm(y_pos - 2),
+                width=mm(52), height=min([mm(25), currency_top - mm(y_pos + 2)]),
             )
             y_pos += 28
 
@@ -672,7 +673,7 @@ class QRBill:
             ))
         else:
             self.draw_blank_rect(
-                dwg, grp, x=add_mm(RECEIPT_WIDTH, margin, mm(12)), y=add_mm(currency_top, mm(3)),
+                dwg, grp, x=add_mm(RECEIPT_WIDTH, margin, mm(10.5)), y=add_mm(currency_top, mm(3)),
                 width=mm(40), height=mm(15)
             )
 

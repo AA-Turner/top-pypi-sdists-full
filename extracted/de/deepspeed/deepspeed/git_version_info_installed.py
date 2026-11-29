@@ -1,4 +1,4 @@
-version='0.20.1 '
+version='0.20.2 '
 git_hash='unknown'
 git_branch='unknown'
 installed_ops={'deepspeed_not_implemented': False, 'async_io': False, 'deepspeed_ccl_comm': False, 'deepspeed_shm_comm': False, 'cpu_adagrad': False, 'cpu_adam': False, 'cpu_lion': False, 'fused_adam': False, 'pin_memory': False, 'reflow_cpu_adam': False, 'reflow_cpu_lion': False}

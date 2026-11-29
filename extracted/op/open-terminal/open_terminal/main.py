@@ -37,7 +37,7 @@ from open_terminal.agents.router import router as agent_router
 from open_terminal.dependencies import get_filesystem, matches_api_key, verify_api_key
 from open_terminal.env import API_KEY, BINARY_FILE_MIME_PREFIXES, CORS_ALLOWED_ORIGINS, ENABLE_BROWSER, ENABLE_DESKTOP, ENABLE_NOTEBOOKS, ENABLE_SYSTEM_PROMPT, ENABLE_TERMINAL, EXECUTE_DESCRIPTION, EXECUTE_TIMEOUT, FILE_BROWSER_ROOT, LOG_DIR, MAX_TERMINAL_SESSIONS, MULTI_USER, OPEN_TERMINAL_INFO, PROCESS_LOG_RETENTION, SESSION_CWD_TTL, SYSTEM_PROMPT, TERMINAL_TERM
 from open_terminal.env import sanitized_environ
-from open_terminal.utils.runner import PipeRunner, ProcessRunner, create_runner, read_pty, write_pty, PtyRunner
+from open_terminal.utils.runner import PipeRunner, ProcessRunner, create_runner, read_pty, write_pty, PtyRunner, windows_command_shell
 from open_terminal.utils.fs import UserFS, FullFileResponse as FileResponse, TemporaryFileResponse, edit_patch, text_file_response, line_range_offsets
 from open_terminal.utils.limits import (CHUNK_SIZE, NormalizeNullQueryMiddleware, run_io, run_worker)
 from open_terminal.utils.file_compare import CompareRequest, run_comparison
@@ -50,6 +50,7 @@ from open_terminal.utils.setup import setup_status, start_directory
 
 MATCH_PAGE_SIZE = 100
 MAX_CONTENT_MATCHES_PER_FILE = 3
+MAX_GREP_LINE_CHARS = 2048
 MAX_CONTENT_SEARCH_FILE_SIZE = 1 * 1024 * 1024
 log = logging.getLogger(__name__)
 
@@ -78,12 +79,16 @@ except ImportError:
 
 def get_system_info() -> str:
     """Gather runtime system metadata for the OpenAPI description."""
-    shell = os.environ.get("SHELL", "/bin/sh")
-    user_part = f" as user '{os.getenv('USER', 'unknown')}'" if not MULTI_USER else ""
+    values = _system_prompt_variables()
+    user_part = f" as user '{values['user']}'" if not MULTI_USER else ""
+    shell = values["shell"]
+    python_info = f"Python {values['python_version']} is available."
+    if os.name == "nt":
+        shell += " /c"
+        python_info += f' Use its full path, e.g. `"{sys.executable}" --version`.'
     return (
-        f"This system is running {platform.system()} {platform.release()} ({platform.machine()}) "
-        f"on {socket.gethostname()}{user_part} with {shell}. "
-        f"Python {sys.version.split()[0]} is available."
+        f"This system is running {values['os']} {values['kernel']} ({values['arch']}) "
+        f"on {values['hostname']}{user_part} with {shell}. {python_info}"
     )
 
 
@@ -94,7 +99,7 @@ def _system_prompt_variables() -> dict[str, str]:
         "arch": platform.machine(),
         "hostname": socket.gethostname(),
         "user": "" if MULTI_USER else os.getenv("USER", "unknown"),
-        "shell": os.environ.get("SHELL", "/bin/sh"),
+        "shell": windows_command_shell(os.environ) if os.name == "nt" else os.environ.get("SHELL", "/bin/sh"),
         "python_version": sys.version.split()[0],
         "home": os.path.expanduser("~"),
     }
@@ -115,13 +120,8 @@ def get_system_prompt() -> str:
     if SYSTEM_PROMPT:
         return _expand_system_prompt_template(SYSTEM_PROMPT)
 
-    shell = os.environ.get("SHELL", "/bin/sh")
-    user_part = f" as user '{os.getenv('USER', 'unknown')}'" if not MULTI_USER else ""
-
     prompt = (
-        f"You have access to a computer running {platform.system()} {platform.release()} ({platform.machine()}) "
-        f'on host "{socket.gethostname()}"{user_part} with {shell}. '
-        f"Python {sys.version.split()[0]} is available.\n\n"
+        f"{get_system_info()}\n\n"
         "Use your tools to directly interact with the system \u2014 run commands, read and write files, "
         "and search the filesystem. "
         "Prefer verifying the current state before making changes. "
@@ -201,7 +201,7 @@ async def lifespan(app):
         await agent_sessions.shutdown()
         for process in list(_processes.values()):
             if process.finished_at is None:
-                process.runner.kill(force=True)
+                await process.runner.kill(force=True)
         await asyncio.gather(*(p.log_task for p in _processes.values() if p.log_task), return_exceptions=True)
         if ENABLE_TERMINAL:
             for sid in list(_terminal_sessions):
@@ -370,6 +370,7 @@ class BackgroundProcess:
     session_id: str = ""
     started_at: float = field(default_factory=time.time, repr=False)
     changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+    kill_requested: bool = False
 
     def notify_output(self):
         changed, self.changed = self.changed, asyncio.Event()
@@ -517,7 +518,7 @@ async def get_config():
             "system": ENABLE_SYSTEM_PROMPT,
             "git": shutil.which("git") is not None,
             "events": True,
-            "agents": True,
+            "agents": bool(agent_sessions.PROVIDERS),
             "browser": ENABLE_BROWSER,
             "desktop": ENABLE_DESKTOP and desktop_available(),
         },
@@ -1194,7 +1195,7 @@ async def replace_file_content(http_request: Request, request: ReplaceRequest, f
     "/files/grep",
     operation_id="grep_search",
     summary="Search file contents",
-    description="Search for a text pattern across files in a directory. Returns structured matches with file paths, line numbers, and matching lines. Skips binary files.",
+    description="Search for a text pattern across files in a directory. Returns file paths, line numbers, and up to 2048 characters around each match. Skips binary files.",
     dependencies=[Depends(verify_api_key)],
     responses={
         404: {"description": "Search path not found."},
@@ -1254,15 +1255,17 @@ async def grep_search(
             try:
                 with open(file_path, "r", encoding="utf-8", errors="strict") as f:
                     for line_number, line in enumerate(f, 1):
-                        if pattern.search(line):
+                        if match := pattern.search(line):
                             if match_per_line:
-                                matches.append(
-                                    {
-                                        "file": file_path,
-                                        "line": line_number,
-                                        "content": line.rstrip("\n\r"),
-                                    }
-                                )
+                                content = line.rstrip("\n\r")
+                                entry = {"file": file_path, "line": line_number, "content": content}
+                                if len(content) > MAX_GREP_LINE_CHARS:
+                                    match_length = match.end() - match.start()
+                                    padding = max(0, MAX_GREP_LINE_CHARS - match_length) // 2
+                                    start = max(0, min(match.start() - padding, len(content) - MAX_GREP_LINE_CHARS))
+                                    entry["content"] = content[start:start + MAX_GREP_LINE_CHARS]
+                                    entry["line_truncated"] = True
+                                matches.append(entry)
                                 if len(matches) >= max_results:
                                     truncated = True
                                     return
@@ -1989,7 +1992,7 @@ async def send_input(process_id: str, body: InputRequest, http_request: Request)
     "/execute/{process_id}",
     operation_id="kill_process",
     summary="Kill a running command",
-    description="Terminate the process. Sends SIGTERM by default for graceful shutdown. Use force=true to send SIGKILL.",
+    description="Stop the command gracefully, then force termination after 3 seconds. Use force=true to skip the grace period.",
     dependencies=[Depends(verify_api_key)],
     responses={
         404: {"description": "Process not found."},
@@ -2006,24 +2009,33 @@ async def kill_process(
 
 
 async def _kill_process(background_process: BackgroundProcess, force: bool = False):
-    if background_process.status == "running":
-        background_process.status = "killed"
-        background_process.runner.kill(force=force)
-        # The log task owns draining, reaping and closing the runner.
-        await asyncio.shield(background_process.log_task)
-    background_process.finished_at = time.time()
+    task = background_process.log_task
+    for force_kill in ((True,) if force else (False, True)):
+        if background_process.status == "running" and background_process.exit_code is None:
+            was_requested = background_process.kill_requested
+            background_process.kill_requested = True
+            try:
+                await background_process.runner.kill(force=force_kill)
+            except PermissionError as exc:
+                background_process.kill_requested = was_requested
+                raise HTTPException(403, "Permission denied when stopping the command.") from exc
+        # The logger must keep draining and reaping even if this request times out.
+        done, _ = await asyncio.wait([task], timeout=3)
+        if done:
+            return task.result()
+    raise HTTPException(504, "Timed out waiting for the command to stop and finish cleanup.")
 
 
 # ---------------------------------------------------------------------------
 # Port detection & proxy
 # ---------------------------------------------------------------------------
 
-from open_terminal.utils.port import detect_listening_ports, get_descendant_pids, watch_listening_ports
+from open_terminal.utils.port import get_descendant_pids, scan_listening_ports, watch_listening_ports
 
 
 async def _visible_ports(request: Request, all_ports=None) -> list[dict]:
     if all_ports is None:
-        all_ports = await run_io(detect_listening_ports)
+        all_ports = await scan_listening_ports()
 
     try:
         fs = get_filesystem(request)

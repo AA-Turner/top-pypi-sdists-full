@@ -670,8 +670,8 @@ impl ConCorpus {
     pub fn list_frame_keys(&self) -> Result<Vec<FrameKey>> {
         let rtxn = self.read_txn()?;
         let mut out = Vec::new();
-        let mut iter = self.frames.iter(&rtxn)?;
-        while let Some(Ok((k, _))) = iter.next() {
+        for item in self.frames.iter(&rtxn)? {
+            let (k, _) = item?;
             if let Some(fk) = FrameKey::from_bytes(k) {
                 out.push(fk);
             }

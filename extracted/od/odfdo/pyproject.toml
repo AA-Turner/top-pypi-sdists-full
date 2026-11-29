@@ -1,6 +1,6 @@
 [project]
 name = "odfdo"
-version = "3.27.3"
+version = "3.27.4"
 description = "Python library for OpenDocument Format"
 license = "Apache-2.0"
 license-files = [
@@ -76,23 +76,23 @@ doc = [
     "mkdocs-include-markdown-plugin>=7.2.0",
 ]
 dev = [
-    "duckdb>=1.0.0",
+    "duckdb>=1.5.6",
     "iniconfig>=2.3.1",
-    "numpy>=1.24.0",
-    "openpyxl>=3.1.0",
-    "pandas>=2.0.0",
+    "numpy>=2.2.6",
+    "openpyxl>=3.1.5",
+    "pandas>=2.3.3",
     "pillow>=13.0.0; python_version >= '3.11'",
-    "pillow>=12.1.1, <13; python_version == '3.10'",
-    "polars>=1.0.0",
-    "pyexcel>=0.7.0",
-    "pytest>=9.1.1",
+    "pillow>=12.3.0, <13; python_version == '3.10'",
+    "polars>=2.0.0",
+    "pyexcel>=0.7.6",
+    "pytest>=9.2.0",
     "pytest-xdist>=3.8.0",
     "coverage>=7.16.1",
     "pytest-cov>=7.0.0",
-    "tabulate>=0.9.0",
-    "tox>=4.63.0",
-    "ruff>=0.17.2",
-    "ty>=0.0.91",
+    "tabulate>=0.10.0",
+    "tox>=4.65.0",
+    "ruff>=0.17.6",
+    "ty>=0.0.112",
 ]
 
 [tool.uv]
@@ -111,7 +111,7 @@ python-version = "3.10"
 exclude = ["tests"]
 
 [tool.ty.rules]
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 
 [[tool.ty.overrides]]
 include = ["recipes"]
@@ -119,6 +119,7 @@ include = ["recipes"]
 [tool.ty.overrides.rules]
 invalid-argument-type = "ignore"
 not-subscriptable = "ignore"
+missing-union-attribute = "ignore"
 
 [tool.ruff]
 target-version = "py310"
@@ -164,6 +165,7 @@ ignore = [
     "D301",
     "D205",
     "D203",
+    "SIM102",
 ]
 
 [tool.ruff.lint.per-file-ignores]

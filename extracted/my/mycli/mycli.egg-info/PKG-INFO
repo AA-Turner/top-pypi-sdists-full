@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mycli
-Version: 2.32.1
+Version: 2.32.2
 Summary: Rich MySQL terminal client with autocompletion, syntax highlighting, and dataframes
 Author: Mycli Core Team
 License-Expression: BSD-3-Clause
@@ -46,7 +46,6 @@ Requires-Dist: rapidfuzz~=3.14.6
 Requires-Dist: keyring~=25.7.0
 Requires-Dist: jinja2~=3.1.6
 Requires-Dist: markupsafe~=3.0.4
-Requires-Dist: pyyaml~=6.0.4
 Requires-Dist: yaspin~=3.5.1
 Provides-Extra: llm
 Requires-Dist: llm~=0.37.1; extra == "llm"

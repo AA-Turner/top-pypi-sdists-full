@@ -28,14 +28,7 @@ fn coerce_text(v: &LiteralValue) -> String {
         LiteralValue::Empty => String::new(),
         LiteralValue::Boolean(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
         LiteralValue::Int(i) => i.to_string(),
-        LiteralValue::Number(f) => {
-            let s = f.to_string();
-            if s.ends_with(".0") {
-                s[..s.len() - 2].to_string()
-            } else {
-                s
-            }
-        }
+        LiteralValue::Number(f) => crate::coercion::number_to_text(*f),
         other => other.to_string(),
     }
 }
@@ -282,8 +275,8 @@ impl Function for TextSplitFn {
     }
 
     fn arg_schema(&self) -> &'static [ArgSchema] {
-        use once_cell::sync::Lazy;
-        static SCHEMA: Lazy<Vec<ArgSchema>> = Lazy::new(arg_textsplit);
+        use std::sync::LazyLock;
+        static SCHEMA: LazyLock<Vec<ArgSchema>> = LazyLock::new(arg_textsplit);
         &SCHEMA
     }
 
@@ -438,14 +431,7 @@ fn value_to_text_repr(v: &LiteralValue, strict: bool) -> String {
                 s.clone()
             }
         }
-        LiteralValue::Number(n) => {
-            let s = n.to_string();
-            if s.ends_with(".0") {
-                s[..s.len() - 2].to_string()
-            } else {
-                s
-            }
-        }
+        LiteralValue::Number(n) => crate::coercion::number_to_text(*n),
         LiteralValue::Int(i) => i.to_string(),
         LiteralValue::Boolean(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
         LiteralValue::Empty => String::new(),
@@ -534,8 +520,8 @@ impl Function for ValueToTextFn {
     }
 
     fn arg_schema(&self) -> &'static [ArgSchema] {
-        use once_cell::sync::Lazy;
-        static SCHEMA: Lazy<Vec<ArgSchema>> = Lazy::new(arg_valuetotext);
+        use std::sync::LazyLock;
+        static SCHEMA: LazyLock<Vec<ArgSchema>> = LazyLock::new(arg_valuetotext);
         &SCHEMA
     }
 
@@ -665,8 +651,8 @@ impl Function for ArrayToTextFn {
     }
 
     fn arg_schema(&self) -> &'static [ArgSchema] {
-        use once_cell::sync::Lazy;
-        static SCHEMA: Lazy<Vec<ArgSchema>> = Lazy::new(arg_arraytotext);
+        use std::sync::LazyLock;
+        static SCHEMA: LazyLock<Vec<ArgSchema>> = LazyLock::new(arg_arraytotext);
         &SCHEMA
     }
 

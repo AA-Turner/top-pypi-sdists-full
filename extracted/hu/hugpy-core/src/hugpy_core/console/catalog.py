@@ -46,6 +46,37 @@ def models() -> list:
     return out
 
 
+def allocation_models() -> list:
+    """Serving rows and Discovery units with a recorded copy on a central drive."""
+    result = {row['model_key']: dict(row, central=None, hot_workers=[]) for row in models()}
+    for unit in sql.rows(
+        "SELECT u.model_key, u.variation, max(u.bytes) AS bytes, max(u.task) AS task, max(u.engine) AS engine, "
+        "json_group_array(DISTINCT json_extract(place.value, '$.root')) AS drives, "
+        "max(CASE WHEN json_extract(place.value, '$.source') = 1 AND u.content_id IS NOT NULL THEN 1 ELSE 0 END) AS verified "
+        "FROM units u, json_each(u.row, '$.locations') place "
+        "WHERE json_extract(place.value, '$.role') = 'central' AND json_extract(place.value, '$.present') = 1 "
+        "GROUP BY u.model_key, u.variation ORDER BY u.model_key, u.variation"
+    ):
+        key = modelsdb.unit_id(unit['model_key'], unit['variation'])
+        task = unit['task']
+        row = result.setdefault(key, dict(
+            name=key, key=key, model_key=key, hub_id=unit['model_key'], folder=unit['model_key'],
+            framework=unit['engine'], engine=unit['engine'], primary_task=task, task=task, tasks=[task] if task else [],
+            size_bytes=unit['bytes'], total_bytes=unit['bytes'], status='unavailable', source='discovery', workers=[],
+            hot_workers=[]))
+        row.update(on_central=True, central=dict(drives=[root for root in json.loads(unit['drives']) if root],
+                                                verified=bool(unit['verified'])))
+    for copy in sql.rows(
+        "SELECT DISTINCT u.wrapper, u.model_key, u.variation FROM units u, json_each(u.row, '$.locations') place "
+        "WHERE json_extract(place.value, '$.role') IN ('worker', 'immutable') "
+        "AND json_extract(place.value, '$.present') = 1"
+    ):
+        row = result.get(modelsdb.unit_id(copy['model_key'], copy['variation']))
+        if row is not None:
+            row['hot_workers'].append(copy['wrapper'])
+    return list(result.values())
+
+
 def calls_raw(limit: int = 100, before: int = None, load: str = None, worker: str = None, model: str = None) -> dict:
     """The call log as the wrappers recorded it, newest first: every row whole, with ``worker`` (whose it is),
     ``id`` (Core's own number for the row, to page by) and ``box_id`` (the row's number on its wrapper)."""

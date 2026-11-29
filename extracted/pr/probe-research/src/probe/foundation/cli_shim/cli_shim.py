@@ -63,7 +63,7 @@ REPEATED_DEATHS = ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGPIPE")
 #: Another copy's own service roots (D13): `<machine root>/copies/<hash of its sys.prefix>`.
 COPY_KEY_LEN = 12
 #: What a person reads when no service can be reached (D4, T39).
-REINSTALL_HINT = "reinstall: https://research.prbe.ai/install"
+REINSTALL_HINT = "reinstall: https://platform.prbe.ai/install"
 LIFEBOAT_HINT = "repair it with:  /bin/sh {lifeboat} cli    (or " + REINSTALL_HINT + ")"
 #: An uninstall that stopped halfway keeps every other `probe` off: these two finish it.
 HALFWAY_UNINSTALL = ("an uninstall of Probe stopped halfway; run `probe repair` to finish it and set Probe up "

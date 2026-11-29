@@ -582,7 +582,7 @@ class RedditSearchPost(BaseModel):
     score: int = Field(description="Net score (upvotes minus downvotes) at fetch time.")
     selftext: str | None = Field(
         default=None,
-        description="Body text of a self post, as Markdown. Empty on a link post, which has no body.",
+        description="Body text the author wrote: Reddit Markdown, or plain text with the formatting lost, depending on the source. A link, image, video or gallery post can carry body text too. Empty when the post has none, and on a crosspost, which has no body of its own; some sources return it empty on every post that is not a text post, and some give a crosspost the original post's body.",
     )
     subreddit: str = Field(
         description="Subreddit name, without the r/ prefix. Populated whenever the provider has data for the entity."
@@ -591,7 +591,7 @@ class RedditSearchPost(BaseModel):
         description="Post title. Populated whenever the provider has data for the entity."
     )
     url: str = Field(
-        description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. A text post that also carries an image may give either its thread URL or the image URL. Populated whenever the provider has data for the entity."
+        description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. On a crosspost a source may give the original post's destination, its thread, its media file or its gallery page. Some sources give a video post's thread URL instead of its v.redd.it link. A text post that also carries an image may give either its thread URL or the image URL. permalink always holds this post's own thread. Populated whenever the provider has data for the entity."
     )
 
 
@@ -693,7 +693,7 @@ class RedditSubredditPostsPost(BaseModel):
     score: int = Field(description="Net score (upvotes minus downvotes) at fetch time.")
     selftext: str | None = Field(
         default=None,
-        description="Body text of a self post, as Markdown. Empty on a link post, which has no body.",
+        description="Body text the author wrote: Reddit Markdown, or plain text with the formatting lost, depending on the source. A link, image, video or gallery post can carry body text too. Empty when the post has none, and on a crosspost, which has no body of its own; some sources return it empty on every post that is not a text post, and some give a crosspost the original post's body.",
     )
     subreddit: str = Field(
         description="Subreddit name, without the r/ prefix. Populated whenever the provider has data for the entity."
@@ -707,7 +707,7 @@ class RedditSubredditPostsPost(BaseModel):
         description="Share of votes on the post that are upvotes, between 0 and 1.",
     )
     url: str = Field(
-        description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. A text post that also carries an image may give either its thread URL or the image URL. Populated whenever the provider has data for the entity."
+        description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. On a crosspost a source may give the original post's destination, its thread, its media file or its gallery page. Some sources give a video post's thread URL instead of its v.redd.it link. A text post that also carries an image may give either its thread URL or the image URL. permalink always holds this post's own thread. Populated whenever the provider has data for the entity."
     )
 
 
@@ -761,7 +761,7 @@ class RedditSubredditSearchPost(BaseModel):
     score: int = Field(description="Net score (upvotes minus downvotes) at fetch time.")
     selftext: str | None = Field(
         default=None,
-        description="Body text of a self post, as Markdown. Empty on a link post, which has no body.",
+        description="Body text the author wrote: Reddit Markdown, or plain text with the formatting lost, depending on the source. A link, image, video or gallery post can carry body text too. Empty when the post has none, and on a crosspost, which has no body of its own; some sources return it empty on every post that is not a text post, and some give a crosspost the original post's body.",
     )
     subreddit: str = Field(
         description="Subreddit name, without the r/ prefix. Populated whenever the provider has data for the entity."
@@ -770,7 +770,7 @@ class RedditSubredditSearchPost(BaseModel):
         description="Post title. Populated whenever the provider has data for the entity."
     )
     url: str = Field(
-        description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. A text post that also carries an image may give either its thread URL or the image URL. Populated whenever the provider has data for the entity."
+        description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. On a crosspost a source may give the original post's destination, its thread, its media file or its gallery page. Some sources give a video post's thread URL instead of its v.redd.it link. A text post that also carries an image may give either its thread URL or the image URL. permalink always holds this post's own thread. Populated whenever the provider has data for the entity."
     )
 
 
@@ -958,7 +958,7 @@ class RedditUserPostsPost(BaseModel):
     )
     selftext: str | None = Field(
         default=None,
-        description="Body text of a self post, as Markdown. Empty on a link post, which has no body.",
+        description="Body text the author wrote: Reddit Markdown, or plain text with the formatting lost, depending on the source. A link, image, video or gallery post can carry body text too. Empty when the post has none, and on a crosspost, which has no body of its own; some sources return it empty on every post that is not a text post, and some give a crosspost the original post's body.",
     )
     subreddit: str | None = Field(
         default=None,
@@ -974,7 +974,7 @@ class RedditUserPostsPost(BaseModel):
     )
     url: str | None = Field(
         default=None,
-        description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. A text post that also carries an image may give either its thread URL or the image URL. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="The post's destination link: the external URL for a link post, the media URL for an image, gallery or video post, or the thread URL for a text post. On a crosspost a source may give the original post's destination, its thread, its media file or its gallery page. Some sources give a video post's thread URL instead of its v.redd.it link. A text post that also carries an image may give either its thread URL or the image URL. permalink always holds this post's own thread. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
 
 
@@ -1033,7 +1033,7 @@ class RedditNamespace:
         Fetch a single Reddit post by URL, including its full body text, score,
         comment count, upvote ratio, and subreddit, as normalized JSON.
 
-        Price: $0.0005 per request.
+        Price: $0.00049 per request.
 
         Example:
             res = client.reddit.post(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -1202,7 +1202,7 @@ class RedditNamespace:
 
         Fetch posts from a subreddit listing (hot, new, or top).
 
-        Price: $0.00037 per request.
+        Price: $0.00038 per request.
 
         Example:
             res = client.reddit.subreddit_posts(subreddit="programming")
@@ -1245,7 +1245,7 @@ class RedditNamespace:
 
         Search posts within a single subreddit by query, sort, and timeframe.
 
-        Price: $0.00034 per request.
+        Price: $0.00035 per request.
 
         Example:
             res = client.reddit.subreddit_search(query="push ups", subreddit="Fitness")
@@ -1428,7 +1428,7 @@ class AsyncRedditNamespace:
         Fetch a single Reddit post by URL, including its full body text, score,
         comment count, upvote ratio, and subreddit, as normalized JSON.
 
-        Price: $0.0005 per request.
+        Price: $0.00049 per request.
 
         Example:
             res = client.reddit.post(url="https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/")
@@ -1597,7 +1597,7 @@ class AsyncRedditNamespace:
 
         Fetch posts from a subreddit listing (hot, new, or top).
 
-        Price: $0.00037 per request.
+        Price: $0.00038 per request.
 
         Example:
             res = client.reddit.subreddit_posts(subreddit="programming")
@@ -1640,7 +1640,7 @@ class AsyncRedditNamespace:
 
         Search posts within a single subreddit by query, sort, and timeframe.
 
-        Price: $0.00034 per request.
+        Price: $0.00035 per request.
 
         Example:
             res = client.reddit.subreddit_search(query="push ups", subreddit="Fitness")

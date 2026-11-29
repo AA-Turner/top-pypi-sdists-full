@@ -10,6 +10,12 @@ REPORT_INTERVAL_SECONDS = 15
 SILENT_AFTER_MISSED_REPORTS = 3
 #: A silent node with no other signal is `retired` (credential revoked, stints closed) after this.
 RETIRE_AFTER_SECONDS = 24 * 3600
+#: An `uninstalling` node unheard this long since its newest report is `retired` (credential revoked for
+#: good, stints closed): nothing on it heard the order, so it would otherwise read "Removing Probe" forever.
+UNINSTALL_ORDER_TIMEOUT_SECONDS = 10 * 60
+#: A pod-mode node (`ephemeral`: one job's container) unheard this long is `retired`: a container never comes
+#: back (a restart enrolls a new node), so it does not wait out the 24 h a machine gets.
+CONTAINER_GONE_AFTER_SECONDS = 5 * 60
 #: The metric step grid, shared with the SDK hardware rail (`sdk/hardware/grid.py` HW_STEP_SECONDS).
 STEP_SECONDS = 60
 #: The latest full report is kept on the node row for the live view; larger reports are refused. 256 KiB holds
@@ -141,3 +147,5 @@ class StintEndReason(StrEnum):
     NODE_RELEASED = "node_released"
     #: The GPU fell off the bus (Xid 79): the daemon named it in `health.lost_gpus` (conformance F-18).
     GPU_LOST = "gpu_lost"
+    #: The matched run ended while its node was not reporting (silent or released): the job is over (0557).
+    RUN_ENDED = "run_ended"

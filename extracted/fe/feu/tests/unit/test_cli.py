@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING
+import re
+from datetime import UTC, datetime, timedelta
+from inspect import signature
+from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -12,7 +15,7 @@ pytest.importorskip("click")
 from click.testing import CliRunner
 
 from feu import __version__
-from feu.cli import cli
+from feu.cli import _use_utf8_streams, cli
 from feu.compat import Target, UnsupportedVersionError
 from feu.install import InstallerSpec
 from feu.testing import click_available
@@ -29,7 +32,11 @@ NUMPY_PY39 = ["--pkg-name", "numpy", "--python-version", "3.9", "--no-free-threa
 
 @pytest.fixture
 def runner() -> CliRunner:
-    return CliRunner()
+    # click < 8.2 mixes stderr into stdout unless asked not to; the option is gone in 8.2.
+    kwargs: dict[str, Any] = {}
+    if "mix_stderr" in signature(CliRunner).parameters:
+        kwargs["mix_stderr"] = False
+    return CliRunner(**kwargs)
 
 
 #################################
@@ -49,6 +56,25 @@ def test_cli_help(runner: CliRunner) -> None:
     result = runner.invoke(cli, ["--help"])
     assert result.exit_code == 0
     assert "package-versions" in result.output
+
+
+@click_available
+@pytest.mark.parametrize(
+    "command",
+    [
+        [],
+        ["install"],
+        ["find-closest-version"],
+        ["check-valid-version"],
+        ["package-versions"],
+        ["benchmark-trend"],
+    ],
+)
+def test_cli_help_does_not_show_the_docstring_sections(
+    runner: CliRunner, command: list[str]
+) -> None:
+    result = runner.invoke(cli, [*command, "--help"])
+    assert "Args:" not in result.output
 
 
 @click_available
@@ -175,7 +201,7 @@ def test_install_unsupported_version_exits_with_1(runner: CliRunner) -> None:
     with patch("feu.cli.install_package_closest_version", mock):
         result = runner.invoke(cli, ["install", "-n", "numpy", "-v", "1.24.*"])
     assert result.exit_code == 1
-    assert "no compatible version" in result.output
+    assert "no compatible version" in result.stderr
 
 
 @click_available
@@ -194,7 +220,7 @@ def test_install_does_not_accept_target_options(runner: CliRunner) -> None:
 def test_install_invalid_wildcard_is_a_usage_error(runner: CliRunner) -> None:
     result = runner.invoke(cli, ["install", "-n", "numpy", "-v", "2.*.1"])
     assert result.exit_code == 2
-    assert "invalid version wildcard" in result.output
+    assert "invalid version wildcard" in result.stderr
 
 
 @click_available
@@ -281,7 +307,7 @@ def test_find_closest_version_unsupported_prints_the_message(runner: CliRunner) 
     mock = Mock(side_effect=UnsupportedVersionError("no version matches '3.*'"))
     with patch("feu.cli.find_closest_version_", mock):
         result = runner.invoke(cli, ["find-closest-version", *NUMPY_PY39, "-v", "3.*"])
-    assert "no version matches '3.*'" in result.output
+    assert "no version matches '3.*'" in result.stderr
 
 
 @click_available
@@ -523,3 +549,345 @@ def test_package_versions_missing_pyproject_is_a_usage_error(
 ) -> None:
     result = runner.invoke(cli, ["package-versions", "--pyproject", str(tmp_path / "missing.toml")])
     assert result.exit_code == 2
+
+
+#####################################
+#     Tests for benchmark-trend     #
+#####################################
+
+
+def write_run(path: Path, median: float, *, days_ago: int) -> None:
+    date = datetime.now(tz=UTC) - timedelta(days=days_ago)
+    bench = {"name": "test_a_benchmark", "stats": {"median": median}}
+    path.write_text(json.dumps({"datetime": date.isoformat(), "benchmarks": [bench]}))
+
+
+@click_available
+def test_benchmark_trend_no_results(runner: CliRunner, tmp_path: Path) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert (result.exit_code, result.stdout, result.stderr) == (
+        0,
+        "",
+        f"No benchmark results (median) in the last 90 days in {tmp_path}.\n",
+    )
+
+
+@click_available
+def test_benchmark_trend_prints_the_report(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--days", "5"])
+    assert result.stdout == (
+        "## Benchmarks (median) over the last 5 days (1 run)\n\n"
+        "| Benchmark | Latest (µs) | First (µs) | Change | Median (µs) | Min (µs) | Max (µs) "
+        "| Runs | Trend |\n"
+        "|---|---:|---:|---:|---:|---:|---:|---:|---|\n"
+        "| a | 1000 | 1000 | +0.0% | 1000 | 1000 | 1000 | 1 | `▁` |\n"
+    )
+
+
+@click_available
+def test_benchmark_trend_writes_annotations_to_stderr(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=2)
+    write_run(tmp_path / "0001_2.json", 0.002, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert result.stderr == (
+        "::warning title=Regression::a is 100.0%25 slower than the median of the previous runs "
+        "(2000 µs instead of 1000 µs)\n"
+    )
+
+
+@click_available
+def test_benchmark_trend_threshold(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=2)
+    write_run(tmp_path / "0001_2.json", 0.002, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--threshold", "150"])
+    assert result.stderr == ""
+
+
+@click_available
+def test_benchmark_trend_prune(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_old.json", 0.001, days_ago=10)
+    runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--days", "5", "--prune"])
+    assert not (tmp_path / "0001_old.json").exists()
+
+
+@click_available
+def test_benchmark_trend_import_kind(runner: CliRunner, tmp_path: Path) -> None:
+    date = datetime.now(tz=UTC) - timedelta(days=1)
+    bench = {"name": "test_import", "param": "a", "extra_info": {"import_seconds_median": 0.001}}
+    tmp_path.joinpath("0001_1.json").write_text(
+        json.dumps({"datetime": date.isoformat(), "benchmarks": [bench]})
+    )
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--kind", "import"])
+    assert result.stdout.startswith("## Import time (median) over the last 90 days (1 run)\n")
+
+
+@click_available
+def test_benchmark_trend_stat(runner: CliRunner, tmp_path: Path) -> None:
+    date = datetime.now(tz=UTC) - timedelta(days=1)
+    bench = {"name": "test_a_benchmark", "stats": {"median": 0.001, "mean": 0.003}}
+    tmp_path.joinpath("0001_1.json").write_text(
+        json.dumps({"datetime": date.isoformat(), "benchmarks": [bench]})
+    )
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--stat", "mean"])
+    assert result.stdout.splitlines()[-1] == (
+        "| a | 3000 | 3000 | +0.0% | 3000 | 3000 | 3000 | 1 | `▁` |"
+    )
+
+
+@click_available
+def test_benchmark_trend_unit(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--unit", "ms"])
+    assert result.stdout.splitlines()[-1] == (
+        "| a | 1.00 | 1.00 | +0.0% | 1.00 | 1.00 | 1.00 | 1 | `▁` |"
+    )
+
+
+@click_available
+def test_benchmark_trend_unit_in_the_annotations(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=2)
+    write_run(tmp_path / "0001_2.json", 0.002, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--unit", "ms"])
+    assert result.stderr.endswith("(2.00 ms instead of 1.00 ms)\n")
+
+
+@click_available
+def test_benchmark_trend_unknown_unit_is_a_usage_error(runner: CliRunner, tmp_path: Path) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--unit", "min"])
+    assert (result.exit_code, "'min' is not one of" in result.stderr) == (2, True)
+
+
+@click_available
+def test_benchmark_trend_scale_is_not_an_option(runner: CliRunner, tmp_path: Path) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--scale", "2"])
+    found = re.search(r"No such option:? '?--scale", result.stderr)
+    assert (result.exit_code, found is not None) == (2, True)
+
+
+@click_available
+def test_benchmark_trend_unknown_stat_is_a_usage_error(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--stat", "unknown"])
+    assert (result.exit_code, "'unknown' is not one of" in result.stderr) == (2, True)
+
+
+@click_available
+def test_benchmark_trend_unknown_kind_is_a_usage_error(runner: CliRunner, tmp_path: Path) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--kind", "unknown"])
+    assert result.exit_code == 2
+
+
+@click_available
+def test_benchmark_trend_missing_storage_is_a_usage_error(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path / "missing")])
+    assert result.exit_code == 2
+
+
+@click_available
+def test_benchmark_trend_invalid_file_is_a_usage_error(runner: CliRunner, tmp_path: Path) -> None:
+    tmp_path.joinpath("0001_bad.json").write_text("not json")
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert (result.exit_code, "0001_bad.json: not a pytest-benchmark result" in result.stderr) == (
+        2,
+        True,
+    )
+
+
+@click_available
+def test_benchmark_trend_invalid_file_deletes_nothing(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_old.json", 0.001, days_ago=10)
+    tmp_path.joinpath("0002_bad.json").write_text("not json")
+    runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--days", "5", "--prune"])
+    assert (tmp_path / "0001_old.json").exists()
+
+
+@click_available
+def test_benchmark_trend_prune_when_every_run_is_old(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_old.json", 0.001, days_ago=10)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--days", "5", "--prune"])
+    assert (result.exit_code, (tmp_path / "0001_old.json").exists()) == (0, False)
+
+
+@click_available
+def test_benchmark_trend_foreign_json_is_ignored(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=1)
+    tmp_path.joinpath("config.json").write_text('{"x": 1}')
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert result.exit_code == 0
+
+
+@click_available
+def test_benchmark_trend_no_results_message_names_the_kind_stat_and_window(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    args = ["benchmark-trend", str(tmp_path), "--kind", "import", "--stat", "min", "--days", "3"]
+    result = runner.invoke(cli, args)
+    assert result.stderr == f"No import results (min) in the last 3 days in {tmp_path}.\n"
+
+
+@click_available
+def test_benchmark_trend_fail_on_regression_exits_one(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=2)
+    write_run(tmp_path / "0001_2.json", 0.002, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--fail-on-regression"])
+    assert (result.exit_code, "Regressions" in result.stdout) == (1, True)
+
+
+@click_available
+def test_benchmark_trend_fail_on_regression_without_regression_exits_zero(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=2)
+    write_run(tmp_path / "0001_2.json", 0.001, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--fail-on-regression"])
+    assert result.exit_code == 0
+
+
+@click_available
+def test_benchmark_trend_regression_exits_zero_by_default(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=2)
+    write_run(tmp_path / "0001_2.json", 0.002, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert result.exit_code == 0
+
+
+@click_available
+def test_benchmark_trend_fail_on_regression_prunes_before_failing(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    write_run(tmp_path / "0001_old.json", 0.001, days_ago=10)
+    write_run(tmp_path / "0002_1.json", 0.001, days_ago=2)
+    write_run(tmp_path / "0003_2.json", 0.002, days_ago=1)
+    args = ["benchmark-trend", str(tmp_path), "--days", "5", "--prune", "--fail-on-regression"]
+    result = runner.invoke(cli, args)
+    assert (result.exit_code, (tmp_path / "0001_old.json").exists()) == (1, False)
+
+
+@click_available
+def test_benchmark_trend_standard_output_has_only_the_report(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=2)
+    write_run(tmp_path / "0001_2.json", 0.002, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert "::warning" not in result.stdout
+
+
+@click_available
+def test_benchmark_trend_baseline_runs(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=3)
+    write_run(tmp_path / "0001_2.json", 0.004, days_ago=2)
+    write_run(tmp_path / "0001_3.json", 0.005, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--baseline-runs", "1"])
+    assert result.stderr == ""
+
+
+@click_available
+def test_benchmark_trend_window_is_not_an_option(runner: CliRunner, tmp_path: Path) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--window", "2"])
+    found = re.search(r"No such option:? '?--window", result.stderr)
+    assert (result.exit_code, found is not None) == (2, True)
+
+
+@click_available
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--days", "0"],
+        ["--days", "-1"],
+        ["--baseline-runs", "0"],
+        ["--threshold", "0"],
+        ["--threshold", "-5"],
+    ],
+)
+def test_benchmark_trend_out_of_range_is_a_usage_error(
+    runner: CliRunner, tmp_path: Path, args: list[str]
+) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), *args])
+    assert (result.exit_code, result.stdout) == (2, "")
+
+
+@click_available
+def test_benchmark_trend_days_zero_message(runner: CliRunner, tmp_path: Path) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--days", "0"])
+    assert "0 is not in the range x>=1" in result.stderr
+
+
+@click_available
+def test_benchmark_trend_duplicate_label_is_a_usage_error(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    date = datetime.now(tz=UTC) - timedelta(days=1)
+    benchmarks = [
+        {"name": "test_a_benchmark", "fullname": f"t.py::{name}", "stats": {"median": 0.001}}
+        for name in ("A::test_a_benchmark", "B::test_a_benchmark")
+    ]
+    tmp_path.joinpath("0001_1.json").write_text(
+        json.dumps({"datetime": date.isoformat(), "benchmarks": benchmarks})
+    )
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert (result.exit_code, "use label='fullname'" in result.stderr) == (2, True)
+
+
+@click_available
+def test_benchmark_trend_fullname_label(runner: CliRunner, tmp_path: Path) -> None:
+    date = datetime.now(tz=UTC) - timedelta(days=1)
+    benchmarks = [
+        {"name": "test_a_benchmark", "fullname": f"t.py::{name}", "stats": {"median": 0.001}}
+        for name in ("A::test_a_benchmark", "B::test_a_benchmark")
+    ]
+    tmp_path.joinpath("0001_1.json").write_text(
+        json.dumps({"datetime": date.isoformat(), "benchmarks": benchmarks})
+    )
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--label", "fullname"])
+    assert "| t.py::A::test_a_benchmark |" in result.stdout
+
+
+@click_available
+def test_benchmark_trend_unknown_label_is_a_usage_error(runner: CliRunner, tmp_path: Path) -> None:
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path), "--label", "path"])
+    assert result.exit_code == 2
+
+
+@click_available
+def test_benchmark_trend_two_machines_have_two_sections(runner: CliRunner, tmp_path: Path) -> None:
+    (tmp_path / "linux").mkdir()
+    (tmp_path / "mac").mkdir()
+    write_run(tmp_path / "linux" / "0001_1.json", 0.001, days_ago=1)
+    write_run(tmp_path / "mac" / "0001_1.json", 0.001, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert [line for line in result.stdout.splitlines() if line.startswith("### ")] == [
+        "### linux",
+        "### mac",
+    ]
+
+
+@click_available
+def test_benchmark_trend_writes_utf8(runner: CliRunner, tmp_path: Path) -> None:
+    write_run(tmp_path / "0001_1.json", 0.001, days_ago=1)
+    result = runner.invoke(cli, ["benchmark-trend", str(tmp_path)])
+    assert "µs" in result.stdout
+
+
+@click_available
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_use_utf8_streams_reconfigures_the_stream(
+    stream: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Mock()
+    monkeypatch.setattr(f"sys.{stream}", fake)
+    _use_utf8_streams()
+    fake.reconfigure.assert_called_once_with(encoding="utf-8")
+
+
+def test_use_utf8_streams_ignores_a_stream_without_reconfigure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sys.stdout", object())
+    monkeypatch.setattr("sys.stderr", object())
+    _use_utf8_streams()

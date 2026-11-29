@@ -270,16 +270,26 @@ class VerneYamAdapter:
             or policy_contract.hold_behavior != "wait"
         ):
             raise YamHardwareError("Verne V0.5 on the YAM runs its bimanual 21-value contract.")
-        return self.pose.execution_contract(replace(
+        joints = self.pose.execution_contract(replace(
             policy_contract, action_dim=2 * C.POSE_WIDTH, action_space="absolute_eef_6d",
             hold_behavior="current_position"))
+        return replace(
+            joints,
+            min_replan_steps=policy_contract.min_replan_steps,
+            episode_tick_steps=policy_contract.episode_tick_steps,
+            wire_image=policy_contract.wire_image,
+        )
 
     def provisional_contract(self) -> RuntimeContract:
+        from dreamscale_transport.images import STRETCH_256_OPENCV
+
         return self.execution_contract(RuntimeContract(
             action_hz=float(C.ACTION_HZ), chunk_size=C.DEFAULT_EXECUTED_ACTIONS,
             action_dim=C.ACTION_DIM, action_space=C.ACTION_SPACE, hold_behavior="wait",
             fixed_rate=True, execution_horizon=C.DEFAULT_EXECUTED_ACTIONS,
+            min_replan_steps=min(C.MIN_REPLAN_STEPS, C.DEFAULT_EXECUTED_ACTIONS - 1),
             episode_tick_steps=C.TICK_STEPS,
+            wire_image=STRETCH_256_OPENCV,
         ))
 
     def require_session(self, policy) -> None:

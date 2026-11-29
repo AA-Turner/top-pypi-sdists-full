@@ -1192,11 +1192,11 @@ def _error_problem(resp: httpx.Response) -> str:
 
 def _unavailable_code(model: str) -> str | None:
     """The error a deployment base's sessions get from a control plane that predates them
-    (``DeployBase.unavailable``), by the name the session opens it by."""
+    (``Session.unavailable``), by the name the session opens it by."""
     from dreamscale import deploy_bases
 
     base = deploy_bases.of_model(model)
-    return base.unavailable if base is not None else None
+    return base.session.unavailable if base is not None else None
 
 
 def _base_unknown(resp: httpx.Response) -> bool:

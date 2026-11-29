@@ -90,10 +90,12 @@ class MapsPlaceInput(TypedDict, total=False):
             Literal[
                 "city",
                 "countryCode",
+                "image",
                 "neighborhood",
                 "permanentlyClosed",
                 "plusCode",
                 "postalCode",
+                "priceLevel",
                 "state",
                 "street",
             ]
@@ -177,6 +179,7 @@ class MapsSearchInput(TypedDict, total=False):
                 "city",
                 "countryCode",
                 "hours",
+                "image",
                 "permanentlyClosed",
                 "postalCode",
                 "priceLevel",
@@ -703,7 +706,7 @@ class MapsNamespace:
         a location) and get the best-matching place with available address, contact,
         rating, and coordinate details as normalized JSON.
 
-        Price: $0.00099 per request.
+        Price: $0.001 per request.
 
         Example:
             res = client.maps.place(location="San Francisco, CA", query="Blue Bottle Coffee")
@@ -724,7 +727,7 @@ class MapsNamespace:
         Fetch up to 100 Google Maps reviews for a place by place ID, sorted the way
         you need, in one normalized response.
 
-        Price: $0 per request plus $0.00004 per result (maximum $0.0035).
+        Price: $0.00015 per request plus $0.00002 per result (maximum $0.00215).
 
         Example:
             res = client.maps.reviews(limit=3, placeId="ChIJN1t_tDeuEmsRUsoyG83frY4")
@@ -743,7 +746,7 @@ class MapsNamespace:
         normalized place records with ratings, addresses, and contact basics per
         request.
 
-        Price: $0.00126 per request.
+        Price: $0.0012 per request.
 
         Example:
             res = client.maps.search(limit=3, location="Austin, TX", query="coffee")
@@ -839,7 +842,7 @@ class AsyncMapsNamespace:
         a location) and get the best-matching place with available address, contact,
         rating, and coordinate details as normalized JSON.
 
-        Price: $0.00099 per request.
+        Price: $0.001 per request.
 
         Example:
             res = client.maps.place(location="San Francisco, CA", query="Blue Bottle Coffee")
@@ -860,7 +863,7 @@ class AsyncMapsNamespace:
         Fetch up to 100 Google Maps reviews for a place by place ID, sorted the way
         you need, in one normalized response.
 
-        Price: $0 per request plus $0.00004 per result (maximum $0.0035).
+        Price: $0.00015 per request plus $0.00002 per result (maximum $0.00215).
 
         Example:
             res = client.maps.reviews(limit=3, placeId="ChIJN1t_tDeuEmsRUsoyG83frY4")
@@ -879,7 +882,7 @@ class AsyncMapsNamespace:
         normalized place records with ratings, addresses, and contact basics per
         request.
 
-        Price: $0.00126 per request.
+        Price: $0.0012 per request.
 
         Example:
             res = client.maps.search(limit=3, location="Austin, TX", query="coffee")

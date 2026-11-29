@@ -20,7 +20,7 @@ The owners' builders do the deriving (``lexstore.page_rows``, ``epistemic_graph.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from copy import copy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -30,6 +30,7 @@ from typing import NamedTuple
 import yaml
 
 from .. import (
+    context_refs,
     epistemic_graph,
     find_corpus,
     lexstore,
@@ -43,7 +44,15 @@ from .. import (
 from ..find_types import ParsedPage
 from ..governance import page_admission
 from ..semantic_index import SemanticParentIndexState
-from . import dependency_pass, read, resident_catalogue
+from . import (
+    block_names,
+    dependency_pass,
+    read,
+    referrer_review,
+    relationships,
+    resident_catalogue,
+    unit_anchors,
+)
 
 #: A page's parse and its parent state: what ``page_rows`` and ``page_graph_rows`` both take.
 _Parsed = tuple[ParsedPage | None, SemanticParentIndexState | None]
@@ -55,7 +64,7 @@ class _LexicalPage(NamedTuple):
     rows: lexstore.PageRows | None
 
 
-ReserveGraph = Callable[[str, tuple[epistemic_graph.PageGraphRecords, ...]], None]
+ReserveGraph = Callable[[str, tuple[epistemic_graph.PageGraphRecords, ...], bool], None]
 
 
 def prepare_lexical_page(
@@ -97,7 +106,6 @@ class _GraphInputs:
     resolver: vault.WikilinkResolver
     stamps: tuple[tuple[str, str], ...]
     type_basis: note_types.Basis
-    landing: Callable[[str, str], tuple[str, str, dict[str, str]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,10 +120,14 @@ class _GraphPage:
 class _FragmentLanding:
     """One drain's proof of current target summaries and their neutral landings."""
 
-    def __init__(self, tx: Connection, root: Path, page_bytes: Callable[[str], bytes]) -> None:
+    def __init__(
+        self, tx: Connection, root: Path, page_bytes: Callable[[str], bytes], *, indexed_names: bool,
+    ) -> None:
         self.tx = tx
         self.root = root
+        self.page_bytes = page_bytes
         self.byte_landing = epistemic_graph.landing_from_bytes(root, page_bytes)
+        self.indexed_names = indexed_names
         self.structures: dict[str, semantic_units.SelectedStructure | None] = {}
         self.landed: dict[tuple[str, str], tuple[str, str, dict[str, str]]] = {}
 
@@ -128,12 +140,12 @@ class _FragmentLanding:
         if not paths:
             return
         rows = self.tx.execute(
-            "SELECT stored.path, stored.sha256, pages.structure_json FROM store_pages AS stored "
+            "SELECT stored.path, stored.sha256, stored.revision, pages.structure_json FROM store_pages AS stored "
             "JOIN pages ON pages.path = stored.path WHERE pages.structure_json IS NOT NULL "
             "AND stored.path IN (SELECT value FROM json_each(?))",
             (json.dumps(sorted(paths)),),
         )
-        for path, digest, raw_summary in rows:
+        for path, digest, revision, raw_summary in rows:
             try:
                 summary = json.loads(raw_summary)
                 if (
@@ -141,9 +153,15 @@ class _FragmentLanding:
                     and summary["parser_version"] == semantic_index.PARSER_VERSION
                     and summary["structural_complete"] is True
                 ):
-                    self.structures[path] = semantic_index.interpret_neutral_summary(path, summary)
+                    self.structures[path] = semantic_index.interpret_neutral_summary(path, summary, source_revision=revision)
             except (AttributeError, IndexError, KeyError, TypeError, ValueError, yaml.YAMLError):
                 continue  # An older or incomplete summary still has its committed source.
+
+    def retain_batch(self, paths: set[str]) -> None:
+        """Keep target summaries shared by consecutive batches, within this batch's size."""
+        self.structures = {path: value for path, value in self.structures.items() if path in paths}
+        self.landed.clear()
+        self.prime(paths)
 
     def __call__(self, canonical: str, fragment: str) -> tuple[str, str, dict[str, str]]:
         key = canonical, fragment
@@ -157,6 +175,72 @@ class _FragmentLanding:
                 answer = self.byte_landing(canonical, fragment)
             self.landed[key] = answer
         return answer
+
+    def parent_reference(self, path: str) -> str | None:
+        structure = self.structures.get(path)
+        if structure is not None:
+            return structure.parent_ref
+        try:
+            raw = self.page_bytes(path).decode("utf-8")
+            return memory_refs.ref_from_markdown(raw) or context_refs.vault_ref(path)
+        except (OSError, ValueError):
+            return None
+
+    def with_aliases(
+        self, targets: set[tuple[str, str]],
+    ) -> Callable[[str, str], tuple[str, str, dict[str, str]]]:
+        """Batch block names and historical bindings for the authored addresses."""
+        named = self._named_landings(targets)
+        wanted: dict[str, list[tuple[str, str]]] = {}
+        for canonical, fragment in targets:
+            if not semantic_units.is_unit_anchor_shaped(fragment):
+                continue
+            rel = epistemic_graph._page_rel(canonical)
+            if parent := self.parent_reference(rel):
+                reference = semantic_units._anchored_unit_ref(parent, fragment.removeprefix("^"))
+                wanted.setdefault(reference, []).append((canonical, fragment))
+        aliases = unit_anchors.lookup_many(self.tx, wanted)
+        self.prime({identity.parent_path for identity in aliases.values()})
+        landed = {}
+        for reference, identity in aliases.items():
+            path = identity.parent_path
+            parent_ref = unit_anchors.identity_parent(identity)
+            # An alias binds a logical anchor. A physical block can reuse its spelling.
+            target = self(path, identity.anchor) if self.parent_reference(path) == parent_ref else None
+            if target is not None and target[2].get("fragment_resolution") != "unit":
+                target = None
+            for canonical, fragment in wanted[reference]:
+                direct = named.get((canonical, fragment)) or self(canonical, fragment)
+                if target is not None and direct[:2] == target[:2]:
+                    continue
+                source = epistemic_graph._page_rel(canonical)
+                destination, page, _ = target if target is not None else self(canonical, "")
+                landed[canonical, fragment] = destination, page, {
+                    "target_fragment": fragment, "fragment_resolution": "unit" if target is not None else "missing",
+                    "alias_anchor": identity.anchor, "alias_source_path": source, "alias_parent_ref": parent_ref,
+                    "alias_conflict": direct[2].get("fragment_resolution") in ("unit", "ambiguous"),
+                }
+
+        def land(canonical: str, fragment: str) -> tuple[str, str, dict[str, str]]:
+            target = canonical, fragment
+            return landed.get(target) or named.get(target) or self(canonical, fragment)
+
+        return land if landed or named else self
+
+    def _named_landings(
+        self, targets: set[tuple[str, str]],
+    ) -> dict[tuple[str, str], tuple[str, str, dict[str, str]]]:
+        if not self.indexed_names:
+            return {}
+        wanted = {
+            (epistemic_graph._page_rel(canonical), fragment[1:]): (canonical, fragment)
+            for canonical, fragment in targets if fragment.startswith("^")
+            and self.structures.get(epistemic_graph._page_rel(canonical)) is not None
+        }
+        return {
+            wanted[path, name]: epistemic_graph.named_unit_landing(path, "^" + name, matches)
+            for (path, name), matches in block_names.lookup(self.tx, wanted).items()
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +269,7 @@ def derive_paths(
     prepared_lexical: Mapping[str, _LexicalPage] | None = None,
     reserve_graph: ReserveGraph | None = None,
     metered: frozenset[str] = frozenset(),
+    relationship_moves: frozenset[str] = frozenset(),
     dependency_revisions: Mapping[str, int] | None = None,
     dependency_limit: int = 32,
 ) -> ResolverDelta:
@@ -214,12 +299,15 @@ def derive_paths(
         prepared_lexical=prepared_lexical,
         reserve_graph=reserve_graph,
         metered=metered,
+        relationship_moves=relationship_moves,
         dependency_revisions=dependency_revisions,
         dependency_limit=dependency_limit,
     ).run()
 
 
-def rederive_pages(tx: Connection, root: Path, rels: list[str]) -> None:
+def rederive_pages(
+    tx: Connection, root: Path, rels: list[str], *, include_relationships: bool = True,
+) -> None:
     """Derive the rows of the stored pages at ``rels`` again from their own bytes.
 
     The registry job calls it once the registries and the access policy that the builders read have
@@ -227,16 +315,18 @@ def rederive_pages(tx: Connection, root: Path, rels: list[str]) -> None:
     re-resolves only the links that name one of its units, as an edit of its bytes would.
     """
     _Derivation(
-        tx, Path(root), written=[], removed=[], refreshed=list(rels), existing=frozenset(rels)
+        tx, Path(root), written=[], removed=[], refreshed=list(rels), existing=frozenset(rels),
+        include_relationships=include_relationships,
     ).run()
 
 
 def resume_dependencies(
     tx: Connection, root: Path, before: tuple, cursor: dependency_pass.DependencyPass, *, limit: int,
+    reserve_graph: ReserveGraph | None = None,
 ) -> bool:
     return _Derivation(
         tx, root, written=[], removed=[], refreshed=[], existing=frozenset(),
-        before=before, dependency_limit=limit,
+        before=before, dependency_limit=limit, reserve_graph=reserve_graph,
     ).resume_dependencies(cursor)
 
 
@@ -254,14 +344,17 @@ class _Derivation:
         prepared_lexical: Mapping[str, _LexicalPage] | None = None,
         reserve_graph: ReserveGraph | None = None,
         metered: frozenset[str] = frozenset(),
+        relationship_moves: frozenset[str] = frozenset(),
         dependency_revisions: Mapping[str, int] | None = None,
         dependency_limit: int = 32,
+        include_relationships: bool = True,
     ) -> None:
         self.tx, self.root, self.existing = tx, root, existing
         self.before_triple = before
         self.prepared_lexical = dict(prepared_lexical or {})
         self.reserve_graph = reserve_graph
         self.metered = metered if reserve_graph is not None else frozenset()
+        self.relationship_moves = relationship_moves
         self.written, self.removed, self.refreshed = written, removed, refreshed
         self.dependency_revisions = dependency_revisions or {}
         self.dependency_limit = dependency_limit
@@ -270,8 +363,15 @@ class _Derivation:
         # them and derives every page's rows (``rederive``), so a commit before then writes none.
         # Released owner1 stores stay writable before the owner2 job creates its optional projections.
         self.projections = frozenset(name for (name,) in tx.execute("SELECT name FROM sqlite_master WHERE type = 'table'"))
+        # The owner pass installs continuation receipts before it rebuilds relationships.
+        self.stored_relationships = include_relationships and {
+            "store_relationships", "graph_dependency_pass",
+        } <= self.projections
         self.links = "inbound_links" in self.projections
         self.unit_links = "graph_unit_links" in self.projections
+        self.unit_aliases = "store_unit_aliases" in self.projections
+        self.unit_names = {block_names.TABLE, block_names.CONFLICTS} <= self.projections
+        self.unit_referrer_review = referrer_review.TABLE in self.projections
         self.stamp_unit_links = self.unit_links and epistemic_graph.unit_links_generation_current(tx)
         # Both columns arrive together in the owner pass's DDL; a store lacking either writes neither.
         self.graph_derived_columns = all(
@@ -293,7 +393,7 @@ class _Derivation:
         # The prior paths that a metered page claims or gives up: links that name one re-resolve to it.
         # One basis for the commit, so that the registry loads once and not once per page parse.
         self.type_basis = epistemic_graph.producer_type_basis(root)
-        self.fragment_landing = _FragmentLanding(tx, root, self.page_bytes)
+        self.fragment_landing = _FragmentLanding(tx, root, self.page_bytes, indexed_names=self.unit_names)
 
     def relayout(self) -> object:
         """The relayout record as this transaction sees it, read once per commit."""
@@ -376,8 +476,12 @@ class _Derivation:
             resolver=resolver,
             stamps=epistemic_graph.graph_registry_stamps(self.root),
             type_basis=self.type_basis,
-            landing=self.fragment_landing,
         )
+        if self.unit_referrer_review and self.removed:
+            self.tx.execute(
+                "DELETE FROM store_unit_referrer_reviews WHERE source_path IN (SELECT value FROM json_each(?))",
+                (json.dumps(self.removed),),
+            )
         for rel in self.removed:
             epistemic_graph.drop_page_graph_rows(self.tx, rel, unit_links=self.unit_links)
         self._write_graph_batch(list(derived), graph, charge=self.metered)
@@ -400,10 +504,16 @@ class _Derivation:
 
             resolver.bound_claims = prior_claims.from_connection(self.root, self.tx)
         inputs = _GraphInputs(
-            resolver, epistemic_graph.graph_registry_stamps(self.root), self.type_basis, self.fragment_landing,
+            resolver, epistemic_graph.graph_registry_stamps(self.root), self.type_basis,
         )
-        paths, following = cursor.batch(self.tx, self.dependency_limit)
-        self._write_graph_batch(sorted(set(paths) - {cursor.path}), inputs, require_live=True)
+        paths, following = cursor.batch(
+            self.tx, self.dependency_limit, include_relationships=self.stored_relationships,
+        )
+        live_paths = set(paths) - {cursor.path}
+        self._write_graph_batch(
+            sorted(live_paths), inputs, charge=live_paths if self.reserve_graph is not None else frozenset(),
+            require_live=True,
+        )
         if self.stamp_unit_links:
             epistemic_graph.stamp_unit_links_generation(self.tx)
         if following is not None:
@@ -429,6 +539,8 @@ class _Derivation:
         """
         for rel in self.removed:
             lexstore.delete_page_rows(self.tx, rel, projections=self.projections)
+            if self.unit_names:
+                block_names.replace_page(self.tx, rel, None)
             memory_refs.replace_identity_row(self.tx, rel, None)
             self._replace_priors(rel, None)
             if self.admission:
@@ -438,6 +550,8 @@ class _Derivation:
             found = self.source(rel)
             lexstore.delete_page_rows(self.tx, rel, projections=self.projections)
             if found is None:
+                if self.unit_names:
+                    block_names.replace_page(self.tx, rel, None)
                 memory_refs.replace_identity_row(self.tx, rel, None)
                 self._replace_priors(rel, None)
                 if self.admission:
@@ -455,6 +569,8 @@ class _Derivation:
             page, rows = prepared.page, prepared.rows
             if rows is not None:
                 lexstore.write_page_rows(self.tx, rows, projections=self.projections)
+            if self.unit_names:
+                block_names.replace_page(self.tx, rel, rows.structure_json if rows is not None else None)
             if self.admission:
                 if page is None and not (in_kb or in_vault) and rel.lower().endswith(".md"):
                     page = find_corpus.parse_page(
@@ -519,17 +635,22 @@ class _Derivation:
                     (json.dumps([rel for rel in batch if owned[rel]]),),
                 )}
                 batch = [rel for rel in batch if not owned[rel] or rel in held]
-            pages = [(rel, self._graph_page(rel)) for rel in batch]
-            targets = epistemic_graph.fragment_dependency_paths(
-                self.root, graph.resolver,
-                (dependency for _, page in pages if page is not None for dependency in page.dependencies),
-            )
-            self.fragment_landing.prime(targets)
-            for rel, page in pages:
-                self._write_graph(rel, page, graph, charge=rel in charge)
+            pages = []
+            for rel in batch:
+                page = self._graph_page(rel)
+                targets = epistemic_graph.fragment_dependency_targets(
+                    self.root, graph.resolver, page.dependencies, source_path=rel,
+                ) if page is not None else set()
+                pages.append((rel, page, targets))
+            self.fragment_landing.prime({
+                epistemic_graph._page_rel(canonical) for _, _, targets in pages for canonical, _ in targets
+            })
+            for rel, page, targets in pages:
+                self._write_graph(rel, page, graph, targets=targets, charge=rel in charge)
 
     def _write_graph(
-        self, rel: str, page: _GraphPage | None, graph: _GraphInputs, *, charge: bool,
+        self, rel: str, page: _GraphPage | None, graph: _GraphInputs, *,
+        targets: set[tuple[str, str]], charge: bool,
     ) -> None:
         """Replace the graph rows of ``rel`` with the ones its bytes derive, or drop them."""
         rows = None
@@ -538,25 +659,85 @@ class _Derivation:
             rows = epistemic_graph.page_graph_rows(
                 self.root, rel, page.raw, page=page.page, state=page.state,
                 resolver=graph.resolver, type_basis=graph.type_basis,
-                target_exists=self.target_exists, landing=graph.landing,
+                target_exists=self.target_exists,
+                landing=self.fragment_landing.with_aliases(targets) if self.unit_aliases else self.fragment_landing,
                 prepared_structure=(
                     json.loads(lexical.structure_json) if lexical and lexical.structure_json else None
                 ),
                 prepared_unit_rows=lexical.unit_rows if lexical else None,
                 prepared_dependencies=page.dependencies, unit_links=self.unit_links,
             )
+        if self.unit_referrer_review:
+            referrer_review.replace_source(self.tx, rel, () if rows is None else rows.unit_links)
         if rows is None:
             if charge and self.reserve_graph is not None:
-                self.reserve_graph(rel, ())  # the page's own rows go; their leaves draw on the reservation
+                self.reserve_graph(rel, (), True)  # leaves of the deleted rows draw on the reservation
             epistemic_graph.drop_page_graph_rows(self.tx, rel, unit_links=self.unit_links)
         else:
             epistemic_graph.write_page_graph_rows(
                 self.tx, rows, graph.stamps, derived_columns=self.graph_derived_columns,
                 unit_links=self.unit_links,
+                relationship_batches=(
+                    self._relationship_edge_batches(rel, page)
+                    if self.stored_relationships and page is not None else ()
+                ),
                 # Pages that link to an original re-derive in the same transaction, so their
                 # graph rows draw on the same reservation as the original's own.
                 before_write=self.reserve_graph if charge else None,
             )
+
+    def _relationship_edge_batches(
+        self, rel: str, page: _GraphPage,
+    ) -> Iterator[tuple[epistemic_graph.GraphEdge, ...]]:
+        """Stream only the active adjacency of current anchors during graph replacement."""
+        bound = {
+            (rel, unit.anchor, page.state.parent_ref): unit for unit in page.state.document.units
+            if unit.anchor is not None and unit.unit_ref is not None
+        }
+        if not bound:
+            return
+        sources = {unit.id: unit for unit in relationships.identities_at(self.tx, set(bound)).values()}
+        landing = _FragmentLanding(self.tx, self.root, self.page_bytes, indexed_names=False)
+        source_ids = sorted(sources)
+        for start in range(0, len(source_ids), read.KEYS_PER_QUERY):
+            source_batch = {key: sources[key] for key in source_ids[start:start + read.KEYS_PER_QUERY]}
+            cursor = None
+            while True:
+                stored = tuple(relationships.outgoing_unit_batch(
+                    self.tx, source_batch, after=cursor, limit=read.KEYS_PER_QUERY,
+                ))
+                if not stored:
+                    break
+                found = self._land_relationship_batch(rel, bound, stored, landing)
+                if found:
+                    yield tuple(found)
+                if len(stored) < read.KEYS_PER_QUERY:
+                    break
+                last = stored[-1].relationship
+                cursor = last.source_unit_id, last.relation_type, last.id
+
+    def _land_relationship_batch(
+        self, rel: str, bound: Mapping[relationships.UnitLocator, semantic_units.SemanticUnit],
+        stored: tuple[relationships.BoundRelationship, ...],
+        landing: _FragmentLanding,
+    ) -> list[epistemic_graph.GraphEdge]:
+        landing.retain_batch({item.target.parent_path for item in stored if item.target is not None})
+        found = []
+        for item in stored:
+            anchor = item.target.anchor if item.target is not None else None
+            parent_ref = item.target.parent_ref if item.target is not None else item.relationship.target_page_ref
+            target_key = epistemic_graph._file_key(item.target_path)
+            target_kind = None
+            if anchor is not None:
+                target_key, _, details = landing(item.target_path, anchor)
+                if details["fragment_resolution"] != "unit":
+                    continue
+                target_kind = details.get("target_kind")
+            found.append(epistemic_graph.stored_relationship_edge(
+                item.relationship.id, item.relationship.relation_type, bound[item.source.locator], rel,
+                item.target_path, target_key, parent_ref, anchor, target_kind,
+            ))
+        return found
 
     # ------------------------------------------------------------------ dependents
 
@@ -578,7 +759,7 @@ class _Derivation:
         Also returns the ones among them that re-resolve because of a metered path.
         """
         # A prior path that gains or loses a claimant moves the links that name it.
-        moved: set[str] = set(self.removed) | self.prior_changed
+        moved = set(self.removed) | self.prior_changed | self.relationship_moves
         edited: set[str] = set()
         for rel in (*self.written, *self.refreshed):
             if rel not in self.existing and rel not in before:
@@ -591,23 +772,29 @@ class _Derivation:
                 edited.add(rel)
         edited -= moved
         resolvers = (before_resolver, after_resolver)
-        chunked = ((edited | moved) & self.dependency_revisions.keys()) - self.metered
+        receipted = (edited | moved) & self.dependency_revisions.keys()
+        chunked = receipted - self.metered
         if "graph_dependency_pass" not in self.projections:
             chunked.clear()
+        # Authored dependents of originals draw on the original batch's capacity floor.
+        # Stored dependents use the same receipt across bounded, separately reserved batches.
+        stored_only = receipted & self.metered if self.stored_relationships else set()
         found = epistemic_graph.dependent_paths(
             self.tx, self._paths_and_priors(moved - chunked), resolvers,
         )
         found |= epistemic_graph.dependent_paths(
             self.tx, self._paths_and_priors(edited - chunked), resolvers, fragments_only=True,
         )
-        previous = dependency_pass.for_paths(self.tx, sorted(chunked))
+        previous = dependency_pass.for_paths(self.tx, sorted(chunked | stored_only))
         covered = set(self.written) | set(self.refreshed) | set(self.removed)
         scheduled = covered | found
         assigned: set[tuple[str, bool]] = set()
         remaining = self.dependency_limit
-        for target in sorted(chunked, key=lambda path: (self.dependency_revisions[path], path)):
-            keys = epistemic_graph._dependency_changed_keys(
-                self._paths_and_priors({target}), *resolvers,
+        metered_dependents: set[str] = set()
+        for target in sorted(chunked | stored_only, key=lambda path: (self.dependency_revisions[path], path)):
+            keys = (
+                epistemic_graph._dependency_changed_keys(self._paths_and_priors({target}), *resolvers)
+                if target not in stored_only else set()
             )
             fragments_only = target not in moved
             if older := previous.get(target):
@@ -623,18 +810,22 @@ class _Derivation:
             )
             # A folder restore already derived its own links against all restored pages.
             # Spend the continuation budget only on sources that still need to run.
-            paths, following = cursor.batch(self.tx, remaining, covered=scheduled)
+            paths, following = cursor.batch(
+                self.tx, remaining, covered=scheduled, include_relationships=self.stored_relationships,
+            )
             remaining -= len(paths)
             found.update(paths)
             scheduled.update(paths)
+            if target in stored_only:
+                metered_dependents.update(paths)
             if following is not None:
                 dependency_pass.save(self.tx, following)
                 self.pending_dependencies.add(target)
-        linking: set[str] = set()
+        linking = metered_dependents
         if self.metered:
             # Only the pages that link to an original re-derive on its account; the dependents of the
             # batch's other pages draw on no room, as in a batch that carries no original.
-            linking = epistemic_graph.dependent_paths(
+            linking |= epistemic_graph.dependent_paths(
                 self.tx, self._paths_and_priors(moved & self.metered), resolvers,
             )
             linking |= epistemic_graph.dependent_paths(

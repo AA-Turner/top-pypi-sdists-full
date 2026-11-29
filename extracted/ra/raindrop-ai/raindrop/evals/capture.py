@@ -14,8 +14,7 @@ from opentelemetry import context, trace
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from google.protobuf.json_format import MessageToDict
-
-from .models import ReplayRow
+from pydantic import BaseModel
 
 CORRELATION_ATTRIBUTE = "raindrop.eval_correlation_id"
 
@@ -67,10 +66,24 @@ class CaptureProcessor(SpanProcessor):
         return True
 
 
+def _encode_input_model(value: object) -> Any:
+    if isinstance(value, BaseModel):
+        wire = getattr(value, "wire", None)
+        return wire() if callable(wire) else value.model_dump(mode="json")
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 @contextmanager
 def capture_row(
-    correlation_id: str, row: ReplayRow, *, attributes: dict[str, Any] | None = None
+    correlation_id: str, agent_input: Any, *, attributes: dict[str, Any] | None = None
 ) -> Iterator[Capture]:
+    encoded_input = (
+        agent_input
+        if agent_input is None or isinstance(agent_input, str)
+        else json.dumps(
+            agent_input, ensure_ascii=False, allow_nan=False, default=_encode_input_model
+        )
+    )
     with _lock:
         provider = trace.get_tracer_provider()
         if isinstance(provider, trace.ProxyTracerProvider):
@@ -92,15 +105,9 @@ def capture_row(
                 "traceloop.entity.name": "raindrop.replay.row",
                 "traceloop.span.kind": "task",
                 "traceloop.entity.input": json.dumps(
-                    {
-                        "args": [],
-                        "kwargs": row.model_dump(
-                            mode="json",
-                            by_alias=True,
-                            include={"id", "name", "input", "properties"},
-                        ),
-                    },
+                    {"args": [], "kwargs": {"input": encoded_input}},
                     ensure_ascii=False,
+                    allow_nan=False,
                 ),
             },
         ):

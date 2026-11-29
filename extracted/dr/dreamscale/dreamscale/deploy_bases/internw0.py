@@ -7,7 +7,17 @@ import time
 from typing import Any
 
 from dreamscale.control import ControlPlaneClient
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Session,
+    Show,
+    cli,
+    cmd,
+)
 
 NAME = "internw0-delta-base"
 CLI = Base({"custom": "Custom"}, (
@@ -180,9 +190,13 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="internw0", name=NAME, label="InternW0-Δ", cli=CLI, aliases=("internw0",),
+    create=Create(command=_create_internw0),
+    show=Show(robot_line=internw0_robot_line),
     # Rows that carry only the model they serve are InternW0-Δ's.
-    claims_model=True, robot_line=internw0_robot_line, runner=runner, detects_as_base=True,
-    # The robot waits for each chunk (upstream's sync loop).
-    waits_for_each_chunk=True,
-    create=_create_internw0, exported=EXPORTED,
+    detect=Detect(as_itself=True, claims_model=True),
+    session=Session(
+        exported=EXPORTED, runner=runner,
+        # The robot waits for each chunk (upstream's sync loop).
+        waits_for_each_chunk=True,
+    ),
 )

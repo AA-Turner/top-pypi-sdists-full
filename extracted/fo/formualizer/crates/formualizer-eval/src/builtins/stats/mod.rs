@@ -7366,28 +7366,23 @@ impl Function for FrequencyFn {
         // Result has bins.len() + 1 elements
         let mut frequencies = vec![0usize; bins.len() + 1];
 
+        // A value belongs to the first bin it is `<=`; the bins are sorted
+        // (NaN last, and never matched), so that bin is found by binary
+        // search rather than a scan per value, which made a large
+        // `data x bins` call quadratic.
+        let comparable = bins.partition_point(|bin| !bin.is_nan());
         for &value in &data {
-            // Find which bin the value belongs to
-            let mut found = false;
-            for (i, &bin) in bins.iter().enumerate() {
-                if i == 0 {
-                    // First bin: count values <= bins[0]
-                    if value <= bin {
-                        frequencies[0] += 1;
-                        found = true;
-                        break;
-                    }
-                } else {
-                    // Intermediate bins: count values > bins[i-1] AND <= bins[i]
-                    if value <= bin {
-                        frequencies[i] += 1;
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            // Last bin: values > bins[last]
-            if !found {
+            let bin = bins[..comparable].partition_point(|bin| {
+                // `value > bin`, or `value` is NaN and belongs to no bin.
+                !matches!(
+                    value.partial_cmp(bin),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                )
+            });
+            if bin < comparable {
+                frequencies[bin] += 1;
+            } else {
+                // Last bin: values > bins[last]
                 frequencies[bins.len()] += 1;
             }
         }
@@ -11017,14 +11012,14 @@ mod tests_selection_vs_sort_oracle {
     fn quickselect_paths_match_full_sort_oracle_bitwise() {
         let mut rng = SmallRng::seed_from_u64(0x5EED_57A7_u64);
         for _case in 0..1000 {
-            let n = rng.gen_range(1..=64);
+            let n = rng.random_range(1..=64);
             let data: Vec<f64> = (0..n)
                 .map(|_| {
-                    if rng.gen_bool(0.35) {
+                    if rng.random_bool(0.35) {
                         // Tie-heavy grid: exact duplicates are common.
-                        f64::from(rng.gen_range(-4i32..=4)) * 0.5
+                        f64::from(rng.random_range(-4i32..=4)) * 0.5
                     } else {
-                        rng.gen_range(-1.0e6..1.0e6)
+                        rng.random_range(-1.0e6..1.0e6)
                     }
                 })
                 .collect();
@@ -11066,13 +11061,13 @@ mod tests_selection_vs_sort_oracle {
             // PERCENTILE.INC / .EXC with random p, plus the exact endpoints
             // and quartile points (0.25/0.5/0.75 also covers QUARTILE.*).
             let ps = [
-                rng.r#gen::<f64>(),
+                rng.random::<f64>(),
                 0.0,
                 0.25,
                 0.5,
                 0.75,
                 1.0,
-                rng.gen_range(-0.5..1.5), // sometimes out of range
+                rng.random_range(-0.5..1.5), // sometimes out of range
             ];
             for p in ps {
                 let mut buf = data.clone();
@@ -11105,7 +11100,9 @@ mod tests_selection_vs_sort_oracle {
     #[ignore = "perf probe; run manually with --release --nocapture"]
     fn large_quickselect_perf_probe() {
         let mut rng = SmallRng::seed_from_u64(42);
-        let data: Vec<f64> = (0..100_000).map(|_| rng.gen_range(-1.0e9..1.0e9)).collect();
+        let data: Vec<f64> = (0..100_000)
+            .map(|_| rng.random_range(-1.0e9..1.0e9))
+            .collect();
         let k = 50usize;
         let rounds = 50u32;
 

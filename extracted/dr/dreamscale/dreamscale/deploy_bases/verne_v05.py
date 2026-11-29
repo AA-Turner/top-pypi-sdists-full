@@ -9,12 +9,19 @@ runs from Python (``dreamscale.connect("verne-v05-base", deployment=...)``).
 
 from __future__ import annotations
 
+import re
+
 from dreamscale_core import verne_v05_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cmd
+from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, Session, cmd
 from dreamscale.deploy_bases._preset import PresetUnits
 
 NAME = "verne-v05-base"
+_EE_FRAME = re.compile(
+    r"(?:yam_grasp_site_left_base_v1"
+    r"|columns:[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.,/-]{1,128}"
+    r"|urdf:[0-9a-f]{64}:[A-Za-z0-9_.,/-]{1,128}(?::tcp-[0-9a-f]{8,64})?)\Z"
+)
 # Its preset and its build's steps, as `deployments create --wait` shows them.
 CLI = Base({C.PRESET: C.PRESET_LABEL}, (
     ("Finding the export", ("building", "resolving", "checking")),
@@ -22,6 +29,36 @@ CLI = Base({C.PRESET: C.PRESET_LABEL}, (
     ("Saving", ("validating", "sealing", "built")),
     ("Testing on a server", ("qualifying", "ready", "failed")),
 ), None)
+def _robot_from_found(found: dict, robot: dict | None, _hz: float | None) -> dict:
+    """Preserve a fine-tune's detected robot when the caller did not declare one explicitly."""
+    if robot:
+        return dict(robot)
+    detected = found.get("detected") if found.get("training") else None
+    if isinstance(detected, dict):
+        if detected.get("preset") == "custom" and detected.get("cameras"):
+            out: dict = {
+                "preset": "custom",
+                "arms": list(detected.get("arms") or C.ARM_ORDER),
+                "cameras": [
+                    {"key": cam["key"], "feature": cam["feature"]}
+                    for cam in detected["cameras"]
+                ],
+            }
+            if detected.get("gripper_range") is not None:
+                out["gripper_range"] = [
+                    [float(v) for v in span] for span in detected["gripper_range"]
+                ]
+            if detected.get("ee_frame"):
+                out["ee_frame"] = detected["ee_frame"]
+            return out
+        if detected.get("preset") == C.PRESET:
+            out = {"preset": C.PRESET}
+            if detected.get("ee_frame"):
+                out["ee_frame"] = detected["ee_frame"]
+            return out
+    return {"preset": C.PRESET}
+
+
 UNITS = PresetUnits(
     name=NAME, label=C.VERNE_V05_PUBLIC_NAME,
     source_format=C.VERNE_V05_SOURCE_FORMAT,
@@ -38,6 +75,9 @@ UNITS = PresetUnits(
     # `--hz`: its server refuses a declared rate (verne_v05_deploy_base's embodiment fields), so
     # the SDK does too; None once its server takes one, and the server's validation decides.
     declared_rates=(),
+    robot_from_found=_robot_from_found,
+    supports_gripper_range=True,
+    ee_frame_pattern=_EE_FRAME,
 )
 # `deployments create --base verne-v05-base`, without the CLI.
 run_add_verne_v05 = UNITS.run_add
@@ -98,11 +138,14 @@ def run_command(deployment: dict) -> str:
 
 BASE = DeployBase(
     family="verne_v05", name=NAME, label="Verne V0.5", cli=CLI,
-    exported=EXPORTED, runner=runner, run_command=run_command,
-    # The bimanual YAM preset's absolute tool poses, turned into joint targets.
-    robots=(_YAM,), robot_adapters={_YAM: "dreamscale.hardware.verne_v05_yam"},
-    # Verne's own RoboTwin and LIBERO checkpoints as catalog models on Dreamscale Labs'
-    # deployments: a session carries its deployment's block (its robot's cameras and arms).
-    catalog_exports={C.VERNE_V05_ROBOTWIN_MODEL: EXPORTED, C.VERNE_V05_LIBERO_MODEL: EXPORTED},
-    **UNITS.hooks(),
+    session=Session(
+        exported=EXPORTED, runner=runner, run_command=run_command,
+        # The bimanual YAM preset's absolute tool poses, turned into joint targets.
+        robots=(_YAM,), robot_adapters={_YAM: "dreamscale.hardware.verne_v05_yam"},
+        # Verne's own RoboTwin and LIBERO checkpoints as catalog models on Dreamscale Labs'
+        # deployments: a session carries its deployment's block (its robot's cameras and arms).
+        catalog_exports={C.VERNE_V05_ROBOTWIN_MODEL: EXPORTED,
+                         C.VERNE_V05_LIBERO_MODEL: EXPORTED},
+    ),
+    **UNITS.sections(),
 )

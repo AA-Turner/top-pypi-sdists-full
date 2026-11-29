@@ -11,11 +11,10 @@ bimanual YAM preset (``robots``, ``robot_adapters``: dreamscale.hardware.xr1_yam
 joints into its end-effector state and its pose rows into joint targets); a custom robot's runs
 from Python: ``dreamscale.connect("xiaomi-robotics-1", deployment=...)``.
 
-``run_add_xr1`` is `deployments create --base xiaomi-robotics-1` without the CLI. The CLI's
-create command passes the options every base shares as keywords; XR-1's own (``--arm``,
-``--ee-frame``, ``--gripper-unit``, ``--waist``, ``--mobile-base``) arrive in its ``given``
-(``ARM``, ``EE_FRAME``, ``GRIPPER_UNIT``, ``WAIST``, ``MOBILE_BASE``), where every other base
-refuses them by name.
+``run_add_xr1`` is `deployments create --base xiaomi-robotics-1` without the CLI, and the only way
+to declare a custom robot's arms, waist, mobile base, end-effector frame and gripper unit: the
+CLI takes only the robot flags XR-1's create fields declare (create_flags), none of which are
+those.
 """
 
 from __future__ import annotations
@@ -25,7 +24,21 @@ from pathlib import Path
 
 from dreamscale_core import xr1_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Fact,
+    Rtc,
+    Session,
+    Show,
+    Upload,
+    cli,
+    cmd,
+    create_flags,
+)
 
 NAME = C.XR1_BASE_MODEL
 LABEL = C.XR1_PUBLIC_NAME
@@ -36,10 +49,6 @@ CLI = Base({C.PRESET: C.PRESET_LABEL, "custom": "Custom"}, (
     ("Saving", ("validating", "sealing", "built")),
     ("Testing on a server", ("qualifying", "ready", "failed")),
 ), None)
-# The `given` keys of XR-1's own create options.
-ARM, EE_FRAME, GRIPPER_UNIT, WAIST, MOBILE_BASE = (
-    "arm", "ee_frame", "gripper_unit", "waist", "mobile_base")
-_OWN = (ARM, EE_FRAME, GRIPPER_UNIT, WAIST, MOBILE_BASE)
 _ROBOT_FLAGS = "--arm, --camera, --ee-frame, --joint-unit, --gripper-unit"
 
 
@@ -60,8 +69,8 @@ def xr1_robot_line(checkpoint: dict) -> str:
                      f"{cmd._hz(spec.get('action_hz'))} Hz"
                      + (f" (each answer returns all {spec['action_horizon']})"
                         if spec.get("full_chunk") else ""))
-    if checkpoint.get("rtc_method") and checkpoint.get("status") != "building":
-        parts.append(f"RTC {cmd.prefix_rtc(checkpoint)}")
+    if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
+        parts.append(f"RTC {rtc}")
     elif not checkpoint.get("rtc_method") and spec.get("trained_rtc_max_delay"):
         parts.append(f"trained with RTC (up to {spec['trained_rtc_max_delay']} actions)")
     return " · ".join(parts)
@@ -85,21 +94,14 @@ def _camera(camera: dict) -> str:
         f" (crop {', '.join(map(str, crop))})" if crop else "")
 
 
-def _describe_xr1(checkpoint: dict) -> list[str]:
-    source = checkpoint.get("source") or {}
-    revision = source.get("resolved_revision") or source.get("revision") or "main"
+def _xr1_facts(checkpoint: dict) -> list[Fact]:
     spec = checkpoint.get("embodiment") or {}
-    where = f"hf://{source.get('repo')}@{revision}"
-    if source.get("kind") == "upload":
-        where = f"local run folder (upload {source.get('repo')})"
-    if source.get("path"):
-        where += f" · {source['path']}"
     arms = _arms_line(spec)
     cameras = ", ".join(_camera(camera) for camera in spec.get("cameras") or [])
     base = _base_components(spec)
-    frame = ([f"  frame:    {spec['ee_frame']} · joints {spec.get('joint_unit')} · gripper "
-              f"{spec.get('gripper_unit')}"] if spec.get("ee_frame") and spec.get("arms")
-             else [])
+    frame = ([Fact("frame", "frame", f"{spec['ee_frame']} · joints {spec.get('joint_unit')} · "
+                                     f"gripper {spec.get('gripper_unit')}")]
+             if spec.get("ee_frame") and spec.get("arms") else [])
     actions = ("absolute end-effector poses (xyz, 6D rotation, gripper per arm); the robot "
                "holds its measured pose between chunks")
     vector = spec.get("vector") or {}
@@ -113,29 +115,13 @@ def _describe_xr1(checkpoint: dict) -> list[str]:
                    "between chunks the base holds still (zero velocity)")
     elif base:
         actions += f"; then the mobile base's {', '.join(base)} (still between chunks)"
-    lines = [
-        f"{cmd._title(checkpoint)}  ({LABEL})",
-        *cmd._id_line(checkpoint),
-        f"  robot:    {xr1_robot_line(checkpoint)}",
-        *([f"  arms:     {arms}"] if arms else []),
-        *([f"  base:     mobile base ({', '.join(base)})"] if base else []),
-        *([f"  cameras:  {cameras}"] if cameras else []),
+    return [
+        *([Fact("arms", "arms", arms)] if arms else []),
+        *([Fact("base", "base", f"mobile base ({', '.join(base)})")] if base else []),
+        *([Fact("cameras", "cameras", cameras)] if cameras else []),
         *frame,
-        f"  actions:  {actions}",
-        f"  rtc:      {cmd.prefix_rtc(checkpoint)}",
-        f"  region:   {cmd.region_line(checkpoint)}",
-        f"  status:   {checkpoint['status']}",
-        f"  source:   {where}",
-        f"  size:     {cmd._gb(checkpoint.get('size_bytes'))}",
+        Fact("actions", "actions", actions),
     ]
-    if cmd.autoscaling(checkpoint):
-        lines.append(f"  robots:   {cmd.robots_line(checkpoint)} (scales automatically)")
-    if checkpoint.get("keep_warm") is not None:
-        lines.append(f"  warm:     {cmd.keep_warm_line(checkpoint)}")
-    error = checkpoint.get("error")
-    if error:
-        lines += [f"  error:    {error['code']}: {error['message']}", f"  fix:      {error['fix']}"]
-    return lines
 
 
 def _trained(found: dict) -> int:
@@ -168,43 +154,6 @@ def xr1_found_lines(found: dict) -> list[str]:
 
 
 # --- `deployments create` -----------------------------------------------------------------------
-
-
-def parse_arms(values: list[str] | None) -> list[dict] | None:
-    """`--arm side:joints` (repeatable, left before right), e.g. left:7."""
-    if not values:
-        return None
-    arms = []
-    for value in values:
-        side, sep, joints = value.partition(":")
-        side, joints = side.strip(), joints.strip()
-        if not sep or side not in C.SIDES or not joints.isdigit():
-            raise ValueError(f"--arm takes side:joints (left or right, and its joint count, "
-                             f"e.g. left:7), got {value!r}")
-        arms.append({"side": side, "joints": int(joints)})
-    return arms
-
-
-def parse_cameras(values: list[str] | None) -> list[dict] | None:
-    """`--camera key=view[:top,left,height,width]` (repeatable): the robot's camera key, the
-    view it fills (ego, left_wrist, right_wrist) and the crop it trained with, if any."""
-    if not values:
-        return None
-    cameras = []
-    for value in values:
-        key, sep, rest = value.partition("=")
-        view, colon, crop = rest.partition(":")
-        key, view = key.strip(), view.strip()
-        box = [part.strip() for part in crop.split(",")] if colon else None
-        if (not sep or not key or view not in C.VIEWS
-                or (box is not None and (len(box) != 4 or not all(p.isdigit() for p in box)))):
-            raise ValueError(
-                f"--camera takes key=view or key=view:top,left,height,width (view one of "
-                f"{', '.join(C.VIEWS)}; the crop in capture pixels), got {value!r}"
-            )
-        cameras.append({"key": key, "view": view,
-                        "crop": None if box is None else [int(p) for p in box]})
-    return cameras
 
 
 def xr1_embodiment(*, preset=None, cameras=None, arms=None, waist=None, base=None,
@@ -361,38 +310,31 @@ def _create_xr1(*, repo, given, preset, camera, hz, path, executed, steps, joint
                 region_fallback=None) -> None:
     from dreamscale.checkpoints_cmd import KEEP_WARM_VALUES, parse_region
 
-    unsupported = [key for key, value in given.items()
-                   if value is not None and key not in ("path", "executed", "rtc", *_OWN)]
-    if steps is not None:
-        unsupported.append("steps")
-    if unsupported:
+    if given.get("rtc_max_delay") is not None:
         raise cli.typer.BadParameter(
-            f"{cli._flag(unsupported[0])} doesn't apply to {LABEL}: the checkpoint records its "
-            f"widths, horizon and statistics. Pass --preset {C.PRESET}, or a custom robot's "
-            f"{_ROBOT_FLAGS}, --waist and --mobile-base; and --executed, --hz, --path, --rtc "
-            "and --rtc-prefix."
-        )
+            f"--rtc-max-delay doesn't apply to {LABEL} deployments, whose RTC flags are --rtc "
+            "and --rtc-prefix.", param_hint="'--rtc-max-delay'")
     if keep_warm is not None and keep_warm not in KEEP_WARM_VALUES:
         raise cli.typer.BadParameter(
             f"use one of {', '.join(KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
         )
+    robot = create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz,
+                                    executed=executed, steps=steps, joint_unit=joint_unit)
     try:
         region = parse_region(region)
-        if preset is not None and preset not in CLI.presets:
+        if robot.get("preset") not in (None, *CLI.presets):
             raise ValueError(f"--preset is {C.PRESET} or custom for {LABEL}")
         if rtc is not None and rtc.strip().lower() not in C.RTC_METHODS:
             raise ValueError(f"--rtc is off or trained for {LABEL}, got {rtc!r}")
-        cameras = parse_cameras(camera)
-        arms = parse_arms(given.get(ARM))
     except ValueError as error:
         raise cli.typer.BadParameter(str(error)) from None
     result: dict = {}
     cli._run(
         lambda **kwargs: result.update(run_add_xr1(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path, preset=preset,
-        cameras=cameras, arms=arms, waist=given.get(WAIST), base=given.get(MOBILE_BASE),
-        ee_frame=given.get(EE_FRAME), joint_unit=joint_unit,
-        gripper_unit=given.get(GRIPPER_UNIT), executed=executed, hz=hz,
+        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
+        preset=robot.get("preset"), cameras=robot.get("cameras"),
+        joint_unit=robot.get("joint_unit"), executed=robot.get("executed_actions"),
+        hz=robot.get("action_hz"),
         rtc=None if rtc is None else rtc.strip().lower(), rtc_prefix=rtc_prefix,
         region=region, wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
     )
@@ -473,13 +415,17 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="xr1", name=NAME, label=LABEL, cli=CLI, aliases=("xr1",), listed_as=NAME,
-    robot_line=xr1_robot_line, describe=_describe_xr1, shows_rtc=True, set_rtc=set_rtc,
-    detects_as_base=True, found_lines=xr1_found_lines, create=_create_xr1, exported=EXPORTED,
+    create=Create(command=_create_xr1),
+    show=Show(robot_line=xr1_robot_line, facts=_xr1_facts, lists_rtc=True),
+    detect=Detect(as_itself=True, found_lines=xr1_found_lines),
+    rtc=Rtc(set=set_rtc),
+    session=Session(
+        exported=EXPORTED, runner=runner, run_command=run_command,
+        # The bimanual YAM preset's absolute end-effector rows, turned into joint targets.
+        robots=(_YAM,), robot_adapters={_YAM: "dreamscale.hardware.xr1_yam"},
+    ),
     # A run folder's model states are torch archives: Detect reads their data.pkl from the
     # listing's spans, and the upload sends only the members a build reads (a lone .pt has no
     # config.yaml, so the intake refuses it with its fix).
-    local_archive=True,
-    runner=runner, run_command=run_command,
-    # The bimanual YAM preset's absolute end-effector rows, turned into joint targets.
-    robots=(_YAM,), robot_adapters={_YAM: "dreamscale.hardware.xr1_yam"},
+    upload=Upload(local_archive=True),
 )

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: courts-db
-Version: 0.10.27
+Version: 0.10.28
 Summary: Database of Courts
 Author-email: Free Law Project <info@free.law>
 License-Expression: BSD-2-Clause
@@ -12,17 +12,17 @@ Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.9
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
+Requires-Dist: typing-extensions>=4.16.0
 Dynamic: license-file
 
 Courts-DB

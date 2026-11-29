@@ -4,7 +4,7 @@ transport Observations / decodes ActionChunks — transport drift lands here."""
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -53,6 +53,8 @@ def encode_jpeg(frame: np.ndarray, quality: int = OBS_JPEG_QUALITY, chroma: str 
 @dataclass(frozen=True)
 class _Encoding:
     image: WireImage | None = None
+    # Per-camera WireImage specs (takes precedence over ``image`` for named camera ids).
+    images: Mapping[str, WireImage] | None = None
     # Older frames per camera id (oldest first, already sized): tiled before this one.
     history: dict[str, list[np.ndarray]] | None = None
     # When set, frames are recorded here (sized) instead of being encoded.
@@ -77,9 +79,20 @@ def _encoding(**changes: object) -> Iterator[None]:
         _ENCODING.reset(token)
 
 
-def wire_image(image: WireImage | None) -> Any:
-    """Resize every camera in this scope to the model's wire image before encoding."""
-    return _encoding(image=image)
+def wire_image(
+    image: WireImage | None,
+    *,
+    per_camera: Mapping[str, WireImage] | None = None,
+) -> Any:
+    """Resize every camera in this scope to the model's wire image (or its per-camera wire
+    image when ``per_camera`` names that camera id) before encoding."""
+    return _encoding(image=image, images=dict(per_camera) if per_camera else None)
+
+
+def _camera_wire_image(encoding: _Encoding, camera_id: str) -> WireImage | None:
+    if encoding.images is not None and camera_id in encoding.images:
+        return encoding.images[camera_id]
+    return encoding.image
 
 
 @contextmanager
@@ -110,11 +123,15 @@ def history_keys(keys: tuple[int, ...]) -> Any:
 def encoded_frames(observation: Any) -> dict[str, bytes]:
     """Each camera of an observation as it would be sent alone (sized, JPEG), by camera id."""
     encoding = _ENCODING.get() or _Encoding()
-    quality = OBS_JPEG_QUALITY if encoding.image is None else encoding.image.quality
-    chroma = "420" if encoding.image is None else encoding.image.chroma
     with captured_frames() as frames:
         observation.to_wire(session_id="history", observation_id=0, instruction="history")
-    return {camera: encode_jpeg(frame, quality, chroma) for camera, frame in frames.items()}
+    out: dict[str, bytes] = {}
+    for camera, frame in frames.items():
+        spec = _camera_wire_image(encoding, camera)
+        quality = OBS_JPEG_QUALITY if spec is None else spec.quality
+        chroma = "420" if spec is None else spec.chroma
+        out[camera] = encode_jpeg(frame, quality, chroma)
+    return out
 
 
 @contextmanager
@@ -140,8 +157,9 @@ def _camera_frame(camera_id: str, frame: np.ndarray) -> tuple[CameraFrame, bytes
             payload_bytes=0,
             raw_bytes=int(raw.nbytes),
         ), b""
-    if encoding.image is not None:
-        frame = encoding.image.apply(frame)
+    spec = _camera_wire_image(encoding, camera_id)
+    if spec is not None:
+        frame = spec.apply(frame)
     frames, history_ns = 1, None
     if encoding.capture is not None:
         encoding.capture[camera_id] = frame
@@ -153,8 +171,8 @@ def _camera_frame(camera_id: str, frame: np.ndarray) -> tuple[CameraFrame, bytes
             frames = len(history_ns) + 1
         elif older:
             frame, frames = tile_frames([*older, frame]), len(older) + 1
-        quality = OBS_JPEG_QUALITY if encoding.image is None else encoding.image.quality
-        chroma = "420" if encoding.image is None else encoding.image.chroma
+        quality = OBS_JPEG_QUALITY if spec is None else spec.quality
+        chroma = "420" if spec is None else spec.chroma
         payload = encode_jpeg(frame, quality, chroma)
     return CameraFrame(
         camera_id=camera_id,

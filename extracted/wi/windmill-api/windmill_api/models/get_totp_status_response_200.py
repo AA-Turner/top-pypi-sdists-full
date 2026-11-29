@@ -11,19 +11,23 @@ class GetTotpStatusResponse200:
     """
     Attributes:
         enabled (bool):
+        required (bool): whether the instance requires two-factor authentication for password logins
     """
 
     enabled: bool
+    required: bool
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         enabled = self.enabled
+        required = self.required
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "enabled": enabled,
+                "required": required,
             }
         )
 
@@ -34,8 +38,11 @@ class GetTotpStatusResponse200:
         d = src_dict.copy()
         enabled = d.pop("enabled")
 
+        required = d.pop("required")
+
         get_totp_status_response_200 = cls(
             enabled=enabled,
+            required=required,
         )
 
         get_totp_status_response_200.additional_properties = d

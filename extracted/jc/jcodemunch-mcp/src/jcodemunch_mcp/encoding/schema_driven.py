@@ -16,6 +16,7 @@ prefix — declare via NESTED_DICTS mapping {key: [subkeys...]}.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
@@ -30,6 +31,8 @@ from .format import (
     write_scalars,
     write_table,
 )
+
+logger = logging.getLogger(__name__)
 
 # Structured `_meta` keys every encoder must preserve, whether or not its own
 # schema remembered to list them.
@@ -161,6 +164,35 @@ class TableSpec:
     # decoder reading the declared columns by position reads them as before.
     # For a disclosure that is off on almost every row (`signature_truncated`).
     optional: list[str] = field(default_factory=list)
+    # (LEDGER L-340) Row keys to leave out on purpose. Every other row key the
+    # columns above do not name rides as a `__json.<key>` column; this is the
+    # one way to drop one, the row-level twin of `allow_undeclared`.
+    drop: list[str] = field(default_factory=list)
+
+
+# (LEDGER L-340) An unnamed row column's name in `__tables`. Its cell is the
+# value as JSON, blank where the row has no such key.
+ROW_JSON_PREFIX = "__json."
+
+
+def _unnamed_cols(rows: Iterable[Any], spec: "TableSpec") -> list[str]:
+    """Row keys no column names, as `__json.<key>` columns in first-seen order.
+
+    The columns a `TableSpec` names were the whole row: any other key was
+    dropped with nothing raised, and the `auto` gate then chose the compact
+    form because it was smaller. `get_ranked_context` lost the `source` it
+    exists to return. A `_`-prefixed key is a row verdict, which
+    `UNIVERSAL_ROW_VERDICTS` governs, so it is not carried here.
+    """
+    named = set(spec.cols) | set(spec.optional) | set(spec.drop)
+    seen: dict[str, None] = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        for k in r:
+            if k not in named and not k.startswith("_"):
+                seen.setdefault(k, None)
+    return [ROW_JSON_PREFIX + k for k in seen]
 
 
 def _optional_cols(rows: Iterable[Any], spec: "TableSpec") -> list[str]:
@@ -229,6 +261,19 @@ def _check_undeclared_tables(
     agent holding a response with a table silently missing, which is the defect
     this exists to make impossible.
     """
+    # (LEDGER L-341) A declared nested dict's sub-keys are scalars named one by
+    # one, so a sub-key nobody named would drop in silence: the top-level
+    # defect one level down. It refuses, like a table under an undeclared key.
+    for key, subkeys in nested_dicts.items():
+        sub = response.get(key)
+        if not isinstance(sub, dict):
+            continue
+        extra = sorted(sk for sk in sub if sk not in subkeys and not sk.startswith("_"))
+        if extra:
+            raise ValueError(
+                f"schema/producer mismatch: {tool} returned {key!r} with "
+                f"sub-key(s) {extra} that its nested_dicts entry does not name"
+            )
     declared = {t.key for t in tables}
     declared.update(nested_dicts)
     declared.update(json_blobs)
@@ -262,6 +307,7 @@ def encode(
 ) -> tuple[str, str]:
     tables = list(tables)
     nested_dicts = nested_dicts or {}
+    allow_undeclared = tuple(allow_undeclared)
     _check_undeclared_tables(
         tool, response, tables, nested_dicts, json_blobs, allow_undeclared,
     )
@@ -312,9 +358,17 @@ def encode(
     for k in json_blobs:
         if k in response:
             scalar_payload[f"__json.{k}"] = json.dumps(response[k], separators=(",", ":"))
-    declared_body = set(scalars) | set(json_blobs) | {t.key for t in tables} | set(nested_dicts)
+    # (LEDGER L-341) Every undeclared body key rides as JSON. Dropping one in
+    # silence was the default, and each schema learned its own missing keys one
+    # report at a time (L-58, L-73). A list of rows under an undeclared key has
+    # already raised above, so what reaches here is a scalar, a dict or a list
+    # of scalars. `allow_undeclared` stays the one way to drop a key on purpose.
+    declared_body = (
+        set(scalars) | set(json_blobs) | {t.key for t in tables} | set(nested_dicts)
+        | set(allow_undeclared)
+    )
     for k, v in response.items():
-        if k not in declared_body and not k.startswith("_") and is_universal_body_key(k):
+        if k not in declared_body and not k.startswith("_"):
             scalar_payload[f"__json.{k}"] = json.dumps(v, separators=(",", ":"))
     scalar_types_out: dict[str, str] = {}
     for k, v in scalar_payload.items():
@@ -331,6 +385,7 @@ def encode(
         t.tag: list(t.cols)
         + _optional_cols(response.get(t.key, []) or [], t)
         + _row_verdict_cols(response.get(t.key, []) or [], list(t.cols) + list(t.optional))
+        + _unnamed_cols(response.get(t.key, []) or [], t)
         for t in tables
     }
     scalar_payload["__tables"] = ",".join(
@@ -362,8 +417,16 @@ def encode(
             # Optional columns carry the row's value, blank where it has none.
             # Verdict columns carry the row's own value, a default included:
             # beside a stale row, a fresh one says `fresh` rather than blank.
+            # An unnamed column (L-340) carries the row's value as JSON, blank
+            # where the row has no such key, so a null stays a null.
             for c in table_cols[t.tag][len(t.cols):]:
-                encoded_row.append(row.get(c))
+                if c.startswith(ROW_JSON_PREFIX):
+                    k = c[len(ROW_JSON_PREFIX):]
+                    encoded_row.append(
+                        json.dumps(row[k], separators=(",", ":")) if k in row else None
+                    )
+                else:
+                    encoded_row.append(row.get(c))
             out_rows.append(encoded_row)
         # Fail closed (#354): a producer dict whose keys don't match any declared
         # column encodes to all-blank cells, so the agent sees "N items" with no
@@ -462,13 +525,13 @@ def decode(
                 result[k] = json.loads(raw_scalars[prefixed])
             except Exception:
                 result[k] = raw_scalars[prefixed]
-    # Universal body keys (see UNIVERSAL_BODY_JSON): whatever the schema did
-    # not declare but the encoder carried anyway.
+    # Whatever the schema did not declare but the encoder carried anyway:
+    # every undeclared body key since LEDGER L-341, not only the universal ones.
     for prefixed, raw in raw_scalars.items():
         if not prefixed.startswith("__json.") or prefixed.startswith("__json._meta."):
             continue
         k = prefixed[len("__json."):]
-        if k in result or not is_universal_body_key(k):
+        if k in result:
             continue
         try:
             result[k] = json.loads(raw)
@@ -489,6 +552,7 @@ def decode(
         ]
         verdict_cols = [(i, c) for i, c in appended if c in UNIVERSAL_ROW_VERDICTS]
         optional_cols = [(i, c) for i, c in appended if c in t.optional]
+        json_cols = [(i, c) for i, c in appended if c.startswith(ROW_JSON_PREFIX)]
         for block in table_block_text:
             rows = read_table(block, t.tag)
             if not rows:
@@ -508,6 +572,14 @@ def decode(
                     raw = r[i] if i < len(r) else ""
                     if raw != "":
                         row_dict[c] = _coerce(raw, t.types.get(c, "str"))
+                for i, c in json_cols:
+                    raw = r[i] if i < len(r) else ""
+                    if raw != "":
+                        try:
+                            row_dict[c[len(ROW_JSON_PREFIX):]] = json.loads(raw)
+                        except Exception:
+                            logger.debug("row column %s is not JSON", c, exc_info=True)
+                            row_dict[c[len(ROW_JSON_PREFIX):]] = raw
                 decoded_rows.append(row_dict)
         result[t.key] = decoded_rows
 

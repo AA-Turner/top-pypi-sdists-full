@@ -16,21 +16,23 @@ class RunStatus(StrEnum):
     #: D23: its job waits in a cluster queue (Slurm, Kubernetes, SkyPilot) that a node daemon reads; set only by
     #: that read (app/compute/queues), left at the job's first attach. Old clients get 'created' (presentation.py).
     PENDING = "pending"
-    RUNNING = "running"
+    #: Started and open. The v1 protocol and database keep their original spelling.
+    LIVE = "running"
     COMPLETED = "completed"
     FAILED = "failed"
     CRASHED = "crashed"
     CANCELED = "canceled"
     # 0519 (D23): held at a step boundary by a `pause` command, process and GPUs kept, beating; `resume` goes on.
-    # Live like `running` (LIVE_RUN_STATUSES); old clients get 'running' (app/runs/presentation.py).
+    # A paused process still reports. Old clients read its previous 'running' value (presentation.py).
     PAUSED = "paused"
     # 0106: never owned (no heartbeat ever), so nothing is known to have failed. Terminal like 'crashed';
     # old clients get 'crashed' (app/runs/service.py presentable_run_status). DESIGN.md (run.py).
     UNTRACKED = "untracked"
 
 
+
 #: The statuses of a run whose process is there: it beats, takes commands, and is ended by the same doors (D23).
-LIVE_RUN_STATUSES = frozenset({RunStatus.RUNNING, RunStatus.PAUSED})
+OPEN_RUN_STATUSES = frozenset({RunStatus.LIVE, RunStatus.PAUSED})
 
 
 class RunType(StrEnum):

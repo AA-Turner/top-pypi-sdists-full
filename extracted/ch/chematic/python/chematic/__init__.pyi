@@ -233,6 +233,10 @@ class MolecularForceField:
 
     def minimize_(self, max_iters: int = 200) -> tuple[int, float]: ...
 
+    def minimize_with_timeout_(
+        self, timeout_seconds: float, *, max_iters: int = 200
+    ) -> dict[str, object]: ...
+
 # ---------------------------------------------------------------------------
 # Mol
 # ---------------------------------------------------------------------------
@@ -449,6 +453,7 @@ class Mol:
         max_iterations: int = 0,
         max_mmff_iters: int = 200,
         repair_mmff_iters: int = 0,
+        mmff_unavailable: Literal["coordinates", "error"] = "coordinates",
     ) -> list[tuple[int, float, list[list[float]]]]:
         """Generate one corrected-gradient ensemble and optimize it with MMFF94.
 
@@ -457,6 +462,13 @@ class Mol:
         conformers retain a nonzero minimization status. A positive
         ``repair_mmff_iters`` permits that many additional iterations to
         repair a near-linear three-coordinate nitrogen geometry.
+
+        If MMFF94 cannot be set up (for example an untyped Co, B, Hg or Zn
+        atom), the default ``mmff_unavailable="coordinates"`` returns the
+        stereo-checked embedded coordinates unoptimized, with status ``-1``
+        and ``nan`` energy, and emits a ``RuntimeWarning`` naming the
+        force-field error. ``mmff_unavailable="error"`` raises ``ValueError``
+        as before 1.2.8.
         """
         ...
 
@@ -470,6 +482,31 @@ class Mol:
         repair_mmff_iters: int = 0,
     ) -> list[tuple[int, float, list[list[float]]]]:
         """Generate an ensemble with the compatibility gradient and stereo checks."""
+        ...
+
+    def etkdg_embed_multiple_confs_mixed_checked_diagnostics(
+        self,
+        num_confs: int,
+        *,
+        random_seed: int = 42,
+        max_iterations: int = 0,
+        max_mmff_iters: int = 200,
+        repair_mmff_iters: int = 0,
+    ) -> tuple[list[tuple[int, float | None, list[list[float]], str | None]], int,
+               str | None, int | None, int | None, int | None]:
+        """Return conformers and MMFF-fallback stereo rejection counts."""
+        ...
+
+    def etkdg_embed_multiple_confs_mixed_checked_with_fallback(
+        self,
+        num_confs: int,
+        *,
+        random_seed: int = 42,
+        max_iterations: int = 0,
+        max_mmff_iters: int = 200,
+        repair_mmff_iters: int = 0,
+    ) -> list[tuple[int, float | None, list[list[float]], str | None]]:
+        """Return checked coordinates even when MMFF setup fails."""
         ...
 
     def etkdg_embed_multiple_confs_mmff_mixed_checked(
@@ -2144,6 +2181,12 @@ class Mol:
         """
         ...
 
+    def rdkit_embed_square_planar(self, *, random_seed: int = 42, max_iterations: int = 0, trans_min_degrees: float = 150.0, cis_tolerance_degrees: float = 30.0) -> list[list[float]]: ...
+    def rdkit_embed_square_planar_with_retry(self, *, random_seed: int = 42, max_iterations: int = 0, trans_min_degrees: float = 150.0, cis_tolerance_degrees: float = 30.0) -> dict[str, Any]: ...
+    def rdkit_embed_square_planar_checked(self, *, max_unit_triple_product: float, random_seed: int = 42, max_iterations: int = 0, trans_min_degrees: float = 150.0, cis_tolerance_degrees: float = 30.0) -> dict[str, Any]: ...
+    def square_planar_geometry_diagnostics(self, coords: Iterable[Sequence[float]]) -> list[dict[str, Any]]: ...
+    def stereo_3d_diagnostics(self, coords: Iterable[Sequence[float]], *, require_regular_geometry: bool = False) -> dict[str, Any]: ...
+    def repair_stereo_3d(self, coords: Iterable[Sequence[float]], *, clash_cutoff: float | None = None, max_alternative_attempts: int = 0, require_regular_geometry: bool = False) -> dict[str, Any]: ...
     def check_geometry(self, coordinates: Iterable[Sequence[float]], *, bond_relative_tolerance: float = 0.5, nonbonded_min_distance: float = 1.2) -> dict[str, Any]:
         """Screen supplied atom-order Cartesian coordinates in Angstrom, read-only.
 
@@ -4968,6 +5011,91 @@ def run_smirks_checked(
     """
     ...
 
+def mol_substruct_matches(
+    mol: Mol,
+    query: Mol,
+    uniquify: bool = True,
+    max_matches: int = 1000,
+    use_chirality: bool = False,
+) -> list[list[int]]:
+    """Matches of a concrete ``query`` molecule in ``mol``, in query-atom order.
+
+    RDKit ``GetSubstructMatches(query_mol)`` semantics: equal atomic numbers
+    (a dummy matches only a dummy), a nonzero query charge, isotope or radical
+    count must agree, H counts are ignored and bond types must be equal after
+    aromaticity perception. With ``use_chirality=True`` (RDKit
+    ``useChirality``) a tetrahedral centre or E/Z double bond that RDKit's
+    ``MolFromSmiles`` keeps in the query must have the same configuration in
+    the target; unspecified query stereo matches anything.
+    """
+    ...
+
+def has_mol_substruct(mol: Mol, query: Mol, use_chirality: bool = False) -> bool:
+    """Whether ``query`` (a concrete molecule) occurs in ``mol``."""
+    ...
+
+def delete_substructs(
+    mol: Mol, query: str | Mol, only_frags: bool = False, use_chirality: bool = False
+) -> Mol:
+    """``Chem.DeleteSubstructs``: remove every atom of every unique match.
+
+    ``query`` is SMARTS text or a :class:`Mol` (mol-query semantics). With
+    ``only_frags`` only matches covering a whole fragment are removed.
+    """
+    ...
+
+def replace_substructs(
+    mol: Mol,
+    query: str | Mol,
+    replacement: Mol,
+    replace_all: bool = False,
+    replacement_connection_point: int = 0,
+    use_chirality: bool = False,
+) -> list[Mol]:
+    """``Chem.ReplaceSubstructs``: one product per unique match.
+
+    Bonds from the match's first atom to the rest of ``mol`` are re-attached
+    to ``replacement`` atom ``replacement_connection_point``; the matched atoms
+    are removed. ``replace_all`` replaces every match in one product. Unlike
+    RDKit, a stereocentre next to a replaced atom keeps its configuration.
+    Raises ``ValueError`` for an out-of-range connection point.
+    """
+    ...
+
+def replace_sidechains(
+    mol: Mol, core: str | Mol, use_chirality: bool = False
+) -> Optional[Mol]:
+    """``Chem.ReplaceSidechains``: the first ``core`` match with side chains
+    replaced by ``[1*]``, ``[2*]``, ... dummies; ``None`` without a match."""
+    ...
+
+class SubstructLibrary:
+    """``rdSubstructLibrary.SubstructLibrary`` with RDKit Pattern-fingerprint
+    screening of molecule queries (SMARTS queries are matched unscreened).
+    Results are ascending molecule indices."""
+
+    def __init__(self, molecules: Optional[Iterable[Mol]] = None) -> None: ...
+    @staticmethod
+    def from_smiles(smiles: Iterable[str]) -> SubstructLibrary: ...
+    def add_mol(self, mol: Mol) -> int: ...
+    def get_mol(self, index: int) -> Mol: ...
+    def __len__(self) -> int: ...
+    def get_matches(
+        self, query: str | Mol, max_results: Optional[int] = None, use_chirality: bool = False
+    ) -> list[int]: ...
+    def count_matches(self, query: str | Mol, use_chirality: bool = False) -> int: ...
+    def has_match(self, query: str | Mol, use_chirality: bool = False) -> bool: ...
+
+class TautomerQuery:
+    """``rdTautomerQuery.TautomerQuery``: matches when any tautomer of the
+    query matches (molecule-query semantics, query-atom order). Tautomers
+    come from chematic's native enumerator."""
+
+    def __init__(self, query: Mol) -> None: ...
+    def tautomers(self) -> list[Mol]: ...
+    def substruct_matches(self, target: Mol, max_matches: int = 1000) -> list[list[int]]: ...
+    def is_substruct_of(self, target: Mol) -> bool: ...
+
 def find_mcs(
     mols: list[Mol],
     match_bonds: bool = True,
@@ -6440,3 +6568,18 @@ def write_nwchem_geometry(record: dict[str, Any]) -> str: ...
 # Nonperiodic BIOGRF 200 records (no inferred element or formal charge).
 def parse_bgf(text: str | bytes) -> dict[str, Any]: ...
 def write_bgf(record: dict[str, Any]) -> str: ...
+
+def generate_conformers_timed(
+    smiles: str,
+    num_confs: int,
+    *,
+    timeout_seconds: float,
+    random_seed: int = 42,
+    max_iterations: int = 0,
+    max_mmff_iters: int = 200,
+    repair_mmff_iters: int = 0,
+    return_partial: bool = False,
+    return_preview: bool = False,
+    preview_require_regular_geometry: bool = False,
+    conformer_require_regular_geometry: bool = False,
+) -> dict[str, object]: ...

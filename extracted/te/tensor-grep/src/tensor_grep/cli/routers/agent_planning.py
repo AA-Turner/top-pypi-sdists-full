@@ -1015,6 +1015,11 @@ def prepare(
         "--no-deadline",
         help="Disable prepare's default 60s --deadline bound; let it run unbounded.",
     ),
+    fast_context: bool = typer.Option(
+        False,
+        "--fast-context",
+        help="Attach bounded multi-turn parallel FastContext verbatim span compaction.",
+    ),
     compact: bool = _detail_tier.compact_option(),
     json_output: bool = typer.Option(
         False, "--json/--text", help="Emit machine-readable JSON output."
@@ -1060,6 +1065,15 @@ def prepare(
             deadline_monotonic=deadline_monotonic,
             include_next_action=True,
         )
+        if fast_context:
+            from tensor_grep.cli.fast_context import enrich_prepare_payload_with_fast_context
+
+            enrich_prepare_payload_with_fast_context(
+                payload,
+                query=resolved_query,
+                path=resolved_path,
+                deadline_monotonic=deadline_monotonic,
+            )
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
@@ -1091,6 +1105,9 @@ def diff_impact(
     staged: bool = typer.Option(
         False, "--staged", help="Compare staged changes instead of working tree."
     ),
+    path: str | None = typer.Option(
+        None, "--path", help="Target repository path (defaults to current directory)."
+    ),
     deadline: float | None = _deadline_option(
         "Stop repo scan after N seconds and return partial:true JSON."
     ),
@@ -1114,6 +1131,7 @@ def diff_impact(
     diff_impact_command(
         ref=ref,
         staged=staged,
+        path=path,
         deadline=deadline,
         json_output=json_output,
         fail_threshold=fail_threshold,

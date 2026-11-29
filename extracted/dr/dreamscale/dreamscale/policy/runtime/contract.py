@@ -269,8 +269,8 @@ def _base_previews() -> dict[str, RuntimeContract]:
     from dreamscale import deploy_bases
 
     return {
-        internal_model(base.name): RuntimeContract(**base.preview_contract)
-        for base in deploy_bases.bases() if base.preview_contract is not None
+        internal_model(base.name): RuntimeContract(**base.session.preview_contract)
+        for base in deploy_bases.bases() if base.session.preview_contract is not None
     }
 
 

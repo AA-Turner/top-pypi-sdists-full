@@ -3839,6 +3839,7 @@ def _find_or_open_pr(
     issue_title: str,
     assignment_type: str = "work",
     completion_summary: str | None = None,
+    ride_along_members: Sequence[int] = (),
 ) -> dict | None:
     """Return {number, url, existed} for a PR on `branch`, opening one if needed.
 
@@ -3866,6 +3867,24 @@ def _find_or_open_pr(
     the decision (only the worker's claim exists yet — review hasn't run);
     `coord.merge_queue.process` re-derives the FINAL keyword at actual
     merge time with the reviewer's judgment folded in too (#3502).
+
+    #4246 (part 8, #4220 Phase 2): *ride_along_members* — every sibling
+    issue number bundled onto this ONE leg (`coord.state.
+    load_ride_along_for_anchor`) — each gets its own ``<keyword> #M`` line
+    right after the anchor's, using the SAME keyword the anchor got above
+    (never re-derived per member: one worker, one ``ISSUE_RESOLUTION``,
+    one keyword for the whole leg). GitHub only auto-closes an issue whose
+    OWN keyword line is present in the body, so a member omitted here would
+    never close even though the worker's diff resolved it. The merge-time
+    downgrade (`coord.merge_queue.find_closing_references`/
+    `downgrade_closing_keywords`) scans the body text for the open-children
+    (#1196) and epic (#1318) checks, so those apply to every line here
+    unchanged; the `ISSUE_RESOLUTION` (#3502) check additionally treats
+    every rider the SAME as the anchor's own line (`coord.merge_queue.
+    process`'s `_rider_issue_numbers`), since a rider's `Closes #M` line
+    carries the identical worker+reviewer verdict the anchor's line does.
+    Empty by default: an anchor with no riders gets a byte-identical body
+    to pre-#4246.
     """
     try:
         existing = github_ops.find_pr_for_branch(repo_github, branch)
@@ -3883,6 +3902,9 @@ def _find_or_open_pr(
         if assignment_type in CLOSES_ISSUE_TYPES and resolution.value == "resolved"
         else "Refs"
     )
+    member_lines = "".join(
+        f"{keyword} #{member}\n" for member in ride_along_members
+    )
     try:
         return github_ops.create_pr(
             repo_github,
@@ -3890,12 +3912,41 @@ def _find_or_open_pr(
             head=branch,
             title=f"#{issue_number}: {issue_title}",
             body=(
-                f"{keyword} #{issue_number}\n\n"
-                f"Automated PR opened by coordinator for review of issue #{issue_number}."
+                f"{keyword} #{issue_number}\n"
+                f"{member_lines}"
+                f"\nAutomated PR opened by coordinator for review of issue #{issue_number}."
             ),
         )
     except RuntimeError:
         return None
+
+
+def _ride_along_members_for_pr(completed: Assignment) -> list[int]:
+    """The ``member_issue`` numbers *completed*'s PR body should also carry
+    a closing-keyword line for.
+
+    `[]` for anything other than ``type="work"`` — a `mock-author`/
+    `test-author` assignment can share an issue number with a ride-along
+    anchor's milestone-tracking issue, but that leg never implemented the
+    riders, so its PR must not pick up a line for them (#4246 review,
+    non-blocking concern 5). Shared by :func:`open_pr_for_completed_work`
+    (the early #2844 PR-open) and :func:`dispatch_review`'s own `pr_lookup`
+    call (the late PR-open/find that happens whenever the early one did
+    not — #4246 review blocking finding: that call site used to pass no
+    members at all) so a PR opened down either path lists the identical
+    riders, using the same `state="riding"`/`position` filter the Work
+    briefing itself used (`coord.state.riding_members_for_anchor`).
+    """
+    if completed.type != "work" or not completed.issue_number:
+        return []
+    from coord.state import riding_members_for_anchor  # noqa: PLC0415
+
+    return [
+        member.member_issue
+        for member in riding_members_for_anchor(
+            completed.repo_name, completed.issue_number
+        )
+    ]
 
 
 def _resolve_pr_base_branch(
@@ -4089,6 +4140,15 @@ def open_pr_for_completed_work(
     its base (#1534's zero-commit gate, applied here too so an empty branch
     never gets a PR), or `pr_lookup` itself fails.
 
+    #4246 (part 8, #4220 Phase 2): resolves `completed`'s own ride-along
+    members (:func:`_ride_along_members_for_pr`) and passes them to
+    `pr_lookup` as *ride_along_members* — `_find_or_open_pr` adds one
+    closing-keyword line per member, right after the anchor's own line.
+    `[]` for an anchor with no riders, which keeps the PR body byte-
+    identical to pre-#4246. `dispatch_review`'s own `pr_lookup` call resolves
+    the same members the same way, so a PR opened down either path lists
+    the identical riders.
+
     Stores the resulting URL on ``completed.pr_url`` as a side effect, purely
     so a caller scanning the board can skip a row without a fresh GitHub
     round-trip (see :func:`dispatch_pending_pr_opens`). This is advisory
@@ -4116,6 +4176,13 @@ def open_pr_for_completed_work(
     if _ahead == 0:
         return None
 
+    # #4246 (part 8, #4220 Phase 2): every sibling still bundled onto this
+    # anchor's leg — the anchor's PR closes every one of them, not just the
+    # anchor itself, since they were all implemented in this one leg. See
+    # :func:`_ride_along_members_for_pr` for the shared filter/order this
+    # and `dispatch_review`'s own `pr_lookup` call both use.
+    ride_along_members = _ride_along_members_for_pr(completed)
+
     try:
         pr = pr_lookup(
             repo.github,
@@ -4125,6 +4192,7 @@ def open_pr_for_completed_work(
             issue_title=completed.issue_title,
             assignment_type=completed.type,
             completion_summary=completed.completion_summary,
+            ride_along_members=ride_along_members,
         )
     except Exception:  # noqa: BLE001 — best-effort; dispatch_review retries later
         log.warning(
@@ -5735,6 +5803,13 @@ def dispatch_review(
                 "— refusing to review an empty diff; re-dispatch the work instead"
             )
 
+        # #4246 review blocking finding: this call opens a PR exactly like
+        # `open_pr_for_completed_work` does (see the comment above the
+        # zero-commit gate) whenever that early open did not already
+        # happen — so it must resolve the SAME ride-along members, via the
+        # SAME helper, or a PR opened down this path would carry `Closes
+        # #A` for the anchor alone and silently leave every rider open on
+        # merge.
         pr = pr_lookup(
             repo.github,
             branch=completed.branch,
@@ -5743,6 +5818,7 @@ def dispatch_review(
             issue_title=completed.issue_title,
             assignment_type=completed.type,
             completion_summary=completed.completion_summary,
+            ride_along_members=_ride_along_members_for_pr(completed),
         )
 
         # #904 (fix #1): build a ranked list of ALL eligible reviewer machines so

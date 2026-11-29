@@ -1,5 +1,6 @@
 use crate::SheetId;
 
+mod bulk_write;
 mod criteria;
 mod criteria_mask_cache;
 #[cfg(test)]
@@ -36,6 +37,7 @@ use crate::engine::used_extent::{
     ExtentPolicy, OpenRangeBounds, resolve_used_extent_with_fallback,
 };
 use crate::engine::virtual_deps::VirtualDepBuilder;
+pub use bulk_write::{BulkCellTag, BulkColumn, CellBatch, PackedColumnBlock, WriteRangeReport};
 use family::{LayerUnit, layer_units, unit_members};
 
 #[path = "freshness.rs"]
@@ -107,7 +109,7 @@ impl StagedSheet {
         let Some(package) = self.deferred_package.as_mut() else {
             return;
         };
-        if package.suppressed.contains(&(row, col)) {
+        if package.is_suppressed(row, col) {
             // Previously consumed coordinates are already excluded from residual
             // authority. Edits/deletion must not invalidate untouched fragments.
             return;
@@ -242,7 +244,7 @@ impl StagedSheet {
             return Some(text.to_string());
         }
         let package = self.deferred_package.as_ref()?;
-        if package.suppressed.contains(&(row, col)) {
+        if package.is_suppressed(row, col) {
             return None;
         }
         package
@@ -252,6 +254,70 @@ impl StagedSheet {
             .formula_at(row, col)
             .ok()?
             .map(|record| record.text)
+    }
+
+    fn clear_rect(&mut self, r0: u32, r1: u32, c0: u32, c1: u32) -> (bool, bool) {
+        let mut ordinary_removed = false;
+        if !self.entries.is_empty() {
+            let before = self.entries.len();
+            self.entries
+                .retain(|&(r, c, _)| !(r >= r0 && r <= r1 && c >= c0 && c <= c1));
+            if self.entries.len() != before {
+                ordinary_removed = true;
+                self.index.clear();
+                for (idx, &(r, c, _)) in self.entries.iter().enumerate() {
+                    self.index.insert((r, c), idx);
+                }
+            }
+        }
+        let package_touched = self
+            .deferred_package
+            .as_mut()
+            .is_some_and(|package| package.suppress_rect(r0, r1, c0, c1));
+        (ordinary_removed, package_touched)
+    }
+
+    fn clear_points(
+        &mut self,
+        points: &[(u32, u32)],
+        col_runs_1based: &[(u32, u32, u32)],
+    ) -> (bool, bool) {
+        let mut ordinary_removed = false;
+        if !self.entries.is_empty() {
+            let mut drop_set: FxHashSet<(u32, u32)> = FxHashSet::default();
+            for &pt in points {
+                if self.index.contains_key(&pt) {
+                    drop_set.insert(pt);
+                }
+            }
+            if !drop_set.is_empty() {
+                ordinary_removed = true;
+                self.entries
+                    .retain(|&(r, c, _)| !drop_set.contains(&(r, c)));
+                self.index.clear();
+                for (idx, &(r, c, _)) in self.entries.iter().enumerate() {
+                    self.index.insert((r, c), idx);
+                }
+            }
+        }
+        let mut package_touched = false;
+        if self.deferred_package.is_some() {
+            if col_runs_1based.len() <= 256 {
+                if let Some(package) = self.deferred_package.as_mut() {
+                    for &(col, r0, r1) in col_runs_1based {
+                        if package.suppress_rect(r0, r1, col, col) {
+                            package_touched = true;
+                        }
+                    }
+                }
+            } else {
+                for &(r, c) in points {
+                    self.invalidate_deferred_at(r, c);
+                }
+                package_touched = true;
+            }
+        }
+        (ordinary_removed, package_touched)
     }
 
     fn len(&self) -> usize {
@@ -267,7 +333,7 @@ impl StagedSheet {
                     usize::try_from(package.report.source_formula_records_spooled)
                         .unwrap_or(usize::MAX)
                 })
-                .saturating_sub(package.suppressed.len())
+                .saturating_sub(package.suppressed_count_for_len())
                 .saturating_add(self.entries.len())
             })
     }
@@ -596,6 +662,7 @@ const EXPENSIVE_VERTEX_NS: u128 = 10_000;
 const UNIT_CANCELLED: &str = "Evaluation cancelled; the evaluated unit was not committed";
 const GROUP_CANCELLED: &str =
     "Parallel evaluation cancelled; the evaluated group was not committed";
+const NAME_CANCELLED: &str = "Evaluation cancelled; the named formula was not cached";
 const SCC_CANCELLED: &str = "Evaluation cancelled; the evaluated cycle was not completed";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1159,6 +1226,14 @@ pub struct Engine<R> {
     active_cancel_flag: Option<crate::engine::CancelToken>,
     /// Transient absolute deadline used by composed target and plan requests.
     active_evaluation_deadline: Option<Instant>,
+    /// Lock-free mirror of the active request's deadline and work budget, polled
+    /// by functions through the request-scoped [`CancelToken`](crate::engine::CancelToken).
+    ///
+    /// `None` until the request has a deadline or a work budget to mirror
+    /// (see `sync_request_limits`). Most requests never do: with neither set
+    /// there is nothing for a function to run into, functions poll the
+    /// caller's token directly, and the request pays nothing for the mirror.
+    pub(in crate::engine) request_limits: Option<Arc<crate::engine::cancel::RequestLimits>>,
 
     /// Engine-level action depth.
     ///
@@ -1394,10 +1469,20 @@ where
     }
 
     #[inline]
-    fn addr_for(&mut self, sheet: &str, row: u32, col: u32) -> crate::reference::CellRef {
+    fn try_addr_for(
+        &mut self,
+        sheet: &str,
+        row: u32,
+        col: u32,
+    ) -> Result<crate::reference::CellRef, crate::engine::EditorError> {
+        let coord =
+            crate::reference::Coord::try_from_excel(row, col, true, true).map_err(|err| {
+                crate::engine::EditorError::TransactionFailed {
+                    reason: format!("Cell coordinate {sheet}!R{row}C{col} is out of bounds: {err}"),
+                }
+            })?;
         let sheet_id = self.engine.graph.sheet_id_mut(sheet);
-        let coord = crate::reference::Coord::from_excel(row, col, true, true);
-        crate::reference::CellRef::new(sheet_id, coord)
+        Ok(crate::reference::CellRef::new(sheet_id, coord))
     }
 
     #[inline]
@@ -1415,9 +1500,9 @@ where
     ) -> Result<(), crate::engine::EditorError> {
         self.engine.ensure_not_poisoned()?;
         if self.capture.is_some() {
+            let addr = self.try_addr_for(sheet, row, col)?;
             let old_value = self.engine.read_cell_value(sheet, row, col);
             let mut old_formula = self.engine.read_cell_formula_ast(sheet, row, col);
-            let addr = self.addr_for(sheet, row, col);
             let Some(capture_ptr) = self.capture else {
                 return Err(crate::engine::EditorError::TransactionFailed {
                     reason: "action_with_logger: missing mutation capture".to_string(),
@@ -1532,9 +1617,9 @@ where
     ) -> Result<(), crate::engine::EditorError> {
         self.engine.ensure_not_poisoned()?;
         if self.capture.is_some() {
+            let addr = self.try_addr_for(sheet, row, col)?;
             let old_value = self.engine.read_cell_value(sheet, row, col);
             let mut old_formula = self.engine.read_cell_formula_ast(sheet, row, col);
-            let addr = self.addr_for(sheet, row, col);
             let Some(capture_ptr) = self.capture else {
                 return Err(crate::engine::EditorError::TransactionFailed {
                     reason: "action_with_logger: missing mutation capture".to_string(),
@@ -1542,8 +1627,7 @@ where
             };
 
             let admitted_formula = if self.engine.graph_admission_enabled() {
-                let placement =
-                    CellRef::new(addr.sheet_id, Coord::from_excel(row, col, true, true));
+                let placement = addr;
                 let ingested = self.engine.ingest_pipeline().ingest_formula(
                     FormulaAstInput::Tree(ast.clone()),
                     placement,
@@ -3335,6 +3419,7 @@ where
             formula_ingest_report_total: FormulaIngestReport::default(),
             active_cancel_flag: None,
             active_evaluation_deadline: None,
+            request_limits: None,
             action_depth: 0,
             last_virtual_dep_telemetry: VirtualDepTelemetry::default(),
             virtual_dep_fallback_activations: 0,
@@ -3526,6 +3611,7 @@ where
             formula_ingest_report_total: FormulaIngestReport::default(),
             active_cancel_flag: None,
             active_evaluation_deadline: None,
+            request_limits: None,
             action_depth: 0,
             last_virtual_dep_telemetry: VirtualDepTelemetry::default(),
             virtual_dep_fallback_activations: 0,
@@ -3798,6 +3884,10 @@ where
                 ledger.resume_job(state.work_units, state.active_elapsed);
             }
             self.active_resource_ledger = Some(ledger);
+            // Each request gets its own limits (created when first armed),
+            // so a token a function kept from an earlier request can neither
+            // trip nor observe this one.
+            self.request_limits = None;
         }
         self.evaluation_resource_request_depth =
             self.evaluation_resource_request_depth.saturating_add(1);
@@ -3817,6 +3907,23 @@ where
         } else {
             result
         };
+        // Backstop: no request reports success after one of its functions was
+        // stopped by the deadline or the work budget, whichever path ran it.
+        let result = match (outermost, result) {
+            (true, Ok(value)) => match self.function_limit_error() {
+                Some(error) => Err(error),
+                None => Ok(value),
+            },
+            (_, result) => result,
+        };
+        if outermost {
+            // Account the in-function work of the final units; the request is
+            // over, so a budget crossed here no longer changes its outcome.
+            let _ = self.sync_request_limits();
+            if let Some(limits) = &self.request_limits {
+                limits.disarm();
+            }
+        }
         if outermost && result.is_err() {
             self.freshness_abort_pass();
         }
@@ -3980,6 +4087,71 @@ where
         {
             return Err(ExcelError::new(ExcelErrorKind::Cancelled).with_message(message));
         }
+        // A function stopped by the deadline or the work budget: its
+        // `#CANCELLED` (or whatever was computed around it) is not a result.
+        if let Some(error) = self.function_limit_error() {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// The limit a function ran into during the active request, as the
+    /// request's error. A function stopped by the request-scoped token returns
+    /// `#CANCELLED`, which is not a finished result: the caller must not
+    /// commit it and reports this instead.
+    fn function_limit_error(&self) -> Option<ExcelError> {
+        // Only a request has limits; unmetered work (planning, inspection)
+        // between requests must not inherit the last request's stop.
+        self.active_resource_ledger.as_ref()?;
+        let (reason, limit, observed) = self.request_limits.as_ref()?.tripped()?;
+        Some(
+            crate::engine::ResourceLedgerError::Exhausted(
+                formualizer_common::ResourceExhaustionDetail {
+                    reason,
+                    limit,
+                    observed,
+                    request_id: self
+                        .active_evaluation_resource_request
+                        .as_ref()
+                        .map(|request| request.request_id),
+                },
+            )
+            .into_excel_error(),
+        )
+    }
+
+    /// Re-arms the function-visible mirror of the request's limits from the
+    /// ledger (and the composed-request deadline), and moves the work
+    /// functions charged since the last sync into the ledger.
+    fn sync_request_limits(&mut self) -> Result<(), ExcelError> {
+        let Some(ledger) = self.active_resource_ledger.as_mut() else {
+            return Ok(());
+        };
+        // Nothing to mirror until the request has a deadline or a work budget
+        // (the composed-request deadline can arrive after the request began).
+        // Without a mirror no function holds a request-scoped token, so there
+        // is no in-function work to account and no trip to report either.
+        if self.request_limits.is_none()
+            && self.active_evaluation_deadline.is_none()
+            && !ledger.limits_time_or_work()
+        {
+            return Ok(());
+        }
+        let limits = self.request_limits.get_or_insert_with(Arc::default);
+        let mut deadline = ledger.deadline_remaining();
+        if let Some(at) = self.active_evaluation_deadline {
+            let remaining = at.saturating_duration_since(Instant::now());
+            if deadline.is_none_or(|(current, _)| remaining < current) {
+                deadline = Some((remaining, std::time::Duration::ZERO));
+            }
+        }
+        let (work_charged, work_limit) = ledger.work_state();
+        let pending = limits.sync(deadline, work_charged, work_limit);
+        if pending > 0 {
+            ledger
+                .charge_work(pending)
+                .map_err(crate::engine::ResourceLedgerError::into_excel_error)?;
+        }
         Ok(())
     }
 
@@ -3990,6 +4162,9 @@ where
             .is_some_and(|cancel| cancel.is_cancelled())
         {
             return Err(ExcelError::new(ExcelErrorKind::Cancelled).with_message(message));
+        }
+        if let Some(error) = self.function_limit_error() {
+            return Err(error);
         }
         if self
             .active_evaluation_deadline
@@ -4019,7 +4194,14 @@ where
         ledger
             .charge_work(work_units)
             .and_then(|()| ledger.checkpoint_deadline())
-            .map_err(crate::engine::ResourceLedgerError::into_excel_error)
+            .map_err(crate::engine::ResourceLedgerError::into_excel_error)?;
+        // Functions poll a mirror of these limits; keep it current, and
+        // account the work they charged through it.
+        self.sync_request_limits()?;
+        match self.function_limit_error() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     fn charge_bounded_work(&mut self, mut work_units: u64) -> Result<(), ExcelError> {
@@ -7008,7 +7190,10 @@ where
         self.before_target_preparation_commit_hook = Some(Box::new(hook));
     }
 
-    fn stage_deferred_formula_package(&mut self, package: crate::engine::DeferredFormulaPackage) {
+    pub(crate) fn stage_deferred_formula_package(
+        &mut self,
+        package: crate::engine::DeferredFormulaPackage,
+    ) {
         if let Ok(replay) = package.replay.lock()
             && let Some(footprint) = replay.selection_cache_footprint()
             && !self
@@ -7041,7 +7226,9 @@ where
                             region.rows.query_bounds().1 + 1,
                             region.cols.query_bounds().1 + 1,
                         ),
-                        |point| package.is_some_and(|package| package.suppressed.contains(&point)),
+                        |point| {
+                            package.is_some_and(|package| package.is_suppressed(point.0, point.1))
+                        },
                     )
                 {
                     self.graph.mark_vertex_dirty(vertex);
@@ -7081,6 +7268,97 @@ where
             });
         }
         removed
+    }
+
+    /// Bulk-clear staged ordinary formulas and range-suppress any deferred
+    /// shared-formula package intersecting the inclusive 1-based rectangle
+    /// `[r0..=r1, c0..=c1]` (E6).
+    pub(crate) fn clear_staged_formulas_in_rect(
+        &mut self,
+        sheet: &str,
+        r0: u32,
+        r1: u32,
+        c0: u32,
+        c1: u32,
+    ) {
+        self.assert_not_poisoned();
+        if !self.staged_formulas.contains_key(sheet) {
+            return;
+        }
+        let mut ordinary_removed = false;
+        let mut package_touched = false;
+        let mut remove_sheet = false;
+        if let Some(entries) = self.staged_formulas.get_mut(sheet) {
+            let (ord, pkg) = entries.clear_rect(r0, r1, c0, c1);
+            ordinary_removed = ord;
+            package_touched = pkg;
+            remove_sheet = entries.is_empty();
+        }
+        let idx_removed = self.staged_formula_index.remove_rect(sheet, r0, r1, c0, c1);
+        if package_touched {
+            self.staged_formula_index.touch_package(sheet);
+        }
+        if remove_sheet {
+            self.staged_formulas.remove(sheet);
+            self.staged_formula_index.set_package(sheet, None);
+        }
+        if (ordinary_removed || idx_removed || package_touched)
+            && let Some(sheet_id) = self.graph.sheet_id(sheet)
+        {
+            self.invalidate_pending_spills(StructuralScope::Region(Region::rect(
+                sheet_id,
+                r0.saturating_sub(1),
+                r1.saturating_sub(1),
+                c0.saturating_sub(1),
+                c1.saturating_sub(1),
+            )));
+        }
+    }
+
+    /// Bulk-clear staged ordinary formulas and suppress deferred formula package
+    /// entries at 1-based `points` (with pre-coalesced 1-based column runs `(col, r0, r1)`).
+    pub(crate) fn clear_staged_formulas_at_points(
+        &mut self,
+        sheet: &str,
+        points_1based: &[(u32, u32)],
+        col_runs_1based: &[(u32, u32, u32)],
+    ) {
+        self.assert_not_poisoned();
+        if points_1based.is_empty() || !self.staged_formulas.contains_key(sheet) {
+            return;
+        }
+        let mut ordinary_removed = false;
+        let mut package_touched = false;
+        let mut remove_sheet = false;
+        if let Some(entries) = self.staged_formulas.get_mut(sheet) {
+            let (ord, pkg) = entries.clear_points(points_1based, col_runs_1based);
+            ordinary_removed = ord;
+            package_touched = pkg;
+            remove_sheet = entries.is_empty();
+        }
+        let idx_removed = self
+            .staged_formula_index
+            .remove_points(sheet, points_1based);
+        if package_touched {
+            self.staged_formula_index.touch_package(sheet);
+        }
+        if remove_sheet {
+            self.staged_formulas.remove(sheet);
+            self.staged_formula_index.set_package(sheet, None);
+        }
+        if (ordinary_removed || idx_removed || package_touched)
+            && let Some(sheet_id) = self.graph.sheet_id(sheet)
+        {
+            for &(col, r0, r1) in col_runs_1based {
+                self.invalidate_pending_spills(StructuralScope::Region(Region::rect(
+                    sheet_id,
+                    r0.saturating_sub(1),
+                    r1.saturating_sub(1),
+                    col.saturating_sub(1),
+                    col.saturating_sub(1),
+                )));
+            }
+        }
     }
 
     ///
@@ -7495,7 +7773,7 @@ where
         }
         let selected_points: BTreeSet<_> = coordinates
             .into_iter()
-            .filter(|point| !package.suppressed.contains(point))
+            .filter(|&(row, col)| !package.is_suppressed(row, col))
             .collect();
         let mut prepared = PreparedTargetSourcePackage::empty_selection(
             sheet,
@@ -7512,6 +7790,7 @@ where
                 .map_err(|message| ExcelError::new(ExcelErrorKind::Value).with_message(message))?;
         }
         routing.extend_suppressed_excel_coords(package.suppressed.iter().copied());
+        routing.extend_suppressed_excel_rects(package.suppressed_rects.iter().copied());
         routing.register_consumed_members(
             package.consumed_engine.as_ref(),
             package.consumed_members.iter().copied(),
@@ -7649,6 +7928,7 @@ where
             replay,
             invalidated,
             suppressed,
+            suppressed_rects,
             consumed_members,
             consumed_engine,
             reconciliation_replay,
@@ -7672,6 +7952,7 @@ where
                 Arc::clone(&package.replay),
                 package.invalidated.clone(),
                 package.suppressed.clone(),
+                package.suppressed_rects.clone(),
                 package.consumed_members.clone(),
                 package.consumed_engine.clone(),
                 package.reconciliation_replay.clone(),
@@ -7685,6 +7966,7 @@ where
                 .map_err(|reason| ExcelError::new(ExcelErrorKind::Value).with_message(reason))?;
         }
         replay_disposition.extend_suppressed_excel_coords(suppressed.iter().copied());
+        replay_disposition.extend_suppressed_excel_rects(suppressed_rects.iter().copied());
         replay_disposition
             .register_consumed_members(consumed_engine.as_ref(), consumed_members.iter().copied());
         if !replay_disposition.consumed_engine_matches(&self.source_formula_token) {
@@ -8135,6 +8417,12 @@ where
                                     "ordered fallback planning snapshot became stale",
                                 ));
                             }
+                            let overlay_clears: Vec<(u32, u32)> =
+                                if self.sheet_has_delta_overlay(&batch.sheet_name) {
+                                    batch.formulas.iter().map(|r| (r.row, r.col)).collect()
+                                } else {
+                                    Vec::new()
+                                };
                             let (plan, formula_count) = match self
                                 .prepare_legacy_batch_fallback(batch, &snapshot)
                             {
@@ -8193,6 +8481,12 @@ where
                             }
                             let graph_formulas =
                                 self.graph.apply_prevalidated_legacy_graph_plan(plan);
+                            if !overlay_clears.is_empty() {
+                                self.clear_delta_overlay_cells_on_sheet(
+                                    preparation.sheet_name.as_ref(),
+                                    overlay_clears,
+                                );
+                            }
                             direct_report.formula_cells_seen = direct_report
                                 .formula_cells_seen
                                 .saturating_add(formula_count);
@@ -8435,6 +8729,15 @@ where
             && !self.graph_admission_enabled()
             && !materialize_batches.iter().all(FormulaIngestBatch::is_empty)
         {
+            let mut overlay_clears: Vec<(String, Vec<(u32, u32)>)> = Vec::new();
+            for batch in &materialize_batches {
+                if !batch.is_empty() && self.sheet_has_delta_overlay(&batch.sheet_name) {
+                    overlay_clears.push((
+                        batch.sheet_name.clone(),
+                        batch.formulas.iter().map(|r| (r.row, r.col)).collect(),
+                    ));
+                }
+            }
             let mut builder =
                 crate::engine::ingest_builder::BulkIngestBuilder::new(&mut self.graph);
             for batch in materialize_batches {
@@ -8462,6 +8765,9 @@ where
                 );
             }
             let summary = builder.finish_with_provider(&self.resolver)?;
+            for (sheet_name, coords) in overlay_clears {
+                self.clear_delta_overlay_cells_on_sheet(&sheet_name, coords);
+            }
             report.graph_formula_cells_materialized = summary.formulas as u64;
             report.graph_vertices_created = summary.vertices as u64;
             report.graph_edges_created = summary.edges as u64;
@@ -8522,6 +8828,19 @@ where
                 self.preflight_graph_admission(admission)?;
             }
 
+            let mut overlay_clears: Vec<(String, Vec<(u32, u32)>)> = Vec::new();
+            for (sheet_name, formulas) in &prepared_by_sheet {
+                if !formulas.is_empty() && self.sheet_has_delta_overlay(sheet_name) {
+                    overlay_clears.push((
+                        sheet_name.clone(),
+                        formulas
+                            .iter()
+                            .map(|(row, col, _, _)| (*row, *col))
+                            .collect(),
+                    ));
+                }
+            }
+
             let mut builder = self.begin_bulk_ingest();
             if admission_preflighted {
                 builder.mark_admission_preflighted();
@@ -8534,6 +8853,9 @@ where
                 builder.add_formula_plans(sheet_id, formulas);
             }
             let summary = builder.finish()?;
+            for (sheet_name, coords) in overlay_clears {
+                self.clear_delta_overlay_cells_on_sheet(&sheet_name, coords);
+            }
             report.graph_formula_cells_materialized = summary.formulas as u64;
             report.graph_vertices_created = summary.vertices as u64;
             report.graph_edges_created = summary.edges as u64;
@@ -10731,6 +11053,7 @@ where
             .graph
             .apply_prevalidated_legacy_graph_plan(legacy_graph);
         for formula in &prepared {
+            self.clear_delta_overlay_cell(&formula.sheet, formula.lease.row, formula.lease.col);
             let removed = self
                 .staged_formulas
                 .get_mut(&formula.sheet)
@@ -10744,6 +11067,14 @@ where
             debug_assert!(index_removed);
         }
         for package in &prepared_packages {
+            if !package.replay_records.is_empty() && self.sheet_has_delta_overlay(&package.sheet) {
+                let coords: Vec<(u32, u32)> = package
+                    .replay_records
+                    .iter()
+                    .map(|record| (record.row, record.col))
+                    .collect();
+                self.clear_delta_overlay_cells_on_sheet(&package.sheet, coords);
+            }
             if let Some(points) = &package.selected_points {
                 let staged = self.staged_formulas.get_mut(&package.sheet).unwrap();
                 let source = staged.deferred_package.as_mut().unwrap();
@@ -11288,6 +11619,8 @@ where
                 }
                 replay_disposition
                     .extend_suppressed_excel_coords(package.suppressed.iter().copied());
+                replay_disposition
+                    .extend_suppressed_excel_rects(package.suppressed_rects.iter().copied());
                 let replayed = package
                     .replay
                     .lock()
@@ -12768,16 +13101,27 @@ where
 
     /// Mirror a single cell value into the Arrow overlay if enabled.
     /// Handles capacity growth, per-chunk overlay set, and heuristic compaction.
-    fn mirror_value_to_overlay(&mut self, sheet: &str, row: u32, col: u32, value: &LiteralValue) {
+    ///
+    /// Internal; not for external use (writes the overlay directly without
+    /// updating dependency-graph or dirty-propagation state).
+    #[doc(hidden)]
+    pub fn mirror_value_to_overlay(
+        &mut self,
+        sheet: &str,
+        row: u32,
+        col: u32,
+        value: &LiteralValue,
+    ) {
         if !(self.config.arrow_storage_enabled && self.config.delta_overlay_enabled) {
             return;
         }
         if self.arrow_sheets.sheet(sheet).is_none() {
-            self.arrow_sheets
+            let date_system = self.config.date_system;
+            self.sheet_store_mut()
                 .sheets
                 .push(crate::arrow_store::ArrowSheet {
                     name: std::sync::Arc::<str>::from(sheet),
-                    date_system: self.config.date_system,
+                    date_system,
                     columns: Vec::new(),
                     nrows: 0,
                     chunk_starts: Vec::new(),
@@ -12793,15 +13137,9 @@ where
             .sheet_mut(sheet)
             .expect("ArrowSheet must exist");
 
-        let cur_cols = asheet.columns.len();
-        if col0 >= cur_cols {
-            asheet.insert_columns(cur_cols, (col0 + 1) - cur_cols);
-        }
+        asheet.ensure_column_capacity_lazy(col0 + 1);
 
         if row0 >= asheet.nrows as usize {
-            if asheet.columns.is_empty() {
-                asheet.insert_columns(0, 1);
-            }
             asheet.ensure_row_capacity(row0 + 1);
         }
         if let Some((ch_idx, in_off)) = asheet.chunk_of_row(row0) {
@@ -12860,6 +13198,55 @@ where
         };
         if let Some(ch) = asheet.columns[col0].chunk_mut(ch_idx) {
             let _ = ch.overlay.remove(in_off);
+        }
+    }
+
+    fn sheet_has_delta_overlay(&self, sheet: &str) -> bool {
+        if !(self.config.arrow_storage_enabled && self.config.delta_overlay_enabled) {
+            return false;
+        }
+        let Some(asheet) = self.arrow_sheets.sheet(sheet) else {
+            return false;
+        };
+        asheet.columns.iter().any(|col| {
+            col.chunks.iter().any(|ch| !ch.overlay.is_empty())
+                || col.sparse_chunks.values().any(|ch| !ch.overlay.is_empty())
+        })
+    }
+
+    /// Clear delta-overlay entries for a batch of cells on a single sheet that
+    /// have transitioned to formulas, so prior literal/Empty delta overlays do
+    /// not shadow computed formula results under Arrow-canonical reads.
+    fn clear_delta_overlay_cells_on_sheet(
+        &mut self,
+        sheet: &str,
+        coords: impl IntoIterator<Item = (u32, u32)>,
+    ) {
+        if !(self.config.arrow_storage_enabled && self.config.delta_overlay_enabled) {
+            return;
+        }
+        let Some(asheet) = self.arrow_sheets.sheet_mut(sheet) else {
+            return;
+        };
+        let nrows = asheet.nrows as usize;
+        let ncols = asheet.columns.len();
+        if nrows == 0 || ncols == 0 {
+            return;
+        }
+        for (row, col) in coords {
+            let row0 = row.saturating_sub(1) as usize;
+            let col0 = col.saturating_sub(1) as usize;
+            if row0 >= nrows || col0 >= ncols {
+                continue;
+            }
+            let Some((ch_idx, in_off)) = asheet.chunk_of_row(row0) else {
+                continue;
+            };
+            if let Some(ch) = asheet.columns[col0].chunk_mut(ch_idx)
+                && !ch.overlay.is_empty()
+            {
+                let _ = ch.overlay.remove(in_off);
+            }
         }
     }
 
@@ -13170,14 +13557,8 @@ where
             .sheet_mut(sheet)
             .expect("ArrowSheet must exist");
 
-        let cur_cols = asheet.columns.len();
-        if col0 >= cur_cols {
-            asheet.insert_columns(cur_cols, (col0 + 1) - cur_cols);
-        }
+        asheet.ensure_column_capacity_lazy(col0 + 1);
         if row0 >= asheet.nrows as usize {
-            if asheet.columns.is_empty() {
-                asheet.insert_columns(0, 1);
-            }
             asheet.ensure_row_capacity(row0 + 1);
         }
 
@@ -13221,14 +13602,8 @@ where
             .sheet_mut(sheet)
             .expect("ArrowSheet must exist");
 
-        let cur_cols = asheet.columns.len();
-        if col0 >= cur_cols {
-            asheet.insert_columns(cur_cols, (col0 + 1) - cur_cols);
-        }
+        asheet.ensure_column_capacity_lazy(col0 + 1);
         if row0 >= asheet.nrows as usize {
-            if asheet.columns.is_empty() {
-                asheet.insert_columns(0, 1);
-            }
             asheet.ensure_row_capacity(row0 + 1);
         }
 
@@ -13638,9 +14013,7 @@ where
         let Some(asheet) = self.arrow_sheets.sheet_mut(sheet) else {
             return;
         };
-        if col0 >= asheet.columns.len() {
-            asheet.insert_columns(asheet.columns.len(), col0 + 1 - asheet.columns.len());
-        }
+        asheet.ensure_column_capacity_lazy(col0 + 1);
         if row0 >= asheet.nrows as usize {
             asheet.ensure_row_capacity(row0 + 1);
         }
@@ -13678,10 +14051,7 @@ where
             return;
         };
         let ov = Self::literal_to_overlay_value(value, asheet.date_system);
-        let cur_cols = asheet.columns.len();
-        if col0 >= cur_cols {
-            asheet.insert_columns(cur_cols, (col0 + 1) - cur_cols);
-        }
+        asheet.ensure_column_capacity_lazy(col0 + 1);
         if row0 >= asheet.nrows as usize {
             asheet.ensure_row_capacity(row0 + 1);
         }
@@ -13727,15 +14097,9 @@ where
             .sheet_mut(sheet)
             .expect("ArrowSheet must exist");
 
-        let cur_cols = asheet.columns.len();
-        if col0 >= cur_cols {
-            asheet.insert_columns(cur_cols, (col0 + 1) - cur_cols);
-        }
+        asheet.ensure_column_capacity_lazy(col0 + 1);
 
         if row0 >= asheet.nrows as usize {
-            if asheet.columns.is_empty() {
-                asheet.insert_columns(0, 1);
-            }
             asheet.ensure_row_capacity(row0 + 1);
         }
 
@@ -14010,12 +14374,9 @@ where
             return Self::locate_row_in_empty_sheet_for_computed_write_plan(row0, chunk_rows);
         }
 
-        let mut chunk_idx = sheet.chunk_starts.len().saturating_sub(1);
-        let mut chunk_start = sheet.chunk_starts[chunk_idx];
-        while chunk_start.saturating_add(chunk_rows) <= row0 {
-            chunk_idx = chunk_idx.saturating_add(1);
-            chunk_start = chunk_start.saturating_add(chunk_rows);
-        }
+        // Past the sheet's rows the plan must name the chunk the store will
+        // create when it grows, so both use the store's boundary rule.
+        let (chunk_idx, chunk_start) = sheet.chunk_of_row_after_growth(row0);
         (
             chunk_idx,
             chunk_start as u32,
@@ -14332,22 +14693,12 @@ where
             .sheet_mut(&sheet_name)
             .expect("ArrowSheet must exist");
 
-        let cur_cols = asheet.columns.len();
-        if col0 >= cur_cols {
-            asheet.insert_columns(cur_cols, (col0 + 1) - cur_cols);
-        }
+        asheet.ensure_column_capacity_lazy(col0 + 1);
 
-        let start_row0 = asheet
-            .chunk_starts
-            .get(chunk_idx)
-            .copied()
-            .unwrap_or_else(|| chunk_idx.saturating_mul(asheet.chunk_rows.max(1)));
+        let start_row0 = asheet.chunk_start_after_growth(chunk_idx);
         let required_rows =
             start_row0.saturating_add(fragment.max_covered_offset().saturating_add(1));
         if required_rows > asheet.nrows as usize {
-            if asheet.columns.is_empty() {
-                asheet.insert_columns(0, 1);
-            }
             asheet.ensure_row_capacity(required_rows);
         }
 
@@ -14362,6 +14713,11 @@ where
         {
             self.disable_computed_overlay_mirroring_due_to_budget(cap);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn debug_computed_overlay_bytes_estimate(&self) -> usize {
+        self.computed_overlay_bytes_estimate
     }
 
     #[inline]
@@ -14553,6 +14909,14 @@ where
         }
     }
 
+    fn try_excel_coord(sheet: &str, row: u32, col: u32) -> Result<Coord, ExcelError> {
+        Coord::try_from_excel(row, col, true, true).map_err(|err| {
+            ExcelError::new(ExcelErrorKind::Ref).with_message(format!(
+                "Cell coordinate {sheet}!R{row}C{col} is out of bounds: {err}"
+            ))
+        })
+    }
+
     /// Set a cell value
     pub fn set_cell_value(
         &mut self,
@@ -14562,10 +14926,11 @@ where
         value: LiteralValue,
     ) -> Result<(), ExcelError> {
         self.ensure_not_poisoned()?;
+        let coord = Self::try_excel_coord(sheet, row, col)?;
         self.observe_function_semantic_epoch()?;
         let sheet_existed = self.graph.sheet_id(sheet).is_some();
         let sheet_id = self.graph.sheet_id_mut(sheet);
-        let cell_ref = CellRef::new(sheet_id, Coord::from_excel(row, col, true, true));
+        let cell_ref = CellRef::new(sheet_id, coord);
         let replaced = self
             .graph
             .get_vertex_id_for_address(&cell_ref)
@@ -14857,9 +15222,10 @@ where
         ast: ASTNode,
     ) -> Result<(), ExcelError> {
         self.ensure_not_poisoned()?;
+        let coord = Self::try_excel_coord(sheet, row, col)?;
         self.observe_function_semantic_epoch()?;
         let sheet_id = self.graph.sheet_id_mut(sheet);
-        let placement = CellRef::new(sheet_id, Coord::from_excel(row, col, true, true));
+        let placement = CellRef::new(sheet_id, coord);
         let ingested = {
             let mut pipeline = self.ingest_pipeline();
             pipeline.ingest_formula(FormulaAstInput::Tree(ast), placement, None)?
@@ -14897,6 +15263,9 @@ where
     {
         self.ensure_not_poisoned()?;
         let collected: Vec<(u32, u32, ASTNode)> = items.into_iter().collect();
+        for &(row, col, _) in &collected {
+            Self::try_excel_coord(sheet, row, col)?;
+        }
         let edited_cells: Vec<(u32, u32)> = collected.iter().map(|(r, c, _)| (*r, *c)).collect();
         let sheet_id = self.graph.sheet_id_mut(sheet);
         let ingested = {
@@ -14928,6 +15297,7 @@ where
                 }
                 self.clear_cell_format_state(sheet, cell);
                 self.record_changed_cell(sheet, row, col);
+                self.clear_delta_overlay_cell(sheet, row, col);
             }
             Ok::<_, ExcelError>(())
         })();
@@ -15102,7 +15472,7 @@ where
         };
         match class {
             Some(FormatClass::Date) if serial.fract() != 0.0 => {
-                formualizer_common::try_serial_to_datetime_for(date_system, serial)
+                formualizer_common::try_serial_to_datetime_subsec_for(date_system, serial)
                     .map(LiteralValue::DateTime)
                     .unwrap_or(LiteralValue::Number(serial))
             }
@@ -15112,27 +15482,19 @@ where
                     .unwrap_or(LiteralValue::Number(serial))
             }
             Some(FormatClass::DateTime) => {
-                formualizer_common::try_serial_to_datetime_for(date_system, serial)
+                formualizer_common::try_serial_to_datetime_subsec_for(date_system, serial)
                     .map(LiteralValue::DateTime)
                     .unwrap_or(LiteralValue::Number(serial))
             }
             Some(FormatClass::Time) if (0.0..1.0).contains(&serial) => {
-                let nanos = (serial * 86_400_000_000_000.0).round() as u64;
-                let nanos = nanos.min(86_400_000_000_000 - 1);
-                chrono::NaiveTime::from_num_seconds_from_midnight_opt(
-                    (nanos / 1_000_000_000) as u32,
-                    (nanos % 1_000_000_000) as u32,
-                )
-                .map(LiteralValue::Time)
-                .unwrap_or(LiteralValue::Number(serial))
+                formualizer_common::fraction_to_time(serial)
+                    .map(LiteralValue::Time)
+                    .unwrap_or(LiteralValue::Number(serial))
             }
             Some(FormatClass::Time | FormatClass::Duration) => {
-                let nanos = (serial * 86_400.0 * 1_000_000_000.0).round();
-                if nanos.is_finite() && nanos >= i64::MIN as f64 && nanos <= i64::MAX as f64 {
-                    LiteralValue::Duration(chrono::Duration::nanoseconds(nanos as i64))
-                } else {
-                    LiteralValue::Number(serial)
-                }
+                formualizer_common::days_fraction_to_duration(serial)
+                    .map(LiteralValue::Duration)
+                    .unwrap_or(LiteralValue::Number(serial))
             }
             _ => LiteralValue::Number(serial),
         }
@@ -16000,23 +16362,26 @@ where
                 let interpreter = Interpreter::new_with_cell(self, sheet_name, cell_ref)
                     .with_resolved_functions(&self.resolved_functions)
                     .with_arena_cells(self);
-                match interpreter.evaluate_ast(ast) {
-                    Ok(cv) => {
-                        let value = cv.into_literal();
-                        match value {
-                            LiteralValue::Array(_) => {
-                                let err = ExcelError::new(ExcelErrorKind::NImpl)
-                                    .with_message("Array result in scalar named range".to_string());
-                                let err_val = LiteralValue::Error(err.clone());
-                                self.graph.update_vertex_value_ref(vertex_id, &err_val);
-                                Ok(err_val)
-                            }
-                            other => {
-                                self.graph.update_vertex_value_ref(vertex_id, &other);
-                                Ok(other)
-                            }
+                let evaluated = interpreter
+                    .evaluate_ast(ast)
+                    .map(crate::traits::CalcValue::into_literal);
+                // A name's value is cached outside the guarded cell commit
+                // path: refuse one computed across a stop before caching it.
+                self.live_cancellation_after_work(NAME_CANCELLED)?;
+                match evaluated {
+                    Ok(value) => match value {
+                        LiteralValue::Array(_) => {
+                            let err = ExcelError::new(ExcelErrorKind::NImpl)
+                                .with_message("Array result in scalar named range".to_string());
+                            let err_val = LiteralValue::Error(err.clone());
+                            self.graph.update_vertex_value_ref(vertex_id, &err_val);
+                            Ok(err_val)
                         }
-                    }
+                        other => {
+                            self.graph.update_vertex_value_ref(vertex_id, &other);
+                            Ok(other)
+                        }
+                    },
                     Err(err) => {
                         let err_val = LiteralValue::Error(err.clone());
                         self.graph.update_vertex_value_ref(vertex_id, &err_val);
@@ -16105,14 +16470,15 @@ where
                 let interpreter = Interpreter::new_with_cell(self, sheet_name, cell_ref)
                     .with_resolved_functions(&self.resolved_functions)
                     .with_arena_cells(self);
-                match interpreter.evaluate_ast(ast) {
-                    Ok(cv) => {
-                        let v = cv.into_literal();
-                        match v {
-                            LiteralValue::Array(_) => v,
-                            other => LiteralValue::Array(vec![vec![other]]),
-                        }
-                    }
+                let evaluated = interpreter
+                    .evaluate_ast(ast)
+                    .map(crate::traits::CalcValue::into_literal);
+                self.live_cancellation_after_work(NAME_CANCELLED)?;
+                match evaluated {
+                    Ok(v) => match v {
+                        LiteralValue::Array(_) => v,
+                        other => LiteralValue::Array(vec![vec![other]]),
+                    },
                     Err(err) => LiteralValue::Error(err),
                 }
             }
@@ -17260,6 +17626,10 @@ where
         cancel_flag: &AtomicBool,
     ) -> Result<Vec<Option<LiteralValue>>, ExcelError> {
         self.validate_deterministic_mode()?;
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Err(ExcelError::new(ExcelErrorKind::Cancelled)
+                .with_message("Evaluation cancelled before target preparation"));
+        }
         if targets.is_empty() {
             return Ok(Vec::new());
         }
@@ -19985,6 +20355,14 @@ where
     }
 
     fn cancellation_token(&self) -> Option<crate::engine::CancelToken> {
+        // With a deadline or work budget in force, functions get a token that
+        // also reports those, so every poll site honours all three stops.
+        if let Some(limits) = self.request_limits.as_ref().filter(|limits| limits.armed()) {
+            return Some(crate::engine::CancelToken::request_scoped(
+                self.active_cancel_flag.as_ref(),
+                Arc::clone(limits),
+            ));
+        }
         self.active_cancel_flag.clone()
     }
 
@@ -21394,6 +21772,14 @@ where
                     if i < recordable && collector.finish_member_targets(&mut out_edges[i]) {
                         member_edges_changed = true;
                     }
+                    // Members commit write-through, so a value computed by a
+                    // function the deadline or the work budget stopped must be
+                    // refused here, before it becomes visible. (An explicit
+                    // cancellation keeps its pinned contract: it is honoured
+                    // at the pass boundaries and completed passes stand.)
+                    if let Some(error) = self.function_limit_error() {
+                        return Err(error);
+                    }
                     self.graph.update_vertex_value_ref(m.vertex, &value);
                     self.mirror_vertex_value_to_overlay(m.vertex, &value);
                     // §7.14 invariant (G2): a formula member must never be
@@ -21934,7 +22320,7 @@ where
             sheet,
             (anchor.coord.row() + 1, anchor.coord.col() + 1),
             (end_row + 1, end_col + 1),
-            |point| package.is_some_and(|package| package.suppressed.contains(&point)),
+            |point| package.is_some_and(|package| package.is_suppressed(point.0, point.1)),
         )
     }
 

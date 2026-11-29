@@ -51,11 +51,10 @@ async def _main(args: argparse.Namespace) -> int:
             published = await publish_eval_suite(
                 client,
                 suite,
-                expected_current_dataset_version_id=args.expected_dataset_version,
             )
             result = {
                 "name": published.name,
-                "dataset": published.dataset,
+                "dataset": str(published.dataset),
                 "datasetVersionId": str(published.dataset_version_id),
                 "evaluators": [
                     {"slug": entry.evaluator.slug, "output": entry.evaluator.output}
@@ -68,7 +67,6 @@ async def _main(args: argparse.Namespace) -> int:
                 suite,
                 run_id=args.run_id,
                 destination=Destination(replay_ingest_url=args.replay_ingest_url),
-                expected_current_dataset_version_id=args.expected_dataset_version,
             )
             print(json.dumps(run.wire(), ensure_ascii=False))
             return 0 if run.passed else 1
@@ -90,7 +88,6 @@ def main() -> None:
     )
     parser.add_argument("--query-url")
     parser.add_argument("--replay-ingest-url")
-    parser.add_argument("--expected-dataset-version")
     parser.add_argument("--run-id")
     parser.add_argument("--evaluator")
     parser.add_argument("--json", action="store_true", help="Output is always JSON")

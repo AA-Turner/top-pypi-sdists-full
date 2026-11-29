@@ -243,7 +243,9 @@ class YoutubeSearchInput(TypedDict, total=False):
     """The YouTube search query."""
     requireCursor: NotRequired[bool]
     """Deprecated; send `requireFields: ["nextCursor"]` instead, which does exactly the same thing. Set true if you intend to page through results, so the request is only served by a source that can return a nextCursor. Omit it and routing is unchanged, with the cheapest source serving. This can raise your price: when the cheapest source cannot page, a source that can serves, and you are quoted and charged its price. It stays accepted so callers that already send it keep working."""
-    requireFields: NotRequired[list[Literal["nextCursor"]]]
+    requireFields: NotRequired[
+        list[Literal["authorAvatarUrl", "authorId", "nextCursor"]]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `nextCursor`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a result that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     sortBy: NotRequired[Literal["relevance", "popular"]]
     """Sort order: "relevance" (default) or "popular" (most-viewed). Default: relevance."""
@@ -1360,7 +1362,7 @@ class YoutubeNamespace:
         Fetch a YouTube channel's stats (subscribers, video count, total views,
         description) and the links on its About page, by handle or channel ID.
 
-        Price: $0.00029 per request.
+        Price: $0.00025 per request.
 
         Example:
             res = client.youtube.channel(handle="@mkbhd")
@@ -1615,7 +1617,7 @@ class YoutubeNamespace:
         Shorts are not included; use youtube.channel_shorts for them and
         youtube.channel_lives for live streams.
 
-        Price: $0.00061 per request.
+        Price: $0.00057 per request.
 
         Example:
             res = client.youtube.channel_videos(handle="@mkbhd")
@@ -1745,7 +1747,7 @@ class YoutubeNamespace:
         Search YouTube and get matching videos (title, channel, views, length,
         publish time) as normalized JSON.
 
-        Price: $0.00022 per request.
+        Price: $0.00019 per request.
 
         Example:
             res = client.youtube.search(query="how to cook rice")
@@ -1898,7 +1900,7 @@ class YoutubeNamespace:
         Fetch a YouTube video or Short's metadata (title, channel, views, likes,
         duration, publish date) by URL or ID.
 
-        Price: $0.00045 per request.
+        Price: $0.00041 per request.
 
         Example:
             res = client.youtube.video(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -1919,7 +1921,7 @@ class YoutubeNamespace:
         List the comments on a YouTube video or Short by URL with cursor pagination
         (text, author, likes, reply count).
 
-        Price: $0.00062 per request.
+        Price: $0.00058 per request.
 
         Example:
             res = client.youtube.video_comments(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -2033,7 +2035,7 @@ class AsyncYoutubeNamespace:
         Fetch a YouTube channel's stats (subscribers, video count, total views,
         description) and the links on its About page, by handle or channel ID.
 
-        Price: $0.00029 per request.
+        Price: $0.00025 per request.
 
         Example:
             res = client.youtube.channel(handle="@mkbhd")
@@ -2290,7 +2292,7 @@ class AsyncYoutubeNamespace:
         Shorts are not included; use youtube.channel_shorts for them and
         youtube.channel_lives for live streams.
 
-        Price: $0.00061 per request.
+        Price: $0.00057 per request.
 
         Example:
             res = client.youtube.channel_videos(handle="@mkbhd")
@@ -2420,7 +2422,7 @@ class AsyncYoutubeNamespace:
         Search YouTube and get matching videos (title, channel, views, length,
         publish time) as normalized JSON.
 
-        Price: $0.00022 per request.
+        Price: $0.00019 per request.
 
         Example:
             res = client.youtube.search(query="how to cook rice")
@@ -2573,7 +2575,7 @@ class AsyncYoutubeNamespace:
         Fetch a YouTube video or Short's metadata (title, channel, views, likes,
         duration, publish date) by URL or ID.
 
-        Price: $0.00045 per request.
+        Price: $0.00041 per request.
 
         Example:
             res = client.youtube.video(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -2594,7 +2596,7 @@ class AsyncYoutubeNamespace:
         List the comments on a YouTube video or Short by URL with cursor pagination
         (text, author, likes, reply count).
 
-        Price: $0.00062 per request.
+        Price: $0.00058 per request.
 
         Example:
             res = client.youtube.video_comments(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")

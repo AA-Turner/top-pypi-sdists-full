@@ -10,16 +10,19 @@ Implements the wire contract documented in
 - Subscribe / unsubscribe by topic-prefix patterns.
 - Server-pushed envelopes carry ``{topic, type, ts, seq, kind,
   payload}`` (see ``openccu_loom_client.wire.ws.WsEnvelope``).
-- Resume-after-reconnect via ``{"op":"subscribe", "since": <last_seq>}``
-  per ADR-0022.
+- Resume-after-reconnect via ``{"op":"subscribe", "since": <last_seq>,
+  "since_epoch": <epoch>}`` per ADR-0022; the epoch names the daemon
+  lifetime the cursor belongs to (the ``hello`` frame every connection
+  opens with), because ``seq`` restarts with the daemon.
 - ``replay_lost`` control frame signals the buffer aged the missing
   events out — caller must do a fresh ``GET /snapshot``.
 - Heartbeat: daemon pings every 30s, client must pong within 60s.
 
-The transport is the wire layer only. Dispatch of typed envelopes
-into a domain event bus is Phase-3 work; here we expose a single
-async iterator that yields validated ``WsEnvelope`` objects in
-arrival order.
+The transport is the wire layer only. It hands envelopes on in one of
+two forms: an async iterator that yields validated ``WsEnvelope``
+objects in arrival order, or — for a host that relays the stream to a
+consumer which parses the daemon's frames itself — each frame as it was
+decoded from the wire (``on_frame``).
 """
 
 from __future__ import annotations
@@ -159,6 +162,16 @@ reports the daemon-to-CCU leg, which has entirely different causes — a slow
 reverse proxy on this side is invisible there.
 """
 
+RawFrameHandler = Callable[[dict[str, object]], None]
+"""Callback receiving each frame the daemon pushed, as decoded from the wire.
+
+Called with every broadcast envelope (unvalidated, every field the daemon
+sent) and with the ``replay_lost`` control frame; the transport keeps
+answering the heartbeat and resuming after a reconnect itself, so the other
+control frames stay here. Synchronous on purpose: it runs on the read loop,
+and a handler that waited on its consumer would hold up the heartbeat.
+"""
+
 # How long :meth:`WsTransport.reauth` waits for the daemon's ack control frame.
 _REAUTH_ACK_TIMEOUT_SECONDS: Final = 10.0
 
@@ -189,6 +202,7 @@ class WsTransport:
         on_heartbeat: HeartbeatHandler | None = None,
         session: aiohttp.ClientSession | None = None,
         classify: bool = False,
+        on_frame: RawFrameHandler | None = None,
     ) -> None:
         """
         Configure the transport; the connection opens on :meth:`start`.
@@ -209,6 +223,13 @@ class WsTransport:
 
         In box-ingress mode (:attr:`LoomConfig.box_ingress`) every upgrade
         carries the box token the gate reads, as the REST requests do.
+
+        ``on_frame`` switches the transport to relaying: every broadcast
+        frame goes to it as decoded (see :data:`RawFrameHandler`) instead of
+        into :meth:`events`, which then yields nothing. A reconnect that has
+        no cursor to resume from hands it a ``{"op": "replay_lost"}`` of its
+        own, because the events of the outage are gone without the daemon
+        knowing anyone missed them.
         """
         self._config: Final = config
         self._classify: Final = classify
@@ -222,10 +243,21 @@ class WsTransport:
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._subscriptions: set[str] = set(initial_subscriptions or [])
         self._last_seq: int | None = None
+        # The daemon lifetime ``_last_seq`` belongs to, from the ``hello``
+        # frame. ``seq`` restarts at 0 with the daemon, so a cursor alone can
+        # land inside a restarted daemon's sequence and be answered with a
+        # replay of the wrong events; sent as ``since_epoch``, the daemon
+        # answers ``replay_lost`` instead. None until a hello arrives, and
+        # for a daemon that sends none.
+        self._epoch: str | None = None
         self._on_replay_lost: Final = on_replay_lost
         self._on_auth_failed: Final = on_auth_failed
         self._on_connection_state: Final = on_connection_state
         self._on_heartbeat: Final = on_heartbeat
+        self._on_frame: Final = on_frame
+        # Whether a connection was open before, so a relaying transport can
+        # tell a reconnect (events may be lost) from the first connect.
+        self._connected_before = False
         # Latest client↔daemon round trip the daemon reported, or None until
         # the second heartbeat of a connection (the first has nothing to time).
         self._last_rtt_ms: float | None = None
@@ -325,6 +357,16 @@ class WsTransport:
         the right ``since`` cursor.
         """
         return self._last_seq
+
+    @property
+    def epoch(self) -> str | None:
+        """
+        The daemon lifetime :attr:`last_seq` belongs to, or ``None``.
+
+        Taken from the ``hello`` frame every connection opens with; the next
+        ``subscribe`` sends it back as ``since_epoch`` with the cursor.
+        """
+        return self._epoch
 
     @property
     def subscriptions(self) -> frozenset[str]:
@@ -530,6 +572,10 @@ class WsTransport:
         ) as ws:
             self._ws = ws
             await self._send_initial_subscribe()
+            if self._on_frame is not None:
+                if self._connected_before and self._last_seq is None:
+                    self._deliver_frame(frame={"op": "replay_lost"})
+                self._connected_before = True
             # Announced only after the subscribe frame is away, so a consumer
             # acting on "connected" (re-checking the contract, re-bootstrapping)
             # cannot run against a socket that is not yet subscribed.
@@ -553,6 +599,11 @@ class WsTransport:
             frame["released_only"] = True
         if self._last_seq is not None:
             frame["since"] = self._last_seq
+            # The epoch the cursor was read under. The hello of this
+            # connection arrives after this frame, so this is still the
+            # previous connection's.
+            if self._epoch is not None:
+                frame["since_epoch"] = self._epoch
         await self._send(frame=frame)
 
     async def _read_loop(self, *, ws: aiohttp.ClientWebSocketResponse) -> None:
@@ -594,6 +645,17 @@ class WsTransport:
         op = frame.get("op")
         if op is not None:
             await self._handle_control(op=op, frame=frame)
+            if op == "replay_lost" and self._on_frame is not None:
+                self._deliver_frame(frame=frame)
+            return
+
+        if self._on_frame is not None:
+            # Relaying: the consumer parses the frame, so it is neither
+            # validated nor queued here. The cursor is still ours to keep.
+            seq = frame.get("seq")
+            if isinstance(seq, int) and not isinstance(seq, bool) and (self._last_seq is None or seq > self._last_seq):
+                self._last_seq = seq
+            self._deliver_frame(frame=frame)
             return
 
         envelope = self._parse_envelope(frame)
@@ -615,6 +677,14 @@ class WsTransport:
             return
         self._envelope_sizes.append(frame_size)
         self._queued_bytes += frame_size
+
+    def _deliver_frame(self, *, frame: dict[str, object]) -> None:
+        """Hand one frame to ``on_frame``; a handler error is logged, never raised into the read loop."""
+        assert self._on_frame is not None  # noqa: S101 — invariant: called only in relaying mode
+        try:
+            self._on_frame(frame)
+        except Exception:
+            _LOGGER.exception("WS frame handler failed for frame %s", self._short_frame(frame))
 
     async def _register_overflow(self) -> None:
         """
@@ -657,8 +727,13 @@ class WsTransport:
             if (echo := frame.get("echo")) is not None:
                 pong["echo"] = echo
             await self._send(frame=pong)
+        elif op == "hello":
+            # The connection's first frame, ahead of every event: each seq
+            # noted from here on belongs to this lifetime.
+            self._adopt_epoch(frame=frame)
         elif op == "replay_done":
             seq = frame.get("seq")
+            self._adopt_epoch(frame=frame)
             _LOGGER.debug("replay_done at seq=%s", seq)
         elif op == "replay_lost":
             oldest = frame.get("oldest_seq")
@@ -681,6 +756,8 @@ class WsTransport:
             # queue-overflow path funnels through that same callback with a
             # -1 sentinel, and its cursor is perfectly good — adopting the
             # sentinel there would corrupt it.
+            # The anchor belongs to the lifetime the frame names.
+            self._adopt_epoch(frame=frame)
             if isinstance(oldest, int) and oldest >= 0:
                 self._last_seq = oldest
             else:
@@ -712,6 +789,12 @@ class WsTransport:
                     await self._on_auth_failed()
         else:
             _LOGGER.debug("unknown WS control op %r: %s", op, frame)
+
+    def _adopt_epoch(self, *, frame: dict[str, object]) -> None:
+        """Take the frame's ``epoch`` as the cursor's lifetime; a frame without one changes nothing."""
+        epoch = frame.get("epoch")
+        if isinstance(epoch, str) and epoch:
+            self._epoch = epoch
 
     async def _report_connection_state(self, *, connected: bool) -> None:
         """

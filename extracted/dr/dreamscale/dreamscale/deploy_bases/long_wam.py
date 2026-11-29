@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from dreamscale_core import long_wam_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cmd
+from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, Session, Upload, cmd
 from dreamscale.deploy_bases._preset import PresetUnits
 
 NAME = "long-wam-yam"
@@ -110,11 +110,13 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="long_wam", name=NAME, label="Long-WAM", cli=CLI,
-    exported=EXPORTED, runner=runner, run_command=run_command, robots=(_YAM,),
+    session=Session(
+        exported=EXPORTED, runner=runner, run_command=run_command, robots=(_YAM,),
+        # NVIDIA's stock checkpoint by name, on the owner's deployments: the session is theirs.
+        catalog_exports={C.LONG_WAM_YAM_CATALOG_MODEL: EXPORTED},
+    ),
     # Its exports' model.pt is a torch archive: Detect reads it from the listing's spans
     # (``archives``), and the upload sends only the members a build reads.
-    local_archive=True,
-    # NVIDIA's stock checkpoint by name, on the owner's deployments: the session is theirs.
-    catalog_exports={C.LONG_WAM_YAM_CATALOG_MODEL: EXPORTED},
-    **UNITS.hooks(),
+    upload=Upload(local_archive=True),
+    **UNITS.sections(),
 )

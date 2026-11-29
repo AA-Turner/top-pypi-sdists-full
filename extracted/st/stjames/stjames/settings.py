@@ -12,7 +12,7 @@ from .correction import Correction
 from .engine import Engine
 from .engine_compatibility import ENGINE_METHODS, ENGINE_SOLVENT_MODELS, METHOD_ENGINES, get_supported_corrections
 from .excited_state_settings import ExcitedStateSettingsUnion
-from .method import CORRECTABLE_NNP_METHODS, DFT_FUNCTIONALS, METHODS_WITH_CORRECTION, PREPACKAGED_METHODS, RANGE_SEPARATED_FUNCTIONALS, Method
+from .method import CORRECTABLE_NNP_METHODS, DFT_FUNCTIONALS, METHODS_WITH_CORRECTION, PREPACKAGED_METHODS, RANGE_SEPARATED_FUNCTIONALS, XTB_METHODS, Method
 from .mode import Mode
 from .opt_settings import OptimizationSettings
 from .pbc_dft_settings import PBCDFTSettings
@@ -80,12 +80,8 @@ class Settings(Base):
     def _force_cosmors_recipe(cls, data: Any) -> Any:
         """Force the fixed COSMO-RS recipe.
 
-        The COSMO-RS parameters were fit to surfaces from a specific level of theory
-        (BP86/def2-TZVPD), so requesting the 'cosmors' solvent model pins the method and
-        basis set regardless of what was supplied -- any other recipe silently
-        reparametrizes the inputs. The engine defaults to GPU4PySCF, but an explicit PySCF
-        request is honored; any other engine is overridden. Overriding a conflicting request
-        is logged at WARNING.
+        COSMO-RS uses BP86/def2-TZVPD surfaces. An explicit PySCF request selects
+        PySCF, and all other requests use GPU4PySCF. Conflicting settings trigger a warning.
         """
         if not isinstance(data, dict):
             return data
@@ -94,17 +90,25 @@ class Settings(Base):
             model = solvent_settings.get("model")
         else:
             model = getattr(solvent_settings, "model", None)
-        if model not in (SolventModel.COSMORS, SolventModel.COSMORS.value):
+        try:
+            model = SolventModel(model)
+        except ValueError:
+            return data
+        if model != SolventModel.COSMORS:
             return data
 
         forced_method, forced_basis = Method.BP86, "def2-TZVPD"
-        allowed_engines = (Engine.PYSCF, Engine.PYSCF.value, Engine.GPU4PYSCF, Engine.GPU4PYSCF.value)
+        allowed_engines = (Engine.PYSCF, Engine.GPU4PYSCF)
 
         requested_method = data.get("method")
         requested_basis = data.get("basis_set")
         requested_basis_name = requested_basis.get("name") if isinstance(requested_basis, dict) else getattr(requested_basis, "name", requested_basis)
         requested_engine = data.get("engine")
-        resolved_engine = Engine.PYSCF if requested_engine in (Engine.PYSCF, Engine.PYSCF.value) else Engine.GPU4PYSCF
+        try:
+            engine = Engine(requested_engine)
+        except ValueError:
+            engine = None
+        resolved_engine = Engine.PYSCF if engine == Engine.PYSCF else Engine.GPU4PYSCF
 
         requested = f"{requested_method or '?'} / {requested_basis_name or '?'} / {requested_engine or '?'}"
         forced = f"{forced_method.value} / {forced_basis} / {resolved_engine.value}"
@@ -112,7 +116,7 @@ class Settings(Base):
         if (
             requested_method not in (None, forced_method, forced_method.value)
             or (requested_basis_name is not None and str(requested_basis_name).lower() != forced_basis.lower())
-            or requested_engine not in (None, *allowed_engines)
+            or (requested_engine is not None and engine not in allowed_engines)
         ):
             logger.warning("COSMO-RS overrides the requested recipe (%s) with %s.", requested, forced)
 
@@ -194,9 +198,15 @@ class Settings(Base):
             allowed_str = ", ".join(sorted(c.value for c in allowed_corrections)) or "none"
             raise ValueError(f"{self.method.value}/{self.engine.value} does not support correction(s): {invalid_str}. Supported: {allowed_str}")
 
-        if self.omega is not None and self.method not in RANGE_SEPARATED_FUNCTIONALS:
-            functionals = "\n    ".join(RANGE_SEPARATED_FUNCTIONALS)
-            raise ValueError(f"Omega tuning may only be specified for range-separated DFT functionals:\n    {functionals}.")
+        if self.engine == Engine.PHOENIX and len(self.corrections) > 1:
+            raise ValueError("Phoenix supports at most one dispersion correction.")
+
+        if self.omega is not None:
+            if self.engine == Engine.PHOENIX:
+                raise ValueError("Phoenix does not support overriding omega.")
+            if self.method not in RANGE_SEPARATED_FUNCTIONALS:
+                functionals = "\n    ".join(RANGE_SEPARATED_FUNCTIONALS)
+                raise ValueError(f"Omega tuning may only be specified for range-separated DFT functionals:\n    {functionals}.")
 
         if self.excited_state_settings:
             if self.engine not in {Engine.PYSCF, Engine.GPU4PYSCF}:
@@ -206,9 +216,19 @@ class Settings(Base):
                 functionals = "\n    ".join(DFT_FUNCTIONALS)
                 raise ValueError(f"Excited-state calculations may only be performed with DFT:\n    {functionals}.")
 
-        if self.solvent_settings and (supported := ENGINE_SOLVENT_MODELS.get(self.engine)) and self.solvent_settings.model not in supported:
-            allowed = ", ".join(sorted(m.value for m in supported))
-            raise ValueError(f"{self.engine.value} does not support the {self.solvent_settings.model.value.upper()} solvent model. Supported: {allowed}")
+        if self.solvent_settings:
+            supported = ENGINE_SOLVENT_MODELS[self.engine]
+            if self.engine == Engine.PHOENIX:
+                if self.method not in XTB_METHODS:
+                    supported = supported & {SolventModel.CPCM, SolventModel.ANYSOLV}
+                elif self.method == Method.GFN_FF:
+                    supported = supported - {SolventModel.CPCM, SolventModel.CPCMX}
+                else:
+                    supported = supported - {SolventModel.CPCM}
+
+            if self.solvent_settings.model not in supported:
+                allowed = ", ".join(sorted(m.value for m in supported))
+                raise ValueError(f"{self.engine.value} does not support the {self.solvent_settings.model.value.upper()} solvent model. Supported: {allowed}")
 
         return self
 

@@ -1,5 +1,5 @@
 """Server-described deployment wire of a units base whose deployments run one robot preset
-(``dreamscale.deploy_bases._preset.PresetUnits``): the session's deployment block must be that
+(``dreamscale.deploy_bases.preset.PresetUnits``): the session's deployment block must be that
 preset's robot exactly (its cameras, widths, units and chunk), and its RTC off or trained
 within the checkpoint's prefixes. Its rate is the block's own (the deployment record's, from the
 export or the create's declaration): the session paces at it, whatever the family's usual rate.
@@ -19,7 +19,7 @@ from typing import Any, ClassVar
 from dreamscale_core.reference_limits import MAX_HZ
 
 from dreamscale import deploy_bases
-from dreamscale.deploy_bases._preset import PresetUnits
+from dreamscale.deploy_bases.preset import PresetUnits
 from dreamscale.policy.deployment import PresetLayout
 
 

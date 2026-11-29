@@ -5,6 +5,7 @@ import time
 import typing as ty
 from collections import abc
 
+from ..plugins.command import Plugins
 from . import delivery, doc_events, turns, watch_list
 
 
@@ -63,7 +64,12 @@ def wait_list(
     cursor_key: str | None = None,
     latest_turn: turns.Turns | None = None,
     writer: str = "",
+    *,
+    plugins: Plugins,
+    edits_by_turn: bool = True,
 ) -> None:
+    """With *latest_turn*, nothing is delivered while the lemon is mid-turn; with *edits_by_turn*
+    too, a body change seen during its turn counts as its own edit."""
     attempt = _deliverer(deliver, once=False, latest_turn=latest_turn)
     watches: dict[str, doc_events.DocWatch] = {}
     while True:
@@ -85,7 +91,8 @@ def wait_list(
                 quiet,
                 writer,
                 cursor_key=cursor_key,
-                latest_turn=latest_turn,
+                latest_turn=latest_turn if edits_by_turn else None,
+                plugins=plugins,
             )
             for d in docs
         }

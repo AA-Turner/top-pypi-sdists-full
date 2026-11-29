@@ -129,13 +129,13 @@ APP = {
     "name": "Shop",
     "kind": "chat",
     "description": "Sells things.",
-    "agent": "worker-shopper",
+    "agent": "shopper",
     "openapi": OPENAPI,
 }
 
 COMPANY: dict[str, Any] = {
     **APP,
-    "protocols": ["pap"],
+    "protocols": ["poppy"],
     "pap": {
         "profile": "draft-01",
         "company": {
@@ -795,7 +795,7 @@ async def test_a_runtimes_own_agent_is_a_persons_at_its_addresses(
     monkeypatch.delenv("AGENT_RUNTIMES_ADDRESS_VISIBILITY", raising=False)
     agent = await addressed_in_runtime(
         "marketer",
-        agent_spec_id="worker-marketer",
+        agent_spec_id="marketer",
         name="Marketer",
         description="Posts for you.",
     )
@@ -938,7 +938,7 @@ async def test_the_companys_store_is_kept_through_ai_agents_with_the_runtimes_pr
 
     monkeypatch.setattr(principal, "launched_for", lambda: "dep-1")
     monkeypatch.setattr(principal, "_asked_with_proof", with_proof)
-    monkeypatch.setenv("DATALAYER_AI_AGENTS_URL", "https://r1.example")
+    monkeypatch.setenv("DATALAYER_AI_AGENTS_URL", "https://run1.example")
     client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     store = DatalayerCompanyStore("shop", http=client)
     assert await store.get("session", "s1") is None

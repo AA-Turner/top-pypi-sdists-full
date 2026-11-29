@@ -7,7 +7,7 @@ from itertools import product
 
 from .correction import Correction
 from .engine import Engine
-from .method import Method
+from .method import XTB_METHODS, Method
 from .solvent import SolventModel
 from .task import Task
 
@@ -82,6 +82,25 @@ ENGINE_METHODS: dict[Engine, frozenset[Method]] = {
             Method.SMIRNOFF_2_0_0_AMBER_AM1BCC,
             Method.SMIRNOFF_2_2_1_AMBER_AM1BCC,
         }
+    ),
+    Engine.PHOENIX: frozenset(
+        {
+            Method.HARTREE_FOCK,
+            Method.PBE,
+            Method.R2SCAN,
+            Method.M06L,
+            Method.PBE0,
+            Method.B3LYP,
+            Method.M06,
+            Method.M062X,
+            Method.CAMB3LYP,
+            Method.WB97XD3,
+            Method.WB97XV,
+            Method.WB97X3C,
+            Method.WB97MV,
+            Method.WB97MD3BJ,
+        }
+        | XTB_METHODS
     ),
     Engine.PSI4: frozenset(
         {
@@ -179,6 +198,7 @@ ENGINE_CORRECTIONS: dict[Engine, frozenset[Correction]] = {
     Engine.OMOL25: frozenset(),
     Engine.OPENFF: frozenset(),
     Engine.ORB: frozenset({Correction.D3}),
+    Engine.PHOENIX: frozenset({Correction.D3, Correction.D3BJ, Correction.D4}),
     Engine.PSI4: frozenset({Correction.D3BJ}),
     Engine.PYSCF: frozenset({Correction.D3, Correction.D3BJ, Correction.D4}),
     Engine.QUANTUM_ESPRESSO: frozenset({Correction.D3, Correction.D3BJ}),
@@ -197,12 +217,17 @@ _METHOD_ENGINE_CORRECTION_OVERRIDES: dict[tuple[Method, Engine], frozenset[Corre
     (Method.M06, Engine.PSI4): frozenset({Correction.D3}),
     (Method.M06L, Engine.PSI4): frozenset({Correction.D3}),
     (Method.M062X, Engine.PSI4): frozenset({Correction.D3}),
+    (Method.R2SCAN, Engine.PHOENIX): frozenset({Correction.D3BJ, Correction.D4}),
+    (Method.M06, Engine.PHOENIX): frozenset({Correction.D3, Correction.D4}),
+    (Method.M06L, Engine.PHOENIX): frozenset({Correction.D3, Correction.D4}),
+    (Method.M062X, Engine.PHOENIX): frozenset({Correction.D3}),
+    **{(method, Engine.PHOENIX): frozenset() for method in XTB_METHODS},
     # Dispersion baked in — no additional corrections allowed
     **{
         (method, engine): frozenset()
         for method, engine in product(
             (Method.WB97XD3, Method.WB97X3C, Method.WB97MD3BJ, Method.WB97XV, Method.WB97MV, Method.DSDBLYPD3BJ, Method.B97D3BJ),
-            (Engine.PSI4, Engine.PYSCF, Engine.GPU4PYSCF),
+            (Engine.PSI4, Engine.PYSCF, Engine.GPU4PYSCF, Engine.PHOENIX),
         )
     },
 }
@@ -216,6 +241,7 @@ ENGINE_DISABLED_TASKS: dict[Engine, frozenset[Task]] = {
     Engine.OMOL25: frozenset({Task.CHARGE, Task.DIPOLE, Task.SPIN_DENSITY, Task.BAND_STRUCTURE}),
     Engine.ORB: frozenset({Task.CHARGE, Task.DIPOLE, Task.SPIN_DENSITY, Task.BAND_STRUCTURE, Task.ELASTIC_TENSOR}),
     Engine.OPENFF: frozenset({Task.BAND_STRUCTURE, Task.ELASTIC_TENSOR}),
+    Engine.PHOENIX: frozenset({Task.BAND_STRUCTURE, Task.ELASTIC_TENSOR}),
     Engine.PSI4: frozenset({Task.BAND_STRUCTURE, Task.ELASTIC_TENSOR}),
     Engine.PYSCF: frozenset({Task.BAND_STRUCTURE, Task.ELASTIC_TENSOR}),
     Engine.QUANTUM_ESPRESSO: frozenset({Task.DIPOLE, Task.SPIN_DENSITY, Task.HESSIAN, Task.FREQUENCIES}),
@@ -248,6 +274,7 @@ METHODS_NO_CHARGE_OR_SPIN: frozenset[Method] = frozenset(
 ENGINE_SUPPORTS_BASIS_SET: frozenset[Engine] = frozenset(
     {
         Engine.GPU4PYSCF,
+        Engine.PHOENIX,
         Engine.PSI4,
         Engine.PYSCF,
         Engine.QUANTUM_ESPRESSO,
@@ -263,6 +290,7 @@ _ENGINE_SOLVENT_MODELS: dict[Engine, frozenset[SolventModel]] = {
     Engine.MOPAC: frozenset({SolventModel.COSMO, SolventModel.COSMO2}),
     Engine.OMOL25: frozenset({SolventModel.ALPB, SolventModel.CPCMX}),
     Engine.ORB: frozenset({SolventModel.ALPB, SolventModel.CPCMX}),
+    Engine.PHOENIX: frozenset({SolventModel.CPCM, SolventModel.ALPB, SolventModel.GBSA, SolventModel.CPCMX}),
     Engine.PSI4: frozenset({SolventModel.COSMO, SolventModel.CPCM, SolventModel.PCM}),
     Engine.PYSCF: frozenset({SolventModel.COSMO, SolventModel.COSMORS, SolventModel.CPCM, SolventModel.PCM}),
     Engine.TBLITE: frozenset({SolventModel.ALPB, SolventModel.GBSA, SolventModel.CPCM}),

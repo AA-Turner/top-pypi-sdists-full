@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: formualizer
-Version: 0.15.0
+Version: 0.16.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Financial and Insurance Industry
@@ -23,6 +23,9 @@ Requires-Dist: pytest-timeout>=2.3 ; extra == 'dev'
 Requires-Dist: ruff>=0.1.0 ; extra == 'dev'
 Requires-Dist: mypy>=1.0 ; extra == 'dev'
 Requires-Dist: openpyxl ; extra == 'dev'
+Requires-Dist: numpy ; extra == 'dev'
+Requires-Dist: pyarrow ; extra == 'dev'
+Requires-Dist: polars ; extra == 'dev'
 Provides-Extra: dev
 License-File: LICENSE-MIT
 License-File: LICENSE-APACHE
@@ -97,6 +100,8 @@ Runnable, self-contained examples (from this directory, with a compatible native
 - [Pause and inspect](examples/interruptible_pause_inspect.py): pause a callback driver on a negative margin, repair the input and resume the same job.
 
 Run, for example, `python examples/interruptible_viewport_grid.py`. Each script checks its final results; timings and step counts depend on the machine and native build.
+
+`Workbook.cancel()` targets the running or next blocking `evaluate_all()`, `evaluate_cell()`, or `evaluate_cells()` on that workbook. The call consumes the request when it returns, and if it observes cancellation it raises `ExcelEvaluationError` with `kind == "Cancelled"` and keeps the previous values of unfinished cells. Use `reset_cancel()` to withdraw a pending request before evaluation starts.
 
 ## Command line
 
@@ -214,9 +219,9 @@ print(wb.evaluate_cell("Summary", 1, 2))
 out = wb.to_xlsx_bytes()
 ```
 
-All Python hosts, including Pyodide, use `native` by default for path-based and byte-oriented XLSX loading. `backend="calamine"` is a compatibility alias to native. Explicit `umya` rich reading and XLSX byte export remain available; native is read-only.
+All Python hosts, including Pyodide, use `native` by default for path-based and byte-oriented XLSX loading as well as `Workbook.to_xlsx_bytes()` export. `backend="calamine"` is a compatibility alias to native for loading.
 
-The native XLSX reader is the default for `load_workbook`, `load_workbook_bytes`, `Workbook.from_path`, `Workbook.load_path`, and `Workbook.from_bytes`. Filesystem loading supports the same `SHARED_FILE` and host-only `DIRECT_MMAP` path sources; the native backend is read-only.
+The native XLSX reader is the default for `load_workbook`, `load_workbook_bytes`, `Workbook.from_path`, `Workbook.load_path`, and `Workbook.from_bytes`. Filesystem loading supports the same `SHARED_FILE` and host-only `DIRECT_MMAP` path sources.
 
 ```python
 wb = fz.load_workbook("financial_model.xlsx", backend="native")
@@ -238,8 +243,8 @@ summary = fz.recalculate_file(
 )
 ```
 
-> Formula text is preserved. Cached-value typing follows the active
-> `umya-spreadsheet` implementation.
+> Uses Formualizer's native source-preserving `xlsx-recalc` engine: formula text,
+> formatting, and unrelated package parts are preserved while cached values are updated.
 
 ### Cache-only XLSX recalculation
 
@@ -385,7 +390,7 @@ print(collect_function_names(ast))  # ['SUMIFS']
 | **400+ built-in functions** | Math, text, lookup (XLOOKUP, VLOOKUP), date/time, financial, statistics, database, engineering |
 | **Workbook evaluation** | Set values and formulas, evaluate cells/ranges, load XLSX/CSV/JSON |
 | **XLSX cache writeback** | `recalculate_file(path, output=None)` recalculates formulas and writes cached values back |
-| **Batch operations** | `set_values_batch` / `set_formulas_batch` for efficient bulk updates |
+| **Bulk ingest** | `set_values`, `set_columns` (Arrow PyCapsule for Polars/PyArrow/DuckDB/pandas+pyarrow, dicts, NumPy/buffer arrays), and sparse `set_cells` |
 | **Undo / redo** | Optional changelog with automatic action grouping — single edits are individually undoable |
 | **Evaluation planning** | Inspect the dependency graph and evaluation schedule before computing |
 | **SheetPort** | Treat spreadsheets as typed functions: manifests built in code or YAML, schema validation, and batch scenarios |
@@ -448,26 +453,31 @@ Key semantics:
 
 Runnable [custom-function example](https://github.com/psu3d0/formualizer/blob/main/bindings/python/examples/custom_function_registration.py) (from a source checkout: `python bindings/python/examples/custom_function_registration.py`).
 
-## Batch operations
+## Bulk ingest
+
+Use `set_values` for a grid (including ragged rows), `set_columns` for equal-length columns, and `set_cells` for scattered edits. Coordinates start at 1. Each method returns a `WriteRangeReport` with inclusive bounds and `history_cleared`. Workbook methods take the sheet name first.
 
 ```python
-# Bulk-set values (auto-grouped as one undo step when changelog is enabled)
-s.set_values_batch(
-    1,
-    1,
-    3,
-    2,
-    [
-        [fz.LiteralValue.number(10.0), fz.LiteralValue.number(20.0)],
-        [fz.LiteralValue.number(30.0), fz.LiteralValue.number(40.0)],
-        [fz.LiteralValue.number(50.0), fz.LiteralValue.number(60.0)],
-    ],
-)
+import formualizer as fz
+
+wb = fz.Workbook()
+s = wb.sheet("Sales")
+s.set_values(1, 1, [["Item", "Units"], ["Tea", 3]])  # A1:B2
+s.set_columns(1, 3, {"Price": [2.5, 4.0]}, headers=True)  # C1:C3
+report = s.set_cells([(2, 2, 5), (4, 1, "Total")])
+assert wb.get_value("Sales", 2, 2) == 5.0
+assert (report.end_row, report.end_col) == (4, 2)
 ```
+
+`set_columns` accepts Arrow PyCapsule producers such as PyArrow tables and Polars DataFrames, mappings, and sequences of columns. A column can be a Python sequence, a one-dimensional buffer such as a NumPy array, or a PyArrow chunked array. With `headers=True`, column names occupy the first row. `set_values_batch` is deprecated in favor of `set_values`.
+
+A pandas DataFrame goes through its Arrow PyCapsule export and requires `pyarrow`. Without it, pandas raises `ImportError` before any cells are written. For a NumPy-backed float column, passing `df["price"].to_numpy()` as a column writes `NaN` as `#NUM!`. Passing the same DataFrame directly lets pandas export missing values as Arrow nulls, which write empty cells.
+
+> **Note:** Numeric cells are stored as IEEE-754 `f64` and read back as Python `float`. Integers beyond `±2^53` fail preflight with `ValueError` rather than silently rounding; cast 64-bit IDs explicitly to `str` or `float`.
 
 ## Undo / redo
 
-The changelog is opt-in. Once enabled, every edit is tracked:
+Changelog recording defaults to `False`. Use `fz.Workbook(enable_changelog=True)` for a new workbook or enable it before editing an existing workbook.
 
 ```python
 wb.set_changelog_enabled(True)
@@ -477,7 +487,7 @@ s.set_value(1, 1, fz.LiteralValue.number(20.0))
 wb.undo()  # back to 10
 wb.redo()  # back to 20
 
-# Batch methods are auto-grouped as one undo step.
+# A bulk write that fits the history limit is one undo step.
 # For manual grouping of multiple calls:
 wb.begin_action("update prices")
 s.set_value(1, 1, fz.LiteralValue.number(100.0))
@@ -598,7 +608,7 @@ tokenize(formula: str, dialect: FormulaDialect = None) -> Tokenizer
 parse(formula: str, dialect: FormulaDialect = None) -> ASTNode
 load_workbook(path: str, strategy: str = None, *, backend: str | None = None, path_source: XlsxPathSource | None = None, span_evaluation: bool | None = None) -> Workbook
 load_workbook_bytes(data: bytes, strategy: str = None, backend: str | None = None, *, span_evaluation: bool | None = None) -> Workbook
-recalculate_file(path: str, output: str | None = None) -> dict
+recalculate_file(path: str, output: str | None = None, *, limits: SourceRecalculateLimits | None = None) -> dict
 recalculate_xlsx_bytes(data: bytes, *, error_location_limit: int | None = None, rng_seed: int | None = None, deterministic_timestamp_utc: datetime | None = None, deterministic_timezone: str | int | None = None, external_links: str = "cached") -> dict
 recalculate_xlsx_file(path: str, output: str | None = None, *, error_location_limit: int | None = None, rng_seed: int | None = None, deterministic_timestamp_utc: datetime | None = None, deterministic_timezone: str | int | None = None, external_links: str = "cached") -> dict
 ```
@@ -630,7 +640,7 @@ Full type stubs are included in the package (`.pyi` files) for IDE autocompletio
 
 ## Building from source
 
-Requires Rust 1.99.0 (the pinned release toolchain; edition 2024) and [maturin](https://github.com/PyO3/maturin):
+Requires Rust 1.100.0 (the pinned release toolchain; edition 2024) and [maturin](https://github.com/PyO3/maturin):
 
 ```bash
 pip install maturin
@@ -663,7 +673,7 @@ wb.evaluate_cell("Sheet1", 1, 2)  # -> 42.0
 
 **Pyodide-specific behavior:**
 - `EvaluationConfig()` and `Workbook()` default `enable_parallel = False` on `sys.platform == "emscripten"` (Pyodide has no threads). You can still opt in, but it falls back to single-threaded execution.
-- XLSX byte loading defaults to `native` on every host, including Pyodide; `calamine` is a compatibility alias. XLSX byte export uses `umya` on all platforms.
+- XLSX byte loading and export (`to_xlsx_bytes()`) both default to `native` on every host, including Pyodide; `calamine` is a compatibility alias for loading.
 - Source-preserving recalculation is available as `recalculate_xlsx_bytes` (the CLI and `recalculate_xlsx_file` are not). There is no system clock: workbooks using `TODAY`/`NOW` are refused unless `deterministic_timestamp_utc` is passed, and `result["clock"]["now"]` is `None` otherwise.
 - Python UDFs registered via `Workbook.register_function` work identically to native; single-cell refs arrive as scalars (Excel-native semantics).
 

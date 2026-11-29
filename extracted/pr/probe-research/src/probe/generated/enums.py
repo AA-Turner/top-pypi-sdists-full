@@ -2885,6 +2885,7 @@ class StintEndReason(StrEnum):
     node_gone = 'node_gone'
     node_released = 'node_released'
     gpu_lost = 'gpu_lost'
+    run_ended = 'run_ended'
 
 
 class StoredState(StrEnum):

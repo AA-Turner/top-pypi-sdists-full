@@ -34,26 +34,26 @@ __all__ = ["XArm7TaskRunner", "observe_for", "preflight_lines", "run_xarm7"]
 
 
 def _runs_on_xarm7(model, checkpoint) -> bool:
-    """Deployments of the bases that run on this rig (DeployBase.robots: π0.5, LingBot-VLA 2.0,
-    Hy-VLA, FLUX 3 Action and Praxis-1)."""
+    """Deployments of the bases that run on this rig (DeployBase.session.robots: π0.5,
+    LingBot-VLA 2.0, Hy-VLA, FLUX 3 Action and Praxis-1)."""
     base = deploy_bases.of_model(model)
-    return (base is not None and XARM7.name in base.robots and bool(checkpoint)
+    return (base is not None and XARM7.name in base.session.robots and bool(checkpoint)
             and checkpoint != "base")
 
 
 def _adapter_module(model):
     """The module of the end-effector adapter a base's deployments run through on this rig
-    (DeployBase.robot_adapters: Hy-VLA's pose chunks), else None."""
+    (DeployBase.session.robot_adapters: Hy-VLA's pose chunks), else None."""
     base = deploy_bases.of_model(model)
-    path = base.robot_adapters.get(XARM7.name) if base is not None else None
+    path = base.session.robot_adapters.get(XARM7.name) if base is not None else None
     return importlib.import_module(path) if path is not None else None
 
 
 def _deployment_observe(model):
     """``(rig, runner) -> observe`` for a base whose deployments name their own cameras on this
-    rig (DeployBase.robot_observe), else None."""
+    rig (DeployBase.session.robot_observe), else None."""
     base = deploy_bases.of_model(model)
-    path = base.robot_observe.get(XARM7.name) if base is not None else None
+    path = base.session.robot_observe.get(XARM7.name) if base is not None else None
     if path is None:
         return None
     module, _, name = path.partition(":")
@@ -69,16 +69,17 @@ def _connected_base(policy):
         return base
     kind = f"{type(deployment).__module__}:{type(deployment).__name__}"
     return next((candidate for candidate in deploy_bases.bases()
-                 if candidate.exported is not None and candidate.exported.deployment == kind),
+                 if candidate.session.exported is not None
+                 and candidate.session.exported.deployment == kind),
                 None)
 
 
 def observe_for(rig, policy):
     """``() -> observation`` of this rig for a connected deployment, as `dreamscale run xarm7`
     observes for it: through its base's own step when its deployments name their own cameras
-    (DeployBase.robot_observe), else the rig's observation as it reads it."""
+    (DeployBase.session.robot_observe), else the rig's observation as it reads it."""
     base = _connected_base(policy)
-    path = base.robot_observe.get(XARM7.name) if base is not None else None
+    path = base.session.robot_observe.get(XARM7.name) if base is not None else None
     if path is None:
         return lambda: rig.observe(None)
     module, _, name = path.partition(":")
@@ -114,7 +115,7 @@ class XArm7TaskRunner(AttendedTaskRunner):
             # The session names the chunk; until it connects, the rig's 16 joints at 20 Hz.
             options.setdefault("execution_contract", adapter.provisional_contract())
         elif (observe := _deployment_observe(model)) is not None:
-            # A deployment that names its own cameras (DeployBase.robot_observe: FLUX's and
+            # A deployment that names its own cameras (DeployBase.session.robot_observe: FLUX's and
             # Praxis-1's): the rig's frames under its keys.
             options["observe"] = options.get("observe") or observe(rig, lambda: self)
         super().__init__(

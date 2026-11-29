@@ -3,7 +3,8 @@ loads (`samples/wraps.py`): `objective.loss_function` records each micro-batch, 
 backend makes once per optimizer update on every rank (torch-native / FSDP: `log_train_step` with `should_log`;
 Megatron: `train_one_step`), and the rows go out as producer `miles-train-<dp>-<cp>` (a role other than the actor's
 named in it) from the shared background sender, so no training step waits on the network. Every wrapper returns Miles' own result untouched; Probe's work
-runs guarded. Line refs are `radixark/miles@bb18e6ab7811`. Why: DESIGN.md "Per-sample training metrics"."""
+runs guarded. After every Megatron update every rank also takes the run's `config lr=` asks (`take_commands`). Line refs
+are `radixark/miles@bb18e6ab7811`. Why: DESIGN.md "Per-sample training metrics", "Run commands"."""
 
 from __future__ import annotations
 
@@ -12,16 +13,21 @@ import inspect
 import logging
 import math
 import sys
+import threading
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
+from probe.generated.records import CommandKind
 from probe.generated.samples.points import Dtype
+from probe.sdk.run.commands.ranks import MODE_WAIT_SECONDS, RankChannel, get_world
 from probe.sdk.run.samples.points import (
     NON_FINITE_SKIP, PointsSender, TrainingGuard, get_lowest_dtype, get_optimizer_step, to_float,
 )
 
+from ..._commands import TrainerCommands
 from ..samples.wraps import OBJECTIVE_MODULE
+from .learning_rate import MegatronLrSetter, install_saved_rate, save_rate_change
 from .plan import UNSUPPORTED, Unsupported, build_training_plan, get_role, get_unsupported_reason
 from .stamp import RowStamp, read_stamp
 from .update import OpenUpdate, RankFacts, UpdateEnd, open_update
@@ -43,6 +49,9 @@ NO_OPTIMIZER_STEP = "no optimizer step ran in the update"
 #: the attempt is discarded and `train()` retried in this process (`ray/train/group.py:239`). Probe drops it (no rows,
 #: no record) because the server keeps a step's first delivery, so a sent attempt would hide the retry's real update.
 RETRIED_OUTCOME = "DISCARDED_SHOULD_RETRY"
+LIVE_COMMANDS = "the run's live commands"
+#: The run kinds a Miles train rank takes (D49: no checkpoint, pause, resume or stop yet).
+COMMAND_KINDS = (CommandKind.CONFIG.value,)
 
 
 @dataclass
@@ -80,6 +89,13 @@ class MilesTraining:
         self._declared: dict[str, Any] | None = None
         self._is_off: bool | None = None
         self._warned: set[str] = set()
+        #: The run's asks, handed from global rank 0 to every rank after every update (its first one announces).
+        self.commands = TrainerCommands(RankChannel(every_steps=1, ready_wait_seconds=MODE_WAIT_SECONDS))
+        self.handoffs = 0
+        #: The run handle `config` was declared on (global rank 0).
+        self._commands_run: Any = None
+        #: Megatron's scheduler as first seen, before any change: which groups follow its peak is read once.
+        self._lr_setter: MegatronLrSetter | None = None
 
     # -- the wraps -----------------------------------------------------------------------------------------
     def install_objective(self, module: Any) -> None:
@@ -105,8 +121,9 @@ class MilesTraining:
         self._set_bound_loss(module)
         original = getattr(module, "train_one_step", None)
         if callable(original) and not getattr(original, WRAPPED_MARK, False):
-            module.train_one_step = self._wrap_after(original, UPDATE_END, self.end_megatron_update,
+            module.train_one_step = self._wrap_after(original, UPDATE_END, self.end_megatron_step,
                                                      before=self.start_megatron_step)  # fmt: skip
+        install_saved_rate(module)
         finalize = getattr(module, FINALIZE, None)
         if callable(finalize) and not getattr(finalize, WRAPPED_MARK, False):
             setattr(module, FINALIZE, self._wrap_after(finalize, FINALIZED_TOKENS, self.keep_finalized_tokens))
@@ -170,13 +187,16 @@ class MilesTraining:
 
     # -- a micro-batch -------------------------------------------------------------------------------------
     def is_recording(self) -> bool:
-        """Probe records in this process: not switched off (`PROBE_MILES=off`, `PROBE_MODE=disabled`), and the
-        sender has not given up joining the run."""
+        """Probe records in this process: not switched off, and the sender has not given up joining the run."""
+        return not self.is_switched_off() and not self.sender.is_disabled
+
+    def is_switched_off(self) -> bool:
+        """`PROBE_MILES=off` or `PROBE_MODE=disabled`: the job's environment, the same on every rank."""
         if self._is_off is None:
             from ..samples.producers import is_probe_off
 
             self._is_off = is_probe_off()
-        return not self._is_off and not self.sender.is_disabled
+        return self._is_off
 
     def open_call(self, original: Any, objective: Any, args: tuple, kwargs: dict) -> OpenCall | None:
         """Before Miles' loss runs: count the call in the open update and start watching its reducers, when the
@@ -253,6 +273,78 @@ class MilesTraining:
             self._warn_once("abandoned", "Probe dropped a Miles update that never ended (its train step raised or "
                                          "was retried); the next one records afresh.")  # fmt: skip
             self.current = None
+
+    def end_megatron_step(self, bound: dict[str, Any], result: Any) -> None:
+        """After `train_one_step`, every rank: the run's asks first, before any return that differs by rank (a
+        tensor-parallel rank above 0 opens no update, a discarded attempt sends nothing), so every rank meets."""
+        self.guard.call(LIVE_COMMANDS, self.take_commands, bound)
+        self.end_megatron_update(bound, result)
+
+    def take_commands(self, bound: dict[str, Any]) -> None:
+        """Every rank of the actor's world, after every update: global rank 0's claimed `config` asks reach every
+        rank and are applied on all or none (D47). Nothing before the hand-off may raise on one rank only."""
+        args = bound.get("args")
+        if not self.can_take_commands(args):
+            return
+        self.handoffs += 1
+        if self.handoffs == 1:
+            self.commands.begin(None)  # say this rank takes part; rank 0 waits for every rank's word
+        run = self._find_commands_run(args)
+        setter = self._get_lr_setter(bound.get("opt_param_scheduler"))
+        self.commands.run(run, self.handoffs, apply=lambda command: self._apply_command(run, command, setter, bound))
+
+    def can_take_commands(self, args: Any) -> bool:
+        """The same answer on every rank of one world: Probe is on, and the world is the single-policy actor's. A
+        critic or another policy is a world of its own whose rank 0 would claim too; under `indep_dp` each replica
+        is (D47 call: refused there)."""
+        return (not self.is_switched_off() and get_role(args) in (None, "actor")
+                and not getattr(args, "trainer_model_id", None) and not getattr(args, "indep_dp", False))  # fmt: skip
+
+    def _get_lr_setter(self, scheduler: Any) -> MegatronLrSetter:
+        """One setter per scheduler, made at its first update: groups that follow the peak are those equal to it
+        before any change (read again after one, a `--decoupled-lr` group at the new rate would be taken)."""
+        if self._lr_setter is None or self._lr_setter.scheduler is not scheduler:
+            try:
+                self._lr_setter = MegatronLrSetter(scheduler)
+            except Exception:  # noqa: BLE001 -- an unreadable scheduler refuses the rate on this rank, at the gather
+                return MegatronLrSetter(None)
+        return self._lr_setter
+
+    def _find_commands_run(self, args: Any) -> Any:
+        """Global rank 0's run handle, with `config` declared on it the first time; None on every other rank. Miles
+        opens it on the last pipeline stage's main rank (`megatron_utils/initialize.py:173`, miles `bb18e6ab7811`), so under pipeline parallel rank 0
+        opens its own, on a thread (no update waits on the network): it claims from the next update. Never raises."""
+        try:
+            if get_world()[0] != 0:
+                return None
+            from ..samples.producers import PROCESS
+
+            run = PROCESS.find_handle()
+            if run is None and self.handoffs == 1 and get_world()[1] > 1:
+                from ..samples.producers import get_trainer_name
+
+                threading.Thread(target=PROCESS.get_handle, args=(args,), kwargs={"producer": get_trainer_name(0)},
+                                 name="probe-miles-commands-run", daemon=True).start()  # fmt: skip
+            if run is not None and run is not self._commands_run:
+                self.commands.register_kinds(run, COMMAND_KINDS)
+                self._commands_run = run
+            return run
+        except Exception as exc:  # noqa: BLE001 -- the hand-off goes on without a claimer
+            self._warn_once("commands run", f"Probe cannot take this Miles run's commands: {exc}")
+            return None
+
+    def _apply_command(self, run: Any, command: dict, setter: MegatronLrSetter, bound: dict[str, Any]) -> None:
+        """One handed-off ask, on every rank. A rate applied is left in the save folder for a resume (D48)."""
+        if command.get("kind") != CommandKind.CONFIG.value:
+            self.commands.answer(run, command, reason="a Miles run takes config lr= only")
+            return
+        lr = self.commands.apply_config(run, command, setter)
+        if lr is None:
+            return
+        try:
+            save_rate_change(bound.get("args"), command_id=str(command.get("id")), lr=lr, step=bound.get("rollout_id"))
+        except Exception as exc:  # noqa: BLE001 -- the rate is applied; only a resume from a later save would differ
+            self._warn_once("rate file", f"Probe applied lr={lr} but could not leave it in the save folder: {exc}")
 
     def end_torch_native_update(self, bound: dict[str, Any], _result: Any) -> None:
         """torch-native never skips an optimizer step (`fsdp_utils/actor.py:372-379`): applied is whether one ran."""

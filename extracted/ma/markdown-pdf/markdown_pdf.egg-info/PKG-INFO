@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: markdown_pdf
-Version: 1.14
+Version: 1.15
 Summary: Markdown to pdf renderer
 Author-email: Vitaly Bogomolov <mail@vitaly-bogomolov.ru>
 License-Expression: AGPL-3.0-only
@@ -63,12 +63,12 @@ pip install markdown-pdf
 
 ## Usage
 
-Create a compressed pdf with TOC (bookmarks) from headings up to level 2.
+Create a compressed pdf with TOC (bookmarks) from headings up to level 3.
 
 ```python
 from markdown_pdf import MarkdownPdf
 
-pdf = MarkdownPdf(toc_level=2, optimize=True)
+pdf = MarkdownPdf(toc_level=3, optimize=True)
 ```
 
 Add the first section to the pdf. The title is not included in the table of contents.
@@ -185,6 +185,20 @@ The following document properties are available for assignment (dictionary `Mark
 - `author`: ""
 - `subject`: ""
 - `keywords`: ""
+
+By default, the underlaing `pymupdf` library generates a unique ID for a PDF file when saving it.
+So binary PDF files created from identical Markdown content will not be identical.
+
+You can override this behavior by specifying the `no_new_id=True` option in the `save`/`save_bytes` methods.
+
+```python
+pdf.save("guide.pdf", no_new_id=True)
+
+out = io.BytesIO()
+pdf.save_bytes(out, no_new_id=True)
+```
+
+In this case, the PDF files created from the same Markdown content will be identical at the binary level.
 
 ## Plugins
 

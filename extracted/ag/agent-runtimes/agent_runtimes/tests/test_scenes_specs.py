@@ -33,10 +33,10 @@ DEMO_SCENES = (*HOME_SCENES, "coding-agent-behind-the-shield", "buy-from-a-shop"
 
 #: The Personal Agent Protocol's Stages, scripted.
 PAP_STAGES = (
-    "pap-a-person-and-a-company",
-    "pap-approve-once",
-    "pap-your-application-a-company",
-    "pap-two-companies",
+    "poppy-a-person-and-a-company",
+    "poppy-approve-once",
+    "poppy-your-application-a-company",
+    "poppy-two-companies",
 )
 #: The other protocols' Stages, scripted.
 PROTOCOL_STAGES = ("ucp-a-purchase-approved", "pact-a-personal-agent-at-a-business")
@@ -126,7 +126,7 @@ def test_the_demo_stages_say_the_hero_backdrop_and_the_others_the_studio() -> No
 
 def test_what_a_scene_needs_arrives_as_setup() -> None:
     assert SCENE_CATALOGUE["crop-monitoring"].setup == [
-        "The agent 'worker-crop-monitoring:0.0.1' is not enabled.",
+        "The agent 'crop-monitoring:0.0.1' is not enabled.",
     ]
     # odoo-accounting is enabled since agentspecs 0.0.162: it is no setup step any more.
     assert not any(

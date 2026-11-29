@@ -172,7 +172,7 @@ from probe.sdk.settings.settings import env_run_id as _env_run_id
 from probe.sdk.run import trainer_facts
 
 from . import _checkpoints, _rank_lease
-from ._commands import TrainerCommands, apply_resume_overrides
+from ._commands import OptimizerLrSetter, TrainerCommands, apply_resume_overrides
 from ._worker_exit import (
     WORKER_CLOSE_SECONDS,
     WORKER_HOLD_SECONDS,
@@ -258,7 +258,8 @@ def _apply_stop(commands: TrainerCommands, run: Any, command: dict, state: Any, 
 def _apply_config(commands: TrainerCommands, run: Any, command: dict, state: Any, control: Any,
                   kwargs: dict) -> None:  # fmt: skip
     optimizer, scheduler = kwargs.get("optimizer"), kwargs.get("lr_scheduler")
-    commands.apply_config(run, command, [optimizer] if optimizer else [], [scheduler] if scheduler else [])
+    setter = OptimizerLrSetter([optimizer] if optimizer else [], [scheduler] if scheduler else [])
+    commands.apply_config(run, command, setter)
 
 
 def _run_declared(commands: TrainerCommands, run: Any, command: dict, state: Any, control: Any,

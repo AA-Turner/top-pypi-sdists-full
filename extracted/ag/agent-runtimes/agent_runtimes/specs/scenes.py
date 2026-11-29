@@ -703,7 +703,7 @@ CROP_MONITORING_SCENE_0_0_1 = SceneSpec.model_validate(
         "actors": [],
         "lines": [],
         "live": "",
-        "setup": ["The agent 'worker-crop-monitoring:0.0.1' is not enabled."],
+        "setup": ["The agent 'crop-monitoring:0.0.1' is not enabled."],
         "played": {
             "at": "2026-10-29T14:24:34+00:00",
             "where": "on Datalayer",
@@ -1119,9 +1119,9 @@ DISASTER_ASSESSMENT_SCENE_0_0_1 = SceneSpec.model_validate(
         "lines": [],
         "live": "",
         "setup": [
-            "The agent 'worker-event-response:0.0.1' is not enabled.",
-            "The agent 'worker-disaster-assessment:0.0.1' is not enabled.",
-            "The agent 'worker-change-detection:0.0.1' is not enabled.",
+            "The agent 'event-response:0.0.1' is not enabled.",
+            "The agent 'disaster-assessment:0.0.1' is not enabled.",
+            "The agent 'change-detection:0.0.1' is not enabled.",
         ],
         "played": {
             "at": "2026-10-29T14:31:19+00:00",
@@ -1429,7 +1429,7 @@ MONTH_END_CLOSE_SCENE_0_0_1 = SceneSpec.model_validate(
         "actors": [],
         "lines": [],
         "live": "",
-        "setup": ["The agent 'worker-month-end-close:0.0.1' is not enabled."],
+        "setup": ["The agent 'month-end-close:0.0.1' is not enabled."],
         "played": {
             "at": "2026-10-29T14:17:04+00:00",
             "where": "on Datalayer",
@@ -1608,14 +1608,14 @@ PACT_A_PERSONAL_AGENT_AT_A_BUSINESS_SCENE_0_0_1 = SceneSpec.model_validate(
     }
 )
 
-PAP_A_PERSON_AND_A_COMPANY_SCENE_0_0_1 = SceneSpec.model_validate(
+POPPY_A_PERSON_AND_A_COMPANY_SCENE_0_0_1 = SceneSpec.model_validate(
     {
         "schema": "agent.scene/v1",
-        "id": "pap-a-person-and-a-company",
+        "id": "poppy-a-person-and-a-company",
         "version": "0.0.1",
         "name": "A Person and a Company",
         "description": "Ada’s agent asks a shop about her order, and she signs in at the shop itself.",
-        "tags": ["stage", "pap", "slice-1"],
+        "tags": ["stage", "poppy", "slice-1"],
         "icon": "people",
         "emoji": "🧥",
         "kind": "scripted",
@@ -1751,14 +1751,14 @@ PAP_A_PERSON_AND_A_COMPANY_SCENE_0_0_1 = SceneSpec.model_validate(
     }
 )
 
-PAP_APPROVE_ONCE_SCENE_0_0_1 = SceneSpec.model_validate(
+POPPY_APPROVE_ONCE_SCENE_0_0_1 = SceneSpec.model_validate(
     {
         "schema": "agent.scene/v1",
-        "id": "pap-approve-once",
+        "id": "poppy-approve-once",
         "version": "0.0.1",
         "name": "A Change, Approved Once",
         "description": "The shop proposes an exchange; Ada approves its exact terms, and it is done once.",
-        "tags": ["stage", "pap", "slice-2"],
+        "tags": ["stage", "poppy", "slice-2"],
         "icon": "people",
         "emoji": "🔁",
         "kind": "scripted",
@@ -1872,14 +1872,14 @@ PAP_APPROVE_ONCE_SCENE_0_0_1 = SceneSpec.model_validate(
     }
 )
 
-PAP_TWO_COMPANIES_SCENE_0_0_1 = SceneSpec.model_validate(
+POPPY_TWO_COMPANIES_SCENE_0_0_1 = SceneSpec.model_validate(
     {
         "schema": "agent.scene/v1",
-        "id": "pap-two-companies",
+        "id": "poppy-two-companies",
         "version": "0.0.1",
         "name": "Two Companies Together",
         "description": "An accounting firm pays a bill at Ada’s bank, and every payment is Ada’s approval.",
-        "tags": ["stage", "pap", "slice-4"],
+        "tags": ["stage", "poppy", "slice-4"],
         "icon": "people",
         "emoji": "🏦",
         "kind": "scripted",
@@ -2022,14 +2022,14 @@ PAP_TWO_COMPANIES_SCENE_0_0_1 = SceneSpec.model_validate(
     }
 )
 
-PAP_YOUR_APPLICATION_A_COMPANY_SCENE_0_0_1 = SceneSpec.model_validate(
+POPPY_YOUR_APPLICATION_A_COMPANY_SCENE_0_0_1 = SceneSpec.model_validate(
     {
         "schema": "agent.scene/v1",
-        "id": "pap-your-application-a-company",
+        "id": "poppy-your-application-a-company",
         "version": "0.0.1",
         "name": "Your Application, a Company",
         "description": "An application built in the Studio answers people’s own agents as a company does.",
-        "tags": ["stage", "pap", "slice-3"],
+        "tags": ["stage", "poppy", "slice-3"],
         "icon": "people",
         "emoji": "🏪",
         "kind": "scripted",
@@ -2683,10 +2683,10 @@ SCENE_CATALOGUE: Dict[str, SceneSpec] = {
     "disaster-assessment": DISASTER_ASSESSMENT_SCENE_0_0_1,
     "month-end-close": MONTH_END_CLOSE_SCENE_0_0_1,
     "pact-a-personal-agent-at-a-business": PACT_A_PERSONAL_AGENT_AT_A_BUSINESS_SCENE_0_0_1,
-    "pap-a-person-and-a-company": PAP_A_PERSON_AND_A_COMPANY_SCENE_0_0_1,
-    "pap-approve-once": PAP_APPROVE_ONCE_SCENE_0_0_1,
-    "pap-two-companies": PAP_TWO_COMPANIES_SCENE_0_0_1,
-    "pap-your-application-a-company": PAP_YOUR_APPLICATION_A_COMPANY_SCENE_0_0_1,
+    "poppy-a-person-and-a-company": POPPY_A_PERSON_AND_A_COMPANY_SCENE_0_0_1,
+    "poppy-approve-once": POPPY_APPROVE_ONCE_SCENE_0_0_1,
+    "poppy-two-companies": POPPY_TWO_COMPANIES_SCENE_0_0_1,
+    "poppy-your-application-a-company": POPPY_YOUR_APPLICATION_A_COMPANY_SCENE_0_0_1,
     "sales-and-accounting": SALES_AND_ACCOUNTING_SCENE_0_0_1,
     "ucp-a-purchase-approved": UCP_A_PURCHASE_APPROVED_SCENE_0_0_1,
 }

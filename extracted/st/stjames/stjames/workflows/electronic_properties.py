@@ -8,11 +8,12 @@ from pydantic import AfterValidator, BaseModel, Field, NonNegativeFloat, NonNega
 from ..base import round_float, round_optional_float
 from ..engine import Engine
 from ..excited_state_settings import TDDFTSettings
+from ..method import XTB_METHODS
 from ..settings import Settings
 from ..types import UUID, FloatPerAtom, Matrix3x3, Vector3D, round_optional_float_per_atom, round_optional_matrix3x3, round_optional_vector3d
 from .workflow import MoleculeWorkflow
 
-ALLOWED_ENGINES = {Engine.PSI4, Engine.PYSCF, Engine.GPU4PYSCF}
+ALLOWED_ENGINES = {Engine.PSI4, Engine.PYSCF, Engine.GPU4PYSCF, Engine.PHOENIX}
 
 
 class PropertyCubePoint(BaseModel):
@@ -161,7 +162,7 @@ class ElectronicPropertiesWorkflow(MoleculeWorkflow):
         excited_states: computed excited states, ordered by root, populated whenever the calculation carried excited-state settings
 
     Raises:
-        ValueError: if engine is not Psi4, PySCF, or GPU4PySCF
+        ValueError: engine or method cannot compute electronic properties
     """
 
     # Config settings
@@ -203,6 +204,9 @@ class ElectronicPropertiesWorkflow(MoleculeWorkflow):
         if self.settings.engine not in ALLOWED_ENGINES:
             allowed = ", ".join(sorted(engine.value for engine in ALLOWED_ENGINES))
             raise ValueError(f"Unsupported engine: {self.settings.engine}, must be one of: {allowed}")
+
+        if self.settings.engine == Engine.PHOENIX and self.settings.method in XTB_METHODS:
+            raise ValueError("Phoenix xTB methods do not support the electronic properties workflow.")
 
         return self
 

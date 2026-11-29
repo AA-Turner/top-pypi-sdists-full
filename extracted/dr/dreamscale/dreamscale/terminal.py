@@ -409,7 +409,7 @@ _READY_LINES = frozenset({"✓ Compute ready", "✓ Simulator ready"})
 
 _WAIT_LABELS = frozenset({
     "Starting compute", "Waiting for compute", "Restoring model storage",
-    "Getting a simulator", "Waiting for L4 capacity", "Starting Isaac Sim",
+    "Getting a simulator", "Waiting for capacity", "Starting Isaac Sim",
     "Preparing scene",
 })
 

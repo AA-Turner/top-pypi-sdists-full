@@ -97,9 +97,8 @@ class Embodiment:
     @property
     def deployment_models(self) -> tuple[str, ...]:
         """The models (deployment bases' ids) whose own deployments `dreamscale run <name>`
-        runs on this rig (DeployBase.robots), in the family manifest's order."""
-        from dreamscale_transport import families
-
+        runs on this rig (DeployBase.session.robots), in the family manifest's order."""
+        from dreamscale import _deployment_families as families
         from dreamscale import deploy_bases
 
         return tuple(families.family(base.family).deploy.base

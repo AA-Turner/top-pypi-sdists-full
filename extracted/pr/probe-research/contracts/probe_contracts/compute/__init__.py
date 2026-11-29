@@ -2,6 +2,7 @@
 
 from .compute import (
     AGENT_SESSION_ENV_KEYS,
+    CONTAINER_GONE_AFTER_SECONDS,
     ENROLLMENT_TOKEN_PREFIX,
     ENV_ALLOWLIST,
     MAX_REPORT_BYTES,
@@ -11,6 +12,7 @@ from .compute import (
     SERVER_AGGS,
     SILENT_AFTER_MISSED_REPORTS,
     STEP_SECONDS,
+    UNINSTALL_ORDER_TIMEOUT_SECONDS,
     Capacity,
     ClusterKind,
     InstallMode,
@@ -65,6 +67,7 @@ from .report import (
 
 __all__ = [
     "AGENT_SESSION_ENV_KEYS",
+    "CONTAINER_GONE_AFTER_SECONDS",
     "ENROLLMENT_TOKEN_PREFIX",
     "ENV_ALLOWLIST",
     "MACHINES_PER_PAGE",
@@ -82,6 +85,7 @@ __all__ = [
     "SERVER_AGGS",
     "SILENT_AFTER_MISSED_REPORTS",
     "STEP_SECONDS",
+    "UNINSTALL_ORDER_TIMEOUT_SECONDS",
     "Capacity",
     "ClusterEvidence",
     "ClusterKind",

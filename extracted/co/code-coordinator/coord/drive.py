@@ -638,6 +638,27 @@ class DriveCounters:
     # #3713: SHA for which we already gave one free empty-fix-round retry.
     # Prevents infinite undo→redispatch when a fix worker never pushes.
     empty_fix_retried_sha: str = ""
+    # #4212: the branch SHA a mechanic leg (#4094) was dispatched at by
+    # THIS drive run's `_decide_test`, and the work row whose mechanic-leg
+    # grading has already been asked for. Together they arm the ONE call
+    # site for `coord mechanic-grade`: a dispatched leg's own row becomes
+    # the issue's newest work-like row with no Test verdict of its own, and
+    # before the full Test stage runs on it, its diff is graded against
+    # #4094's bound (a scoped pass sends the row straight to Review; a
+    # breach falls back to an ordinary fix round). `mechanic_leg_graded_aid`
+    # is a de-duplication latch of the same shape as `review_fix_dispatched_
+    # for` above, for the same reason: `coord mechanic-grade` returns before
+    # the board this driver polls shows what it wrote, and until it does the
+    # state is byte-for-byte the one that triggered the call.
+    #
+    # In-memory, like every other counter here: a drive that restarts
+    # between the dispatch and the leg's completion simply doesn't ask, and
+    # the row runs the ordinary full Test stage — the pre-#4212 outcome,
+    # never a worse one. `coord mechanic-grade` re-derives every fact it
+    # needs from the durable audit log, so it is safe to call at any time
+    # and declines on its own when there is nothing to grade.
+    mechanic_leg_dispatched_sha: str = ""
+    mechanic_leg_graded_aid: str = ""
     # #3714/#4093: one-shot retry latch — the branch SHA for which we have
     # already EITHER retried the test stage OR decided (via the #4093
     # triage classifier) that a retry isn't worth spending. A first test
@@ -4290,6 +4311,36 @@ def _decide_test(
                 ),
                 sleep_after=5.0,
             )
+        # #4212: a mechanic leg this drive dispatched (#4094) has finished
+        # and its own row is now the issue's newest work-like one, with no
+        # Test verdict yet. Grade its diff against #4094's bound BEFORE the
+        # full Test stage runs: within bound, `coord mechanic-grade`
+        # records the scoped Test pass that sends this row to Review
+        # instead of a second fan-out; outside it (or with no attested
+        # reproduction/green stages), it dispatches the ordinary fix round
+        # the lane falls back to. Asked exactly once per row — the command
+        # itself declines when there is nothing to grade, and a non-zero
+        # exit just means "keep waiting for the full Test stage", which is
+        # what this gate would do anyway.
+        if (
+            counters.mechanic_leg_dispatched_sha
+            and state.work_aid
+            and state.work_status == "done"
+            and counters.mechanic_leg_graded_aid != state.work_aid
+        ):
+            counters.mechanic_leg_graded_aid = state.work_aid
+            return Action(
+                kind=RUN,
+                label="TEST: grading the mechanic leg's diff (#4094)",
+                command=("mechanic-grade", state.repo, str(state.issue)),
+                on_error="warn",
+                error_message=(
+                    f"coord mechanic-grade {state.repo} {state.issue} "
+                    "recorded no scoped Test pass — the full Test stage "
+                    "runs as usual (or the fix round it fell back to does)"
+                ),
+                sleep_after=10.0,
+            )
         # Waiting for coord to dispatch the Test stage itself.  The stall
         # detector nudges `coord notify` (--notify) after --stall minutes of no
         # state change — no need to force it here on every poll.
@@ -4345,7 +4396,16 @@ def _decide_test(
                     counters.fix_rounds -= 1
                     counters.empty_fix_retried_sha = current_sha
 
-        if counters.fix_rounds >= opts.max_fix_rounds:
+        # The fix-round ceiling is checked AFTER the mechanical route below
+        # gets its chance, never before — a `mechanical` verdict dispatches
+        # a mechanic leg (#4094) on ITS OWN budget (one per SHA, never
+        # `fix_rounds`), so it must still fire even once the ordinary
+        # fix-round ceiling is reached. Every OTHER route (infra/human/
+        # substantive/no-verdict) dies here exactly as it does below,
+        # evaluated a few lines further down.
+        ceiling_reached = counters.fix_rounds >= opts.max_fix_rounds
+
+        def _ceiling_die() -> Action:
             return _die(
                 f"test still failing after {counters.fix_rounds} fix round(s) — "
                 "stopping.\n"
@@ -4368,12 +4428,13 @@ def _decide_test(
         #                 outcome than the pre-#4093 unconditional retry).
         #   mechanical  — `coord mechanic-dispatch` (#4094), a bounded
         #                 pre-review fixer; a confirmed dispatch spends
-        #                 NEITHER the retry latch nor a fix round. A
-        #                 decline (tier off, no capable machine, budget
-        #                 already spent at this SHA, ...) falls through to
-        #                 an ordinary fix round next poll, exactly like
-        #                 `substantive` — never a worse outcome than
-        #                 today's.
+        #                 NEITHER the retry latch nor a fix round, and
+        #                 dispatches even past the fix-round ceiling
+        #                 (#4212). A decline (tier off, no capable machine,
+        #                 budget already spent at this SHA, ...) falls
+        #                 through to an ordinary fix round next poll,
+        #                 exactly like `substantive` — never a worse outcome
+        #                 than today's.
         #   substantive — `coord fix`, as always.
         #   human       — stop the row with the diagnosis as the reason and
         #                 alert once (`coord escalate record`), the same
@@ -4393,6 +4454,76 @@ def _decide_test(
                 verifier.triage_test_failure(state) if verifier is not None else None
             )
             bucket = verdict.bucket if verdict is not None else None
+
+            # `mechanical` bypasses the ceiling entirely — checked BEFORE
+            # `ceiling_reached` is consulted, since this is the one route
+            # that must still fire once the ordinary fix-round budget is
+            # exhausted. Kept ahead of the INFRA/HUMAN/skip-retry elif-chain
+            # below (rather than inline in it) so this never implicitly
+            # depends on evaluation order within that chain.
+            if bucket == BUCKET_MECHANICAL:
+                counters.test_retry_sha = branch_sha
+                # Arms the grading call site in the `test_state == ""`
+                # branch above: once the dispatched leg's own row reads
+                # `done` there, its diff gets graded against #4094's bound
+                # before a full Test stage runs on it.
+                counters.mechanic_leg_dispatched_sha = branch_sha
+                mech_command: list[str] = [
+                    "mechanic-dispatch", state.repo, str(state.issue), branch_sha,
+                    "--diagnosis", verdict.diagnosis if verdict is not None else "",
+                    "--confidence", f"{verdict.confidence if verdict is not None else 0.0}",
+                    "--via", verdict.via if verdict is not None else "",
+                ]
+                if verdict is not None and verdict.repro_capability:
+                    mech_command += ["--repro-capability", verdict.repro_capability]
+                if verdict is not None:
+                    for proposed_file in verdict.proposed_scope.files:
+                        mech_command += ["--proposed-file", proposed_file]
+                    if verdict.proposed_scope.estimated_line_delta:
+                        mech_command += [
+                            "--proposed-line-delta",
+                            str(verdict.proposed_scope.estimated_line_delta),
+                        ]
+                # Carry the SAME failure text the triage call above already
+                # classified, and this repo's own configured test command —
+                # both already in hand here (`work_test_reason` is
+                # guaranteed non-empty by the #2596 guard above;
+                # `repo_test_command` is a populated `IssueState` field) —
+                # so the dispatched leg's briefing can tell it to reproduce
+                # via ONLY that command rather than the full suite, instead
+                # of getting zero failure output.
+                reason_text = (state.work_test_reason or "").strip()
+                if reason_text:
+                    mech_command += ["--evidence", reason_text[:4000]]
+                test_command = (state.repo_test_command or "").strip()
+                if test_command:
+                    mech_command += ["--failed-stage-command", test_command]
+                return Action(
+                    kind=RUN,
+                    label=_triage_route_label(
+                        verdict, "dispatching a mechanic leg (#4094)",
+                    ),
+                    command=tuple(mech_command),
+                    # #4095: a decline (tier off, no capable machine, budget
+                    # already spent at this SHA, ...) is an ordinary,
+                    # expected outcome — NOT a reason to kill the run. The
+                    # next poll re-enters this branch with `test_retry_sha`
+                    # already latched (set above), so it falls straight
+                    # through to the ordinary fix round below (or, if the
+                    # ceiling was already reached, dies there instead —
+                    # #4212) — never a worse outcome than today's.
+                    on_error="warn",
+                    error_message=(
+                        f"coord mechanic-dispatch {state.repo} {state.issue} "
+                        "declined or failed to dispatch — falling back to an "
+                        "ordinary fix round next poll"
+                    ),
+                    sleep_after=10.0,
+                )
+
+            if ceiling_reached:
+                return _ceiling_die()
+
             # Skip-the-retry buckets fall through to this: True once the
             # verdict (or the `infra` lane's own exhausted budget) says the
             # fix round is the only thing left worth dispatching.
@@ -4467,59 +4598,6 @@ def _decide_test(
                         "--command ...)"
                     ),
                 )
-            elif bucket == BUCKET_MECHANICAL:
-                counters.test_retry_sha = branch_sha
-                mech_command: list[str] = [
-                    "mechanic-dispatch", state.repo, str(state.issue), branch_sha,
-                    "--diagnosis", verdict.diagnosis if verdict is not None else "",
-                    "--confidence", f"{verdict.confidence if verdict is not None else 0.0}",
-                    "--via", verdict.via if verdict is not None else "",
-                ]
-                if verdict is not None and verdict.repro_capability:
-                    mech_command += ["--repro-capability", verdict.repro_capability]
-                if verdict is not None:
-                    for proposed_file in verdict.proposed_scope.files:
-                        mech_command += ["--proposed-file", proposed_file]
-                    if verdict.proposed_scope.estimated_line_delta:
-                        mech_command += [
-                            "--proposed-line-delta",
-                            str(verdict.proposed_scope.estimated_line_delta),
-                        ]
-                # Carry the SAME failure text the triage call above already
-                # classified, and this repo's own configured test command —
-                # both already in hand here (`work_test_reason` is
-                # guaranteed non-empty by the #2596 guard above;
-                # `repo_test_command` is a populated `IssueState` field) —
-                # so the dispatched leg's briefing can tell it to reproduce
-                # via ONLY that command rather than the full suite, instead
-                # of getting zero failure output.
-                reason_text = (state.work_test_reason or "").strip()
-                if reason_text:
-                    mech_command += ["--evidence", reason_text[:4000]]
-                test_command = (state.repo_test_command or "").strip()
-                if test_command:
-                    mech_command += ["--failed-stage-command", test_command]
-                return Action(
-                    kind=RUN,
-                    label=_triage_route_label(
-                        verdict, "dispatching a mechanic leg (#4094)",
-                    ),
-                    command=tuple(mech_command),
-                    # #4095: a decline (tier off, no capable machine, budget
-                    # already spent at this SHA, ...) is an ordinary,
-                    # expected outcome — NOT a reason to kill the run. The
-                    # next poll re-enters this branch with `test_retry_sha`
-                    # already latched (set above), so it falls straight
-                    # through to the ordinary fix round below — never a
-                    # worse outcome than today's.
-                    on_error="warn",
-                    error_message=(
-                        f"coord mechanic-dispatch {state.repo} {state.issue} "
-                        "declined or failed to dispatch — falling back to an "
-                        "ordinary fix round next poll"
-                    ),
-                    sleep_after=10.0,
-                )
             elif bucket in _TEST_SKIP_RETRY_BUCKETS:
                 # substantive: the quadraui#2992 shape, where retrying
                 # cannot change the outcome.
@@ -4545,6 +4623,14 @@ def _decide_test(
             # dispatch below actually executes doesn't re-run the
             # classifier, then fall straight through to the fix round.
             counters.test_retry_sha = branch_sha
+        elif ceiling_reached:
+            # No fresh triage classification to run at this SHA (no
+            # `branch_sha`, or this SHA was already routed — including a
+            # SECOND Test failure at the SAME sha right after a mechanical
+            # dispatch/decline above, which must NOT dispatch a second
+            # mechanic leg) — die exactly like the unconditional ceiling
+            # check above.
+            return _ceiling_die()
 
         counters.fix_rounds += 1
         # Record the branch SHA so #3713 can detect an empty fix round.

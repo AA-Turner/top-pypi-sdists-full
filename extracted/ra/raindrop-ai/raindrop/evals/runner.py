@@ -8,18 +8,23 @@ from typing import Any
 from urllib.parse import quote, urlencode
 from uuid import uuid4
 
-from .agents import AgentExecution, invoke
+from .agents import AgentExecution, invoke, prepare_agent_input
 from .capture import capture_row, record_output, upload_capture
 from .client import EvalClient, replay_ingest_endpoint
-from .datasets import publish_eval_suite, read_eval_dataset
+from .datasets import (
+    read_dataset,
+    reference_column,
+    replay_row,
+    resolve_suite_evaluators,
+)
 from .models import (
-    DatasetManifest,
+    Dataset,
     Destination,
     EvalProgram,
     EvalSuite,
     LocalEvaluator,
     LocalEvaluatorContext,
-    ReplayRow,
+    ReferenceOutput,
     RowResult,
     Selection,
     SuiteResult,
@@ -27,10 +32,11 @@ from .models import (
     evaluator_name,
     parse_verdict,
 )
+from .trace_tools import without_case_context
 
 
 def select_rows(
-    dataset: DatasetManifest, row_ids: list[str] | None = None
+    dataset: Dataset, row_ids: list[str] | None = None
 ) -> list[str]:
     ids = row_ids if row_ids is not None else [r.id for r in dataset.rows]
     if not ids or len(set(ids)) != len(ids):
@@ -256,7 +262,7 @@ class EvalSuiteRunSession:
         self,
         client: EvalClient,
         suite: EvalSuite,
-        dataset: DatasetManifest,
+        dataset: Dataset,
         row_ids: list[str],
         destination: Destination,
         *,
@@ -285,6 +291,14 @@ class EvalSuiteRunSession:
         self.evidence: dict[tuple[str, int], dict[str, Any]] = {}
         self.plan: dict[str, Any] = {}
         self.ingest_url = ""
+        self.dataset_rows = {row.id: row for row in dataset.rows}
+        self.references = {
+            row_id: column
+            for row_id in row_ids
+            if (row := self.dataset_rows.get(row_id)) is not None
+            and (column := reference_column(dataset.dataset.columns, row)) is not None
+            and row.values.get(column.name) is not None
+        }
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         return await self.client.request(
@@ -297,15 +311,12 @@ class EvalSuiteRunSession:
         )
 
     async def _prepare(self) -> None:
+        if self.dataset.dataset.version_id is None:
+            raise ValueError("Dataset has no version yet")
         for entry in self.suite.evaluators:
             evaluator = entry.evaluator
             if isinstance(evaluator, LocalEvaluator) and evaluator.requires_reference:
-                if any(
-                    r.output is None
-                    and not (r.reference_trace_sha256 or r.reference_capture)
-                    for r in self.dataset.rows
-                    if r.id in self.row_ids
-                ):
+                if len(self.references) != len(self.row_ids):
                     raise ValueError(
                         f"Evaluator {evaluator.slug} requires a reference answer "
                         "or recorded reference trace before replay"
@@ -319,7 +330,7 @@ class EvalSuiteRunSession:
                 raise ValueError("Run is already claimed or finished")
             if detail["replay"]["dataset_id"] != str(self.dataset.dataset.id) or detail[
                 "replay"
-            ]["dataset_version_id"] != str(self.dataset.version.id):
+            ]["dataset_version_id"] != str(self.dataset.dataset.version_id):
                 raise ValueError("Queued run uses a different dataset version")
             self.plan = await self._request(
                 "POST", f"/v1/replays/{self.queued_run_id}/claim", body=git_fields
@@ -331,8 +342,7 @@ class EvalSuiteRunSession:
                 "/v1/replays",
                 body={
                     "dataset_slug": self.dataset.dataset.slug,
-                    "dataset_version_id": str(self.dataset.version.id),
-                    "dataset_fingerprint": self.dataset.version.fingerprint,
+                    "dataset_version_id": str(self.dataset.dataset.version_id),
                     "request_key": self.id,
                     "row_ids": self.row_ids,
                     **git_fields,
@@ -405,8 +415,8 @@ class EvalSuiteRunSession:
             else Selection.model_validate(selection)
         )
         if (
-            selected.dataset.version.id != self.dataset.version.id
-            or selected.dataset.version.fingerprint != self.dataset.version.fingerprint
+            selected.dataset.dataset.id != self.dataset.dataset.id
+            or selected.dataset.dataset.version_id != self.dataset.dataset.version_id
         ):
             raise ValueError("Selected dataset version does not match the run")
         if len(selected.row_ids) != 1 or selected.row_ids[0] not in self.row_ids:
@@ -481,13 +491,9 @@ class EvalSuiteRunSession:
 
     async def _run_row(self, row_id: str, attempt: int) -> RowResult:
         plan = next(row for row in self.plan["rows"] if row["row_id"] == row_id)
-        row = ReplayRow(
-            id=row_id,
-            name=plan["name"],
-            input=plan["input"],
-            output=plan["output"],
-            properties=plan["properties"],
-        )
+        dataset_row = self.dataset_rows[row_id]
+        columns = self.dataset.dataset.columns
+        row = replay_row(columns, dataset_row)
         correlation = plan["correlation_id"]
         if attempt:
             receipt = await self._report(
@@ -507,15 +513,18 @@ class EvalSuiteRunSession:
         capture = None
         failure = None
         try:
+            agent_input = await prepare_agent_input(
+                row, self.execution.agent.to_input if self.execution else None
+            )
             with capture_row(
                 correlation,
-                row,
+                agent_input,
                 attributes=dict(self.client.app_git_snapshot.properties),
             ) as capture:
                 result = (
-                    await self.execution.run(row)
+                    await self.execution.run(agent_input)
                     if self.execution
-                    else await invoke(self.suite.run, row, wait_on_cancel=True)
+                    else await invoke(self.suite.run, agent_input, wait_on_cancel=True)
                 )
                 record_output(result)
         except Exception as error:
@@ -561,15 +570,25 @@ class EvalSuiteRunSession:
             parent = self.parents[evaluator.slug]
             started = time.monotonic()
             try:
+                reference = pair.get("referenceOutput")
+                resolved_reference = None
+                if reference is not None:
+                    resolved_reference = ReferenceOutput.model_validate(reference)
+                    if resolved_reference.trace is not None:
+                        resolved_reference.trace = without_case_context(resolved_reference.trace)
+                if evaluator.requires_reference and resolved_reference is None:
+                    raise ValueError(
+                        f"Evaluator {evaluator.slug} requires a reference output, "
+                        "but none was found for this row"
+                    )
                 verdict = parse_verdict(
                     evaluator.output,
                     await invoke(
                         evaluator.judge,
                         LocalEvaluatorContext(
-                            trace=pair["candidate"]["trace"],
-                            reference=pair.get("reference"),
-                            row=row,
-                            result=result,
+                            trace=without_case_context(pair["candidate"]["trace"]),
+                            reference_output=resolved_reference,
+                            row_metadata=pair.get("rowMetadata", {}),
                         ),
                     ),
                 )
@@ -642,15 +661,14 @@ class EvalSuiteRunSession:
             )
             if pair["state"] == "ready":
                 if (
+                    # The 1.x-facing replay route still returns this key.
                     pair["caseId"],
                     pair["attempt"],
                     pair["datasetVersion"]["id"],
-                    pair["datasetVersion"]["fingerprint"],
                 ) != (
                     row_id,
                     attempt,
-                    str(self.dataset.version.id),
-                    self.dataset.version.fingerprint,
+                    str(self.dataset.dataset.version_id),
                 ):
                     raise ValueError(
                         "Trace pair belongs to a different row, attempt or dataset version"
@@ -857,14 +875,11 @@ async def create_eval_suite_run(
         if isinstance(destination, Destination)
         else Destination.model_validate(destination or {})
     )
-    if not isinstance(definition.dataset, str) or definition.dataset not in (
-        selected.dataset.dataset.slug,
-        str(selected.dataset.dataset.id),
-    ):
+    if definition.dataset != selected.dataset.dataset.id:
         raise ValueError("Selected dataset does not match the suite")
     if (
         definition.dataset_version_id
-        and selected.dataset.version.id != definition.dataset_version_id
+        and selected.dataset.dataset.version_id != definition.dataset_version_id
     ):
         raise ValueError("Selected dataset version does not match the suite")
     if not all(isinstance(e.evaluator, LocalEvaluator) for e in definition.evaluators):
@@ -888,7 +903,6 @@ async def run_eval_suite(
     run_id: str | None = None,
     selection: Selection | dict[str, Any] | None = None,
     attempt: int = 0,
-    expected_current_dataset_version_id: str | None = None,
 ) -> SuiteResult:
     dest = (
         destination
@@ -905,43 +919,41 @@ async def run_eval_suite(
     if (
         selected
         and definition.dataset_version_id
-        and definition.dataset_version_id != selected.dataset.version.id
+        and definition.dataset_version_id != selected.dataset.dataset.version_id
     ):
         raise ValueError("Selected dataset version does not match the suite")
     if selected:
-        if not isinstance(definition.dataset, str) or definition.dataset not in (
-            selected.dataset.dataset.slug,
-            str(selected.dataset.dataset.id),
-        ):
+        if definition.dataset != selected.dataset.dataset.id:
             raise ValueError("Selected dataset does not match the suite")
         definition = definition.model_copy(
-            update={"dataset_version_id": selected.dataset.version.id}
+            update={"dataset_version_id": selected.dataset.dataset.version_id}
         )
     if definition.agent is not None:
         definition.agent.start(
             parameters
         )  # Validate before publication or claiming a run.
-    suite = await publish_eval_suite(
-        client,
-        definition,
-        query_url=dest.query_url,
-        expected_current_dataset_version_id=expected_current_dataset_version_id,
-    )
-    dataset = await read_eval_dataset(
+    row_ids = selected.row_ids if selected else None
+    if run_id:
+        queued = await read_details(client, run_id, query_url=dest.query_url)
+        replay = queued["replay"]
+        if (
+            replay["dataset_id"] != str(definition.dataset)
+            or (definition.dataset_version_id is not None
+                and replay["dataset_version_id"] != str(definition.dataset_version_id))
+        ):
+            raise ValueError("Queued run uses a different dataset version")
+        definition = definition.model_copy(update={"dataset_version_id": replay["dataset_version_id"]})
+        planned = [row["row_id"] for row in queued["rows"]]
+        if row_ids is not None and row_ids != planned:
+            raise ValueError("Selected rows do not match the queued run")
+        row_ids = planned
+    suite = await resolve_suite_evaluators(client, definition, query_url=dest.query_url)
+    dataset = await read_dataset(
         client,
         suite.dataset,
         version_id=suite.dataset_version_id,
         query_url=dest.query_url,
     )
-    if selected and selected.dataset.version.fingerprint != dataset.version.fingerprint:
-        raise ValueError("Selected dataset fingerprint does not match")
-    row_ids = selected.row_ids if selected else None
-    if run_id:
-        queued = await read_details(client, run_id, query_url=dest.query_url)
-        planned = [row["row_id"] for row in queued["rows"]]
-        if row_ids is not None and row_ids != planned:
-            raise ValueError("Selected rows do not match the queued run")
-        row_ids = planned
     rows = select_rows(dataset, row_ids)
     session = EvalSuiteRunSession(
         client, suite, dataset, rows, dest, parameters=parameters, run_id=run_id

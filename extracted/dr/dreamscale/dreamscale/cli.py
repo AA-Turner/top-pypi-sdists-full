@@ -1125,15 +1125,15 @@ _CAMERA_OPTION = typer.Option(
     help="key=slot (base, left_wrist, right_wrist), repeated in the order your robot sends "
     "cameras.",
 )
-# Flags each base takes; the other base's are refused by name. Isaac 0.5 and InternW0-Δ
-# are unlisted for now: their --base still works, the flags only they take are hidden.
-_ISAAC_ONLY = ("chunk", "dataset", "context")
-# Hidden flags of Isaac 0.5's retired per-robot deployments (DSL-461): no base takes them.
-_NO_BASE = ("image_size", "action_dim", "state_dim")
-_DEFAULT_BASE_ONLY = (
-    "path", "horizon", "executed", "token_length", "no_state_in_prompt", "delta_mask", "rtc",
-    "rtc_max_delay",
+_GRIPPER_RANGE_OPTION = typer.Option(
+    None,
+    "--gripper-range",
+    help="Verne V0.5 custom robot: closed:open per arm in your gripper's units (repeat left "
+    "then right for two arms).",
 )
+# The create options `given` carries that aren't its robot's: each base reads them itself.
+# Every other option a base's create gets is a robot flag (deploy_bases.create_flags).
+_CREATE_OPTIONS = ("path", "rtc", "rtc_max_delay")
 
 
 _REGION_FALLBACK_OPTION = typer.Option(
@@ -1163,7 +1163,7 @@ _CREATE_HELP = (
     "(only the files the build reads are uploaded; a re-run sends nothing new)."
 )
 _RTC_HELP = (
-    f"Set a {_base_labels(lambda base: base.set_rtc is not None)} deployment's RTC for its new "
+    f"Set a {_base_labels(lambda base: base.rtc.set is not None)} deployment's RTC for its new "
     "sessions (no rebuild), as its base allows."
 )
 
@@ -1284,6 +1284,10 @@ def deployments_create(
     arm: str | None = typer.Option(
         None, "--arm", help="Verne V0.5 custom robot: right for one arm (default both)."
     ),
+    gripper_range: list[str] | None = _GRIPPER_RANGE_OPTION,
+    ee_frame: str | None = typer.Option(
+        None, "--ee-frame", help="Verne V0.5: pose frame id for your robot's end-effector poses."
+    ),
 ) -> None:
     """Deploy fine-tuned weights (``_CREATE_HELP``: every registered deployment base)."""
     from dreamscale.checkpoints_cmd import BASE_LABELS, downloaded_base, parse_base
@@ -1294,6 +1298,7 @@ def deployments_create(
         "horizon": horizon, "executed": executed, "token_length": token_length,
         "no_state_in_prompt": no_state_in_prompt or None, "delta_mask": delta_mask, "rtc": rtc,
         "rtc_max_delay": rtc_max_delay, "arm": arm,
+        "gripper_range": gripper_range or None, "ee_frame": ee_frame,
     }
     from dreamscale import deploy_bases
 
@@ -1308,7 +1313,7 @@ def deployments_create(
             chosen = parse_base(base)
         except ValueError as error:
             raise typer.BadParameter(str(error), param_hint="'--base'") from None
-        create_official = deploy_bases.named(chosen).create_official
+        create_official = deploy_bases.named(chosen).create.official
         if create_official is None:
             raise typer.BadParameter(f"{BASE_LABELS.get(chosen, chosen)} has no official "
                                      "checkpoints", param_hint="'--official'")
@@ -1331,7 +1336,7 @@ def deployments_create(
         raise typer.BadParameter(str(error), param_hint="'--base'") from None
 
     # Every base has its own create, which takes every option.
-    create = deploy_bases.named(chosen).create
+    create = deploy_bases.named(chosen).create.command
     if create is None:
         raise typer.BadParameter(f"{BASE_LABELS.get(chosen, chosen)} deployments can't be "
                                  "created with this dreamscale", param_hint="'--base'")

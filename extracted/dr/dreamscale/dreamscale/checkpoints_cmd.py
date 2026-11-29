@@ -111,7 +111,7 @@ def base_name_of(checkpoint: dict) -> str | None:
     doesn't know (a newer control plane's), which is never treated as another base."""
     model = checkpoint.get("base_model") or checkpoint.get("model")
     for base in deploy_bases.BASES:
-        if base.claims_model and model == base.name:
+        if base.detect.claims_model and model == base.name:
             return base.name
     claimed = deploy_bases.claiming(checkpoint)
     if claimed is not None:
@@ -144,7 +144,9 @@ def _client(client_factory: Callable[..., Any]):
     return client_factory(config.control_plane_url, config.api_key)
 
 
-async def _call(client_factory: Callable[..., Any], method: str, *args, **kwargs) -> Any:
+async def call_control_plane(
+    client_factory: Callable[..., Any], method: str, *args, **kwargs
+) -> Any:
     client = _client(client_factory)
     try:
         return await getattr(client, method)(*args, **kwargs)
@@ -161,9 +163,31 @@ def build_steps_for(checkpoint: dict) -> tuple:
     openpi checkpoints skip the LeRobot validation)."""
     steps = base_of(checkpoint).build_steps
     claimed = deploy_bases.claiming(checkpoint)
-    if claimed is not None and claimed.row_steps is not None:
-        return claimed.row_steps(checkpoint, steps)
+    if claimed is not None and claimed.show.row_steps is not None:
+        return claimed.show.row_steps(checkpoint, steps)
     return steps
+
+
+# The phases a build reports, in the order it reports them: the order the dashboard places them
+# by too.
+BUILD_ORDER = ("building", "resolving", "checking", "checking_architecture", "downloading",
+               "converting", "validating", "sealing", "built", "comparing", "qualifying", "ready",
+               "failed")
+
+
+def build_step(steps: tuple, phase: str) -> int:
+    """The step a phase is on: the step that lists it, else the last step listing a phase that
+    comes before it in the build's order, so a phase a base doesn't list never sends its progress
+    back to the start. A phase outside the build's order starts it."""
+    listed = next((i for i, (_, phases) in enumerate(steps) if phase in phases), None)
+    if listed is not None:
+        return listed
+    if phase not in BUILD_ORDER:
+        return 0
+    at = BUILD_ORDER.index(phase)
+    before = [i for i, (_, phases) in enumerate(steps)
+              if any(BUILD_ORDER.index(p) < at for p in phases if p in BUILD_ORDER)]
+    return before[-1] if before else 0
 
 
 def build_status(checkpoint: dict, *, now: float) -> tuple[str, str]:
@@ -178,7 +202,7 @@ def build_status(checkpoint: dict, *, now: float) -> tuple[str, str]:
         # Control planes with a build queue: a build past the organization's limit waits.
         label = "Queued · waiting for a build slot (starts when another build finishes)"
         return label, f"{label}: {elapsed}s elapsed"
-    index = next((i for i, (_, phases) in enumerate(steps) if phase in phases), 0)
+    index = build_step(steps, phase)
     label = f"Building · step {index + 1} of {len(steps)} · {steps[index][0]}"
     done, total = progress.get("bytes_done"), progress.get("bytes_total")
     if phase == "downloading" and total:
@@ -224,11 +248,11 @@ def embodiment_line(embodiment: dict | None) -> str:
     )
 
 
-def _hz(value: Any) -> str:
+def hz_text(value: Any) -> str:
     return f"{value:g}" if isinstance(value, int | float) else str(value)
 
 
-def _cameras_line(cameras: list[dict]) -> str:
+def cameras_line(cameras: list[dict]) -> str:
     return ", ".join(f"{c.get('key')} → {c.get('slot')}" for c in cameras) or "—"
 
 
@@ -244,7 +268,7 @@ def non_joint_line(state_dim: Any, action_dim: Any) -> str | None:
     )
 
 
-def _widths(embodiment: dict) -> str:
+def widths_text(embodiment: dict) -> str:
     """`state 14`, or `state 8 → 7` where the actions aren't joint targets."""
     state, actions = embodiment.get("state_dim"), embodiment.get("action_dim")
     if non_joint_line(state, actions) is None:
@@ -262,11 +286,15 @@ def rtc_line(method: str | None, max_delay: Any = None, *, note: bool = True) ->
     return label
 
 
-def prefix_rtc(checkpoint: dict, *, note: str | None = None) -> str:
+def prefix_rtc(checkpoint: dict, *, note: str | None = None) -> str | None:
     """`trained (prefix up to 4 of 7 actions)` or `off`; ``note`` follows "trained" (FLUX:
-    `trained, experimental (…)`)."""
-    if checkpoint.get("rtc_method") != "trained":
+    `trained, experimental (…)`). None for any other method: what it can't describe, it leaves
+    out rather than calls off."""
+    method = checkpoint.get("rtc_method")
+    if method == "off":
         return "off"
+    if method != "trained":
+        return None
     label = f"trained, {note}" if note else "trained"
     rows, trained = checkpoint.get("rtc_prefix_rows"), checkpoint.get("trained_rtc_max_delay")
     if rows and trained:
@@ -278,7 +306,7 @@ def robot_line(checkpoint: dict) -> str:
     base = deploy_base_of(checkpoint)
     if base is None:
         return f"{base_label(checkpoint)} (upgrade dreamscale to see its robot)"
-    return base.robot_line(checkpoint)
+    return base.show.robot_line(checkpoint)
 
 
 def _ref(checkpoint: dict) -> str:
@@ -367,35 +395,49 @@ def _id_line(checkpoint: dict) -> list[str]:
 
 def _describe(checkpoint: dict) -> list[str]:
     base = deploy_base_of(checkpoint)
-    if base is not None and base.describe is not None:
-        return base.describe(checkpoint)
     source = checkpoint.get("source") or {}
     revision = source.get("resolved_revision") or source.get("revision") or "main"
-    where = f"hf://{source.get('repo')}@{revision}"
-    if source.get("kind") == "official":  # a family's own published checkpoint, by name
-        name = str(source.get("repo") or "").removeprefix("official/")
-        where = f"official {name} (files {str(revision)[:12]})"
+    path = f" · {source['path']}" if source.get("path") else ""
     training = checkpoint.get("training") or {}
-    if training.get("run_id"):  # a training run's checkpoint, as π0.5's describe names it
+    if training.get("run_id"):
         step = training.get("step")
         where = f"training run {training['run_id']}" + (
             f" · step {step:,}" if isinstance(step, int) else "")
+    elif source.get("kind") == "training":
+        where = f"training run {source.get('repo')}"
+    elif source.get("kind") == "official":  # a family's own published checkpoint, by name
+        name = str(source.get("repo") or "").removeprefix("official/")
+        where = f"official {name} (files {str(revision)[:12]})"
+    elif source.get("kind") == "upload":
+        where = f"local upload ({source.get('repo')}){path}"
+    else:
+        where = f"hf://{source.get('repo')}@{revision}{path}"
+    if base is not None and base.show.describe_rtc is not None and checkpoint.get("rtc_method"):
+        rtc = base.show.describe_rtc(checkpoint)
+    elif base is not None and checkpoint.get("rtc_method"):
+        rtc = prefix_rtc(checkpoint)
+    elif checkpoint.get("rtc_max_prefix_steps") is not None:
+        rtc = f"prefix up to {checkpoint['rtc_max_prefix_steps']} actions"
+    else:
+        rtc = None
+    facts = base.show.facts(checkpoint) if base is not None and base.show.facts else []
+    named = base.label if base is not None else checkpoint.get("base_model") or checkpoint["model"]
     lines = [
-        f"{_title(checkpoint)}  ({checkpoint.get('base_model') or checkpoint['model']})",
+        f"{_title(checkpoint)}  ({named})",
         *_id_line(checkpoint),
         f"  robot:    {robot_line(checkpoint)}",
+        *(f"  {fact.label + ':':<9} {fact.text}" for fact in facts),
+        *([f"  rtc:      {rtc}"] if rtc else []),
         f"  region:   {region_line(checkpoint)}",
         f"  status:   {checkpoint['status']}"
         + ("  [default]" if checkpoint.get("default") else ""),
         f"  source:   {where}",
         f"  size:     {_gb(checkpoint.get('size_bytes'))}",
     ]
+    if autoscaling(checkpoint):
+        lines.append(f"  robots:   {robots_line(checkpoint)} (scales automatically)")
     if checkpoint.get("keep_warm") is not None:
         lines.append(f"  warm:     {keep_warm_line(checkpoint)}")
-    if base is not None and base.describe_rtc is not None and checkpoint.get("rtc_method"):
-        lines.append(f"  rtc:      {base.describe_rtc(checkpoint)}")
-    elif checkpoint.get("rtc_max_prefix_steps") is not None:
-        lines.append(f"  rtc:      prefix up to {checkpoint['rtc_max_prefix_steps']} actions")
     error = checkpoint.get("error")
     if error:
         lines += [f"  error:    {error['code']}: {error['message']}", f"  fix:      {error['fix']}"]
@@ -535,7 +577,7 @@ def parse_region(value: str | None) -> str:
     return region
 
 
-def _nearest_region(
+def nearest_offered_region(
     client_factory: Callable[..., Any], offered: list[str] | None, print_fn: Callable[[str], None]
 ) -> str | None:
     """`auto`: the region nearest this machine among ``offered`` (None: every live region),
@@ -596,7 +638,7 @@ def parse_cameras(values: list[str] | None) -> list[dict] | None:
     return cameras
 
 
-def _inspect_with_status(
+def inspect_with_status(
     client_factory: Callable[..., Any],
     repo: str,
     revision: str | None,
@@ -617,7 +659,7 @@ def _inspect_with_status(
             _close(printer)
 
 
-def _inspect_local(
+def inspect_local(
     client_factory: Callable[..., Any],
     folder: local_checkpoint.LocalFolder,
     print_fn: Callable[[str], None],
@@ -648,7 +690,7 @@ def _inspect_local(
             _close(printer)
 
 
-def _upload_checkpoint(
+def upload_checkpoint(
     client_factory: Callable[..., Any],
     folder: local_checkpoint.LocalFolder,
     found: dict,
@@ -690,14 +732,14 @@ async def _inspect_as(
         # Any other (auto too): the Detect of the base named, if it has one, else the
         # default base's.
         chosen = deploy_bases.named(base)
-        if chosen is None or chosen.inspect is None:
+        if chosen is None or chosen.detect.inspect is None:
             chosen = deploy_bases.default()
-        return await chosen.inspect(client, repo, revision, token, base, path)
+        return await chosen.detect.inspect(client, repo, revision, token, base, path)
     finally:
         await client.close()
 
 
-_FIELD_LABELS = {
+FIELD_LABELS = {
     "preset": "preset",
     "cameras": "cameras",
     "state_dim": "state width",
@@ -714,7 +756,7 @@ _FIELD_LABELS = {
 }
 
 
-def _field_value(field: str, value: Any) -> str:
+def field_value(field: str, value: Any) -> str:
     if field == "cameras" and isinstance(value, list):
         return _cameras_line(value)
     if field == "action_hz" and isinstance(value, int | float):
@@ -737,7 +779,7 @@ def _field_value(field: str, value: Any) -> str:
     return str(value)
 
 
-def _checkpoint_paths(found: dict) -> list[dict]:
+def checkpoint_paths(found: dict) -> list[dict]:
     return [c for c in found.get("checkpoints") or [] if isinstance(c, dict)]
 
 
@@ -752,7 +794,7 @@ def latest_checkpoint(found: dict) -> str | None:
     return newest.get("path")
 
 
-def _rtc_autofill_lines(found: dict) -> list[str]:
+def rtc_autofill_lines(found: dict) -> list[str]:
     rtc = found.get("rtc") or {}
     method = rtc.get("method")
     if not method:
@@ -788,8 +830,8 @@ def run_inspect(
             )
         if json_output:
             print_fn(json.dumps(found, indent=2, sort_keys=True))
-        elif deploy_bases.named(base).found_lines is not None:
-            for line in deploy_bases.named(base).found_lines(found):
+        elif deploy_bases.named(base).detect.found_lines is not None:
+            for line in deploy_bases.named(base).detect.found_lines(found):
                 print_fn(line)
         else:
             print_fn(robot_line({"base_model": base, "embodiment": found.get("detected")}))
@@ -803,7 +845,7 @@ def run_inspect(
             print_fn(json.dumps(found, indent=2, sort_keys=True))
             return found
         print_fn(f"{folder.root}:")
-        for line in deploy_bases.default().found_lines(found):
+        for line in deploy_bases.default().detect.found_lines(found):
             print_fn(line)
         return found
     token = hugging_face.token(hf_token)
@@ -815,8 +857,8 @@ def run_inspect(
         client_factory, repo, revision, token, print_fn, base=base, path=path
     )
     reader = deploy_bases.named(read_as)
-    if reader is not None and reader.found_lines is not None:
-        for line in reader.found_lines(found):
+    if reader is not None and reader.detect.found_lines is not None:
+        for line in reader.detect.found_lines(found):
             print_fn(line)
         return found
     detected = found.get("detected")
@@ -925,7 +967,9 @@ _RTC_NAMES = {"off": "off", "test-time": "test_time", "test_time": "test_time",
 CLEAR = "none"
 
 
-def _invalid(problem: str, fix: str, cause: str = "the deployment's settings") -> Exception:
+def invalid_deployment(
+    problem: str, fix: str, cause: str = "the deployment's settings"
+) -> Exception:
     return errors.DreamscaleError(
         errors.ErrorInfo(code="invalid_deployment", problem=problem, cause=cause, fix=fix)
     )
@@ -957,11 +1001,12 @@ def parse_delta_mask(value: str | None) -> list[bool] | str | None:
         ) from None
 
 
-def _check_region(client_factory: Callable[..., Any], model: str, label: str, region: str,
-                  *, print_fn: Callable[[str], None] = print) -> str | None:
+def check_region(client_factory: Callable[..., Any], model: str, label: str, region: str,
+                 *, print_fn: Callable[[str], None] = print) -> str | None:
     """The region to build in: one the control plane offers this base's deployments in (its
     ``bases`` list them; a control plane that names none builds in us-west only, as before),
-    or for ``auto`` the nearest of those (``_nearest_region``; None: the server's default)."""
+    or for ``auto`` the nearest of those (``nearest_offered_region``; None: the server's
+    default)."""
     if region == DEFAULT_REGION:
         return region
     offered = None
@@ -993,16 +1038,16 @@ def _default_public_id() -> str:
 def _detects_as_base(name: str | None) -> bool:
     """Detect reads a repo as this base (``model=<name>``), never π0.5 or Isaac 0.5's guess."""
     base = deploy_bases.named(name)
-    return base is not None and base.detects_as_base
+    return base is not None and base.detect.as_itself
 
 
 def _local_archive(name: str | None) -> bool:
     """A single local checkpoint file is a source for this base, beside a folder."""
     base = deploy_bases.named(name)
-    return base is not None and base.local_archive
+    return base is not None and base.upload.local_archive
 
 
-def _local_source(repo: str, base: str) -> local_checkpoint.LocalFolder | None:
+def local_source(repo: str, base: str) -> local_checkpoint.LocalFolder | None:
     """A local folder (or, for a base that takes one, a single checkpoint file), else None (a
     Hub repo)."""
     if local_checkpoint.is_local_folder(repo):
@@ -1037,7 +1082,7 @@ RUNNER_PRESETS = {"yam": "bimanual_yam", "so101": "so101"}
 RECORDED_RUNNERS = frozenset({"ur", "xarm7", "openarm"})
 
 
-def _recorded_on(
+def recorded_on(
     embodiment: Any, cameras: tuple[str, ...], state_dim: Any, action_dim: Any
 ) -> bool:
     """A custom π0.5 deployment fine-tuned on a recording of this robot: its cameras and
@@ -1065,13 +1110,13 @@ def deployment_model_for_robot(
         _call(client_factory or ControlPlaneClient, "get_checkpoint", checkpoint_id)
     )
     base = deploy_base_of(row)
-    if base is None or base.runner is None:
+    if base is None or base.session.runner is None:
         raise _invalid(
             f"{checkpoint_id} is a {base_label(row)} deployment, which `dreamscale run` "
             "doesn't drive",
             f'run it from Python: dreamscale.connect(deployment="{checkpoint_id}")',
         )
-    return base.runner(embodiment, checkpoint_id, row, model)
+    return base.session.runner(embodiment, checkpoint_id, row, model)
 
 
 def parse_on_off(value: str) -> bool:
@@ -1120,17 +1165,17 @@ def run_rtc(
     method = parse_rtc(method) or "off"
     row = asyncio.run(_call(client_factory, "get_checkpoint", checkpoint_id))
     base = deploy_base_of(row)
-    if base is None or base.set_rtc is None:
+    if base is None or base.rtc.set is None:
         raise _invalid(
             f"{checkpoint_id} is a {base_label(row)} deployment, which has no RTC setting",
-            base.rtc_refusal_fix if base is not None else "nothing to change: its base fixes RTC",
+            base.rtc.refusal_fix if base is not None else "nothing to change: its base fixes RTC",
         )
-    return base.set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn)
+    return base.rtc.set(row, checkpoint_id, method, max_delay, client_factory, print_fn)
 
 
-def _set_prefix_rtc(row, checkpoint_id, method, prefix, client_factory, print_fn, *,
-                    label, bound=None, describe=prefix_rtc,
-                    untrained_fix="it runs RTC off") -> dict:
+def set_prefix_rtc(row, checkpoint_id, method, prefix, client_factory, print_fn, *,
+                   label, bound=None, describe=prefix_rtc,
+                   untrained_fix="it runs RTC off") -> dict:
     """A base whose RTC is off, or trained with a prefix cap (``--max-delay``; by default the
     server's) within the prefixes its checkpoint was trained on (and ``bound``, the most a
     request carries). ``label`` names the base in refusals."""
@@ -1204,7 +1249,7 @@ def _list_rtc(checkpoint: dict) -> Text:
     """off, trained or test-time (yellow: it adds latency); a dash where the base has none."""
     method = checkpoint.get("rtc_method")
     base = deploy_base_of(checkpoint)
-    if not method or base is None or not base.shows_rtc:
+    if not method or base is None or not base.show.lists_rtc:
         return tables.none()
     label = RTC_LABELS.get(method, str(method))
     return Text(label, style={"off": tables.DIM, "test_time": "yellow"}.get(method, ""))
@@ -1581,3 +1626,24 @@ def _keep_warm_turned_off(before: dict, reply: dict) -> str | None:
 def _counts(reply: Any) -> tuple[int, int]:
     reply = reply if isinstance(reply, dict) else {}
     return int(reply.get("servers") or 0), int(reply.get("in_use") or 0)
+
+
+# The names these had before they were public. Deployment bases' code, this module's and other
+# SDK modules' callers and tests' patches still read them, so they stay until SDK 0.2.
+_call = call_control_plane
+_cameras_line = cameras_line
+_check_region = check_region
+_checkpoint_paths = checkpoint_paths
+_FIELD_LABELS = FIELD_LABELS
+_field_value = field_value
+_hz = hz_text
+_inspect_local = inspect_local
+_inspect_with_status = inspect_with_status
+_invalid = invalid_deployment
+_local_source = local_source
+_nearest_region = nearest_offered_region
+_recorded_on = recorded_on
+_rtc_autofill_lines = rtc_autofill_lines
+_set_prefix_rtc = set_prefix_rtc
+_upload_checkpoint = upload_checkpoint
+_widths = widths_text

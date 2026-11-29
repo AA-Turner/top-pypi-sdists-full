@@ -270,6 +270,24 @@ pub struct OutputSearch {
     pub continue_from: Option<i64>,
 }
 
+/// A count of the lines of a node's output that hold text, case-insensitively, from a line onwards.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct OutputMatchesQuery {
+    pub node: String,
+    pub stream: Option<OutputStream>,
+    pub text: String,
+    /// Count from this line on.
+    pub from: Option<i64>,
+}
+
+/// How many lines matched in the part counted, and `from` for counting on; `None` once the count reached the output's end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct OutputMatches {
+    pub count: i64,
+    pub continue_from: Option<i64>,
+}
+
 /// A whole node's output to download, both streams or one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -411,7 +429,6 @@ pub(crate) struct StoredGap {
 /// Reads a view's lines one at a time in one direction, a batch of segments at a time, each chunk once.
 #[derive(Debug)]
 pub(crate) struct ViewReader<'a> {
-    pub(crate) store: &'a crate::store::models::ControlStore,
     pub(crate) output: &'a OutputStore,
     pub(crate) view: &'a OutputView,
     pub(crate) direction: SearchDirection,
@@ -502,4 +519,15 @@ pub(crate) struct NodeLogState {
     /// How many finishing nodes are waiting for their lines to go.
     pub(crate) flushing: usize,
     pub(crate) closing: bool,
+}
+
+/// What a download needs to read its later batches, owned so the stream outlives the request.
+#[derive(Debug)]
+pub(crate) struct OutputDownload {
+    pub(crate) store: crate::store::models::ControlStore,
+    pub(crate) output: OutputStore,
+    pub(crate) view: OutputView,
+    pub(crate) reader: (crate::credentials::models::AuditContext, uuid::Uuid),
+    pub(crate) run: (uuid::Uuid, String, uuid::Uuid),
+    pub(crate) default_role: crate::credentials::models::DefaultRole,
 }

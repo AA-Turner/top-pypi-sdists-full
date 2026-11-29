@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ['3.15']
-        tmux-version: ['3.3a', '3.4', '3.5', '3.6', '3.7a', '3.7b', '3.8', 'master']
+        tmux-version: ['3.3a', '3.4', '3.5', '3.6', '3.7a', '3.7c', '3.8', 'master']
     steps:
       - uses: actions/checkout@v7
 
@@ -81,10 +81,8 @@ jobs:
       - name: Format with ruff format
         run: uv run ruff format . .github/scripts --check
 
-      - name: Lint with mypy
-        run: |
-          uv run mypy .
-          uv run mypy --python-version 3.11 .github/scripts
+      - name: Lint with ty
+        run: uv run ty check
 
       - name: Print python versions
         run: |

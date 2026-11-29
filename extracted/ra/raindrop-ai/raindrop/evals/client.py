@@ -20,14 +20,6 @@ class EvalAPIError(RuntimeError):
         super().__init__(f"Raindrop {method} {path}: {status} {message}")
 
 
-class EvalDatasetPublishConflictError(EvalAPIError):
-    pass
-
-
-class EvalPublishError(EvalAPIError):
-    pass
-
-
 def credential_endpoint(value: str) -> str:
     url = urlsplit(value)
     if not url.hostname or (
@@ -186,14 +178,8 @@ class EvalClient:
                                 )
                         await asyncio.sleep(delay)
                         continue
-                    error_cls = (
-                        EvalDatasetPublishConflictError
-                        if response.status_code == 409
-                        and path.startswith("/v1/eval-datasets/")
-                        else EvalAPIError
-                    )
                     # Redact credentials even if an upstream error echoes its request headers.
-                    raise error_cls(
+                    raise EvalAPIError(
                         response.status_code,
                         method,
                         path,

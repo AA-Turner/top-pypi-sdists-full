@@ -16,11 +16,9 @@ from pydantic import Field
 
 from .agents import invoke
 from .client import EvalClient
-from .datasets import read_eval_manifest
-from .definitions import define_dataset
-from .models import Model, Output, parse_verdict
-
-from .trace_tools import TRACE_PROJECTION_SHA256
+from .datasets import read_dataset
+from .models import Dataset, LocalEvaluatorContext, Model, Output, ReferenceOutput, parse_verdict
+from .trace_tools import without_case_context
 
 
 class PortableEvalLimits(Model):
@@ -49,7 +47,8 @@ class PortableJudgeRequest(Model):
     text: str
     output_type: Literal["boolean", "score", "preference"]
     trace: dict[str, Any]
-    trace_pair: dict[str, Any] | None = None
+    reference_output: ReferenceOutput | None = None
+    row_metadata: dict[str, str] = Field(default_factory=dict)
     rubric: str
 
 
@@ -73,12 +72,12 @@ def verify_portable_eval_artifact(
         "runtimeAbi",
         "evaluator",
         "traceProjectionVersion",
-        "traceProjectionSha256",
         "source",
         "sha256",
     }
+    # Sent for SDKs before 2.0, which require it. Not read or checked here.
     if (
-        set(artifact) != expected
+        set(artifact) - {"traceProjectionSha256"} != expected
         or artifact["format"] != "raindrop.eval-program"
         or isinstance(artifact["formatVersion"], bool)
         or artifact["formatVersion"] != 1
@@ -88,7 +87,6 @@ def verify_portable_eval_artifact(
     if (
         isinstance(artifact["traceProjectionVersion"], bool)
         or artifact["traceProjectionVersion"] != 1
-        or artifact["traceProjectionSha256"] != TRACE_PROJECTION_SHA256
     ):
         raise ValueError("Portable evaluator targets a different trace projection")
     identity = artifact["evaluator"]
@@ -149,30 +147,39 @@ async def evaluate_portable_evaluator(
     *,
     traces: list[dict[str, Any]],
     seed: str,
-    rows: list[dict[str, Any]] | None = None,
+    contexts: list[LocalEvaluatorContext] | None = None,
 ) -> dict[str, Any]:
     artifact = verify_portable_eval_artifact(
         evaluator.artifact, expected_sha256=evaluator.expected_sha256
     )
-    cases = [
-        {**{k: v for k, v in row.items() if k != "rowId"}, "caseId": row["rowId"]}
-        for row in (rows or [])
-    ]
-    if cases and (
-        len(cases) != len(traces)
+    if contexts is not None and (
+        len(contexts) != len(traces)
         or any(
-            row["candidate"]["trace"]["event"]["id"] != trace["event"]["id"]
-            for row, trace in zip(cases, traces)
+            context.trace["event"]["id"] != trace["event"]["id"]
+            for context, trace in zip(contexts, traces)
         )
     ):
-        raise ValueError("Portable rows must match traces exactly, in slice order")
+        raise ValueError("Portable contexts must match traces exactly, in slice order")
+    traces = [without_case_context(trace) for trace in traces]
     by_id = {trace["event"]["id"]: trace for trace in traces}
     if len(by_id) != len(traces):
         raise ValueError("Portable trace ids must be unique")
-    row_by_id = {row["candidate"]["trace"]["event"]["id"]: row for row in (rows or [])}
+    context_by_id = {}
+    rows = []
+    for trace, context in zip(traces, contexts or []):
+        reference = context.reference_output
+        if reference is not None and reference.trace is not None:
+            reference = reference.model_copy(update={"trace": without_case_context(reference.trace)})
+            context = context.model_copy(update={"reference_output": reference})
+        trace_id = trace["event"]["id"]
+        context_by_id[trace_id] = context
+        row = {"rowId": trace_id, "candidate": {"trace": trace}, "rowMetadata": context.row_metadata}
+        if reference is not None:
+            row["referenceOutput"] = reference.wire()
+        rows.append(row)
     limits = evaluator.limits
     payload = json.dumps(
-        {"traces": traces, "cases": cases, "seed": seed},
+        {"traces": traces, "rows": rows, "seed": seed},
         ensure_ascii=False,
         allow_nan=False,
     )
@@ -208,6 +215,7 @@ async def evaluate_portable_evaluator(
             remaining_seconds = deadline - time.monotonic()
             if remaining_seconds <= 0:
                 raise TimeoutError("Judge deadline exceeded")
+            context = context_by_id.get(request["traceId"])
             verdict = await asyncio.wait_for(
                 invoke(
                     evaluator.judge,
@@ -215,7 +223,8 @@ async def evaluate_portable_evaluator(
                         trace=by_id[request["traceId"]],
                         text=request["text"],
                         output_type=request["outputType"],
-                        trace_pair=row_by_id.get(request["traceId"]),
+                        reference_output=context.reference_output if context is not None else None,
+                        row_metadata=context.row_metadata if context is not None else {},
                         rubric=request["rubric"][:40000],
                     ),
                 ),
@@ -358,7 +367,7 @@ async def pull_eval(
 ) -> dict[str, Any]:
     if not evaluators or len(set(evaluators)) != len(evaluators):
         raise ValueError("Pulled evaluators must be nonempty and unique")
-    manifest = await read_eval_manifest(client, dataset, query_url=query_url)
+    dataset_data = (await read_dataset(client, dataset, query_url=query_url)).model_dump(mode="json")
     from urllib.parse import quote
 
     pulled = []
@@ -380,14 +389,10 @@ async def pull_eval(
             }
         )
     snapshot = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "pulledAt": datetime.now(timezone.utc).isoformat(),
-        "dataset": {
-            "reference": dataset,
-            "datasetId": manifest["datasetId"],
-            "fingerprint": manifest["fingerprint"],
-            "rows": manifest["cases"],
-        },
+        "dataset": dataset_data,
+        "datasetSha256": hashlib.sha256(rfc8785.dumps(dataset_data)).hexdigest(),
         "evaluators": pulled,
     }
     path = Path(snapshot_path)
@@ -416,74 +421,12 @@ def load_eval_snapshot(
     snapshot_path: str, *, judges: dict[str, Callable[..., Any]] | None = None
 ) -> dict[str, Any]:
     snapshot = json.loads(Path(snapshot_path).read_text())
-    if snapshot["schemaVersion"] != 1:
-        raise ValueError("Unknown eval snapshot version")
+    if snapshot["schemaVersion"] != 2:
+        raise ValueError("Unsupported eval snapshot version; download a new snapshot with pull_eval")
     data = snapshot["dataset"]
-
-    def stringify(value: Any) -> str:
-        # Snapshot pins use JSON.stringify, including insertion order and JS numbers.
-        if isinstance(value, dict):
-            indices = sorted(
-                (
-                    key
-                    for key in value
-                    if key.isascii()
-                    and key.isdecimal()
-                    and str(int(key)) == key
-                    and int(key) < 2**32 - 1
-                ),
-                key=int,
-            )
-            keys = indices + [key for key in value if key not in indices]
-            return (
-                "{"
-                + ",".join(stringify(key) + ":" + stringify(value[key]) for key in keys)
-                + "}"
-            )
-        if isinstance(value, list):
-            return "[" + ",".join(stringify(item) for item in value) + "]"
-        if isinstance(value, str):
-            encoded = json.dumps(value, ensure_ascii=False)
-            return "".join(
-                f"\\u{ord(char):04x}" if 0xD800 <= ord(char) <= 0xDFFF else char
-                for char in encoded
-            )
-        if isinstance(value, int) and not isinstance(value, bool):
-            value = float(value)
-        return rfc8785.dumps(value).decode()
-
-    canonical_rows = [
-        {
-            **{key: row[key] for key in ("id", "name", "input", "output")},
-            "properties": dict(
-                sorted(
-                    row["properties"].items(),
-                    key=lambda item: item[0].encode("utf-16-be", "surrogatepass"),
-                )
-            ),
-        }
-        for row in data["rows"]
-    ]
-    canonical_rows.sort(key=lambda row: row["id"].encode("utf-16-be", "surrogatepass"))
-    canonical = stringify({"dataset_id": data["datasetId"], "rows": canonical_rows})
-    fingerprint = hashlib.sha256(canonical.encode()).hexdigest()
-    if fingerprint != data["fingerprint"]:
-        raise ValueError("Eval snapshot dataset fingerprint is invalid")
-    dataset = define_dataset(
-        id=data["datasetId"],
-        name=data["reference"],
-        version=data["fingerprint"],
-        # Manifest rows also carry fields an agent row does not have, such as history.
-        rows=[
-            {key: row[key] for key in ("id", "name", "input", "output", "properties")}
-            for row in data["rows"]
-        ],
-        remote={
-            "reference": data["reference"],
-            "datasetId": data["datasetId"],
-            "fingerprint": data["fingerprint"],
-        },
-    )
+    if hashlib.sha256(rfc8785.dumps(data)).hexdigest() != snapshot["datasetSha256"]:
+        raise ValueError("Eval snapshot dataset checksum is invalid")
+    dataset = Dataset.model_validate(data)
     evaluators = []
     for entry in snapshot["evaluators"]:
         evaluator = import_portable_evaluator(

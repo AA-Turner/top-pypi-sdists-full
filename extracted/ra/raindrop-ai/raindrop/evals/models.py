@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal, Union
 from uuid import UUID
 
 from pydantic import (
@@ -70,17 +70,6 @@ class NumericThreshold(Model):
 Threshold = BooleanThreshold | NumericThreshold
 
 
-class Expectation(Model):
-    @field_validator("description", "reference", mode="before")
-    @classmethod
-    def trim_text(cls, value: Any) -> Any:
-        return value.strip() if isinstance(value, str) else value
-
-    description: str = Field(min_length=1, max_length=10000)
-    basis: Literal["human", "policy", "code", "inferred"] | None = None
-    reference: str | None = Field(default=None, min_length=1, max_length=2000)
-
-
 class VerdictModel(Model):
     @field_validator("note", mode="before", check_fields=False)
     @classmethod
@@ -129,17 +118,86 @@ def parse_verdict(output: Output, value: Any) -> dict[str, Any]:
     return cls.model_validate(value).wire()
 
 
+class MessageModel(Model):
+    # OpenAI's chat message keys (tool_calls, tool_call_id, image_url) stay snake_case on the wire.
+    model_config = ConfigDict(alias_generator=None, extra="ignore")
+
+
+class TextPart(MessageModel):
+    type: Literal["text"]
+    text: StrictStr
+
+
+class ImageUrl(MessageModel):
+    url: StrictStr = Field(min_length=1)
+    detail: StrictStr | None = None
+
+
+class ImagePart(MessageModel):
+    type: Literal["image_url"]
+    image_url: ImageUrl
+
+
+MessageContent = Union[
+    StrictStr,
+    Annotated[
+        list[Annotated[Union[TextPart, ImagePart], Field(discriminator="type")]],
+        Field(min_length=1),
+    ],
+]
+
+
+class ToolCallFunction(MessageModel):
+    name: StrictStr = Field(min_length=1, max_length=200)
+    arguments: StrictStr
+
+
+class ToolCall(MessageModel):
+    id: StrictStr = Field(min_length=1, max_length=200)
+    type: Literal["function"]
+    function: ToolCallFunction
+
+
+class SystemMessage(MessageModel):
+    role: Literal["system", "developer"]
+    content: MessageContent
+    name: StrictStr | None = None
+
+
+class UserMessage(MessageModel):
+    role: Literal["user"]
+    content: MessageContent
+    name: StrictStr | None = None
+
+
+class AssistantMessage(MessageModel):
+    role: Literal["assistant"]
+    content: MessageContent | None
+    tool_calls: list[ToolCall] | None = Field(default=None, min_length=1)
+    name: StrictStr | None = None
+
+
+class ToolMessage(MessageModel):
+    role: Literal["tool"]
+    tool_call_id: StrictStr = Field(min_length=1)
+    content: MessageContent
+
+
+ReplayMessage = Annotated[
+    Union[SystemMessage, UserMessage, AssistantMessage, ToolMessage],
+    Field(discriminator="role"),
+]
+
+
 class ReplayRow(Model):
     id: StrictStr = Field(min_length=1, max_length=512)
-    name: StrictStr
-    input: StrictStr | None
-    output: JsonValue = None
-    properties: dict[str, StrictStr] = Field(default_factory=dict)
-
-    def wire(self) -> dict[str, Any]:
-        result = super().wire()
-        result["output"] = self.output
-        return result
+    input: JsonValue
+    history: list[ReplayMessage] = Field(default_factory=list)
+    """OpenAI-style messages the agent saw before `input`, oldest first."""
+    outputs: dict[str, JsonValue] = Field(default_factory=dict)
+    reference_output: ReferenceOutput | None = None
+    labels: dict[str, JsonValue] = Field(default_factory=dict)
+    metadata: dict[str, StrictStr] = Field(default_factory=dict)
 
     @field_validator("id")
     @classmethod
@@ -149,127 +207,79 @@ class ReplayRow(Model):
         return value
 
 
-class CaptureReference(Model):
-    id: str = Field(pattern=r"^[a-f0-9]{64}$")
-    source_event_id: str = Field(min_length=1, max_length=512)
-    source_event_timestamp: str | None = None
+def dataset_uuid(value: str | UUID) -> UUID:
+    try:
+        return UUID(str(value).strip())
+    except ValueError:
+        raise ValueError("Use the dataset id (UUID) from Raindrop, not the dataset slug") from None
 
 
-class DatasetRow(ReplayRow):
-    properties: dict[str, StrictStr]
-
-    @field_validator("name", mode="before")
-    @classmethod
-    def trim_name(cls, value: Any) -> Any:
-        return value.strip() if isinstance(value, str) else value
-
-    name: StrictStr = Field(min_length=1, max_length=200)
-    reference_trace: dict[str, JsonValue] | None = None
-    reference_capture: CaptureReference | None = None
-    expectation: Expectation | None = None
-    expected_verdict: dict[str, JsonValue] | None = None
-    reference_trace_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
-
-    @field_validator("reference_trace", mode="before")
-    @classmethod
-    def normalized_snapshot(cls, value: Any) -> Any:
-        if value is None:
-            return None
-        from .trace_tools import normalize_reference_snapshot
-
-        return normalize_reference_snapshot(value)
-
-    @field_validator("expected_verdict")
-    @classmethod
-    def label(cls, value: Any) -> Any:
-        if value is not None:
-            if set(value) not in ({"pass"}, {"score"}, {"value"}):
-                raise ValueError("Reference verdict must have exactly one graded value")
-            parse_verdict(
-                "boolean"
-                if "pass" in value
-                else "score"
-                if "score" in value
-                else "number",
-                value,
-            )
-        return value
-
-
-class ManifestCaptureReference(CaptureReference):
+class DatasetColumn(Model):
     model_config = ConfigDict(extra="ignore")
 
-
-class ManifestExpectation(Expectation):
-    model_config = ConfigDict(extra="ignore")
-
-
-class ManifestRow(DatasetRow):
-    """A dataset row as the server returns it.
-
-    ``DatasetRow`` stays strict because it also checks what the SDK publishes. Responses
-    gain fields this release does not use (earlier conversation turns, a reply pair, new
-    verdict kinds), so a read ignores them instead of rejecting the whole dataset.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    reference_capture: ManifestCaptureReference | None = None
-    expectation: ManifestExpectation | None = None
-
-    @field_validator("expected_verdict")
-    @classmethod
-    def label(cls, value: Any) -> Any:
-        return value
+    name: str
+    role: Literal["input", "history", "output", "label", "metadata"]
+    type: str | None = None
+    is_reference: bool = Field(default=False, serialization_alias="is_reference")
+    of: list[str] = Field(default_factory=list)
 
 
 class DatasetIdentity(Model):
     model_config = ConfigDict(extra="ignore")
 
     id: UUID
-    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
-    name: str = Field(min_length=1, max_length=100)
-    current_version_id: UUID | None
+    slug: str
+    name: str
+    columns: list[DatasetColumn]
+    version_id: UUID | None = Field(serialization_alias="version_id")
+    version_number: StrictInt | None = Field(serialization_alias="version_number")
+
+    @field_validator("columns", mode="before")
+    @classmethod
+    def ignore_unknown_columns(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        return [
+            column for column in value
+            if not isinstance(column, dict)
+            or column.get("role") in ("input", "history", "output", "label", "metadata")
+        ]
 
 
-class DatasetVersion(Model):
+class DatasetRow(Model):
     model_config = ConfigDict(extra="ignore")
 
-    id: UUID
-    dataset_id: UUID
-    parent_version_id: UUID | None
-    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-    created_at: str
+    id: str
+    values: dict[str, JsonValue]
+    tags: list[str]
 
 
-class DatasetManifest(Model):
+class Dataset(Model):
     model_config = ConfigDict(extra="ignore")
 
     dataset: DatasetIdentity
-    version: DatasetVersion
-    rows: list[ManifestRow] = Field(alias="cases")
+    rows: list[DatasetRow]
 
     @model_validator(mode="after")
-    def consistent(self) -> DatasetManifest:
-        if self.dataset.id != self.version.dataset_id:
-            raise ValueError("Dataset and version identities do not match")
+    def unique_rows(self) -> Dataset:
         if len({row.id for row in self.rows}) != len(self.rows):
             raise ValueError("Duplicate dataset row ids")
         return self
 
-    @classmethod
-    def from_wire(cls, value: dict[str, Any]) -> DatasetManifest:
-        value = dict(value)
-        value["rows"] = value.pop("cases")
-        return cls.model_validate(value)
+
+class ReferenceColumnSource(Model):
+    column: str
 
 
-class EvalDataset(Model):
-    id: str
-    name: str
-    version: str
-    rows: list[ReplayRow]
-    remote: dict[str, str] | None = None
+class BaselineRunSource(Model):
+    baseline_run_id: UUID
+
+
+class ReferenceOutput(Model):
+    source: ReferenceColumnSource | BaselineRunSource
+    kind: Literal["json", "trace"]
+    value: JsonValue
+    trace: dict[str, Any] | None = None
 
 
 class ProgramIdentity(Model):
@@ -293,23 +303,8 @@ class EvalProgram(Model):
 
 class LocalEvaluatorContext(Model):
     trace: dict[str, Any]
-    reference: dict[str, Any] | None = None
-    row: ReplayRow
-    result: Any
-
-    @property
-    def expected_output(self) -> JsonValue:
-        """The authored dataset expectation, independent of the captured baseline."""
-        return self.row.output
-
-    @property
-    def row_metadata(self) -> dict[str, str]:
-        """Dataset columns; candidate and baseline properties stay on their traces."""
-        return self.row.properties
-
-    @property
-    def reference_trace(self) -> dict[str, Any] | None:
-        return self.reference["trace"] if self.reference is not None else None
+    reference_output: ReferenceOutput | None = None
+    row_metadata: dict[str, str]
 
 
 class LocalEvaluator(Model):
@@ -319,53 +314,6 @@ class LocalEvaluator(Model):
     scope: Literal["row"] = "row"
     requires_reference: bool = False
     judge: Callable[[LocalEvaluatorContext], Any] = Field(exclude=True)
-
-
-class ManifestEvaluator(Model):
-    @model_validator(mode="before")
-    @classmethod
-    def normalize(cls, value: Any) -> Any:
-        if isinstance(value, dict):
-            value = dict(value)
-            if "threshold" in value and value["threshold"] is None:
-                raise ValueError("Optional threshold must be omitted, not null")
-            if isinstance(value.get("evaluator"), str):
-                value["evaluator"] = value["evaluator"].strip()
-        return value
-
-    evaluator: str = Field(min_length=1)
-    threshold: Threshold | None = None
-
-
-class EvalSuiteManifest(Model):
-    @field_validator("concurrency", mode="before")
-    @classmethod
-    def integral_concurrency(cls, value: Any) -> Any:
-        return int(value) if isinstance(value, float) and value.is_integer() else value
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_json_nulls(cls, value: Any) -> Any:
-        if isinstance(value, dict) and any(entry is None for entry in value.values()):
-            raise ValueError("Optional manifest settings must be omitted, not null")
-        return value
-
-    name: str = Field(min_length=1)
-    dataset: str = Field(min_length=1)
-    dataset_version_id: UUID | None = None
-    evaluators: list[ManifestEvaluator] = Field(min_length=1)
-    concurrency: StrictInt | None = Field(default=None, gt=0)
-    trace_wait_ms: StrictFloat | None = Field(default=None, ge=0)
-    eval_wait_ms: StrictFloat | None = Field(default=None, ge=0)
-    eval_poll_interval_ms: StrictFloat | None = Field(default=None, gt=0)
-
-    @field_validator("name", "dataset")
-    @classmethod
-    def trimmed(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("Cannot be empty")
-        return value
 
 
 class Evaluator(Model):
@@ -396,15 +344,20 @@ class EvalSuite(Model):
         return int(value) if isinstance(value, float) and value.is_integer() else value
 
     name: str = Field(min_length=1)
-    dataset: str | EvalDataset
+    dataset: UUID
     dataset_version_id: UUID | None = None
     evaluators: list[Evaluator] = Field(min_length=1)
     concurrency: StrictInt = Field(default=4, gt=0)
     trace_wait_ms: StrictFloat = Field(default=60000, ge=0)
     eval_wait_ms: StrictFloat = Field(default=600000, ge=0)
     eval_poll_interval_ms: StrictFloat = Field(default=2000, gt=0)
-    run: Callable[[ReplayRow], Any] | None = Field(default=None, exclude=True)
+    run: Callable[[JsonValue], Any] | None = Field(default=None, exclude=True)
     agent: Any = Field(default=None, exclude=True)
+
+    @field_validator("dataset", mode="before")
+    @classmethod
+    def check_dataset(cls, value: str | UUID) -> UUID:
+        return dataset_uuid(value)
 
     @model_validator(mode="after")
     def valid(self) -> EvalSuite:
@@ -413,12 +366,6 @@ class EvalSuite(Model):
         names = [evaluator_name(entry) for entry in self.evaluators]
         if len(set(names)) != len(names):
             raise ValueError("Suite evaluators must be unique")
-        if isinstance(self.dataset, str):
-            self.dataset = self.dataset.strip()
-            if not self.dataset:
-                raise ValueError("Dataset reference cannot be empty")
-        elif self.dataset_version_id:
-            raise ValueError("A dataset version pin requires a published dataset")
         self.name = self.name.strip()
         if not self.name:
             raise ValueError("Suite name cannot be empty")
@@ -432,7 +379,7 @@ class Destination(Model):
 
 
 class Selection(Model):
-    dataset: DatasetManifest
+    dataset: Dataset
     row_ids: list[str] = Field(min_length=1)
 
 

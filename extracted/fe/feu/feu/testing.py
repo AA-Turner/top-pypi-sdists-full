@@ -3,7 +3,13 @@ availability of optional dependencies.
 
 For each dependency, ``<name>_available`` skips the test if the
 dependency is not available, and ``<name>_not_available`` skips the
-test if the dependency is available.
+test if the dependency is available. The marks are provided for
+``click``, ``git``, ``jax``, ``matplotlib``, ``numpy``, ``pandas``,
+``pip``, ``polars``, ``pyarrow``, ``pytest_benchmark``, ``requests``,
+``rich``, ``scipy``, ``sklearn``, ``torch``, ``uv`` and ``xarray``. The
+availability is checked once, when this module is imported.
+
+This module needs ``pytest``, which is not a dependency of ``feu``.
 
 Example:
     ```pycon
@@ -36,6 +42,8 @@ __all__ = [
     "polars_not_available",
     "pyarrow_available",
     "pyarrow_not_available",
+    "pytest_benchmark_available",
+    "pytest_benchmark_not_available",
     "requests_available",
     "requests_not_available",
     "rich_available",
@@ -115,6 +123,11 @@ polars_available, polars_not_available = _skipif_marks(is_package_available("pol
 pyarrow_available: pytest.MarkDecorator
 pyarrow_not_available: pytest.MarkDecorator
 pyarrow_available, pyarrow_not_available = _skipif_marks(is_package_available("pyarrow"), "pyarrow")
+pytest_benchmark_available: pytest.MarkDecorator
+pytest_benchmark_not_available: pytest.MarkDecorator
+pytest_benchmark_available, pytest_benchmark_not_available = _skipif_marks(
+    is_package_available("pytest_benchmark"), "pytest-benchmark"
+)
 requests_available: pytest.MarkDecorator
 requests_not_available: pytest.MarkDecorator
 requests_available, requests_not_available = _skipif_marks(is_requests_available(), "requests")

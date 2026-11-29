@@ -21,13 +21,14 @@ from . import (
     palette,
     po_box_config,
     restore_config,
-    slack_config,
+    rules_config,
     status_registry,
     tasks_config,
     watch_config,
     web_config,
 )
-from .inbox import context_use, snooze_time
+from .inbox import context_use, openers, snooze_time
+from .skills import source_config
 from .usage import settings
 
 
@@ -321,6 +322,8 @@ class InboxConfig:
     ungrouped_first: bool = True
     # Minutes a lemon may sit idle on a PR it owns the next move on before its card says "stuck".
     stall_minutes: float = 15.0
+    # Commands a row may ask Enter to run on its file; see inbox/openers.py.
+    openers: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass
@@ -449,8 +452,9 @@ class Config:
     codex: codex_config.CodexConfig = field(default_factory=codex_config.CodexConfig)
     tasks: tasks_config.TasksConfig = field(default_factory=tasks_config.TasksConfig)
     restore: restore_config.RestoreConfig = field(default_factory=restore_config.RestoreConfig)
-    slack: slack_config.SlackConfig = field(default_factory=slack_config.SlackConfig)
     web: web_config.WebConfig = field(default_factory=web_config.WebConfig)
+    skill_sources: tuple[source_config.Source, ...] = ()
+    rules: rules_config.RulesConfig = field(default_factory=rules_config.RulesConfig)
 
     def get_handler(self, channel: str) -> str | None:
         """Get the handler for a channel, using pattern matching."""
@@ -866,6 +870,7 @@ def _parse_config(data: dict[str, Any]) -> Config:
         arrange=inbox_data.get("arrange", ""),
         arrange_may_fold_unread=inbox_data.get("arrange_may_fold_unread", False),
         ungrouped_first=inbox_data.get("ungrouped_first", True),
+        openers=openers.parse(inbox_data.get("openers", {})),
         stall_minutes=float(inbox_data.get("stall_minutes", InboxConfig.stall_minutes)),
     )
 
@@ -924,16 +929,17 @@ def _parse_config(data: dict[str, Any]) -> Config:
         openclaw=openclaw,
         backends=backends,
         places=places,
-        watch=watch_config.parse(data.get("watch", {})),
+        watch=watch_config.parse(data.get("watch", {}), data),
         usage=settings.parse(data.get("usage", {})),
         messages=messages_config.parse(data.get("messages", {})),
         po_box=po_box_config.parse(data.get("po-box", {})),
         docs=docs_config.parse(data.get("docs", {})),
+        skill_sources=source_config.parse(data.get("skills", {})),
         tasks=tasks_config.parse(data.get("tasks", {})),
         restore=restore_config.parse(data.get("restore", {})),
         codex=codex_config.parse(data.get("codex", {})),
-        slack=slack_config.parse(data.get("slack", {})),
         web=web_config.parse(data.get("web", {})),
+        rules=rules_config.parse(data.get("rules", {})),
     )
 
 

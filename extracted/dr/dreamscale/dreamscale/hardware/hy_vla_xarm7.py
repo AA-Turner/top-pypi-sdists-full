@@ -537,7 +537,7 @@ class _HyVlaJointPolicy:
 
 
 # The end-effector adapter `dreamscale run xarm7` runs Hy-VLA deployments through
-# (deploy_bases: DeployBase.robot_adapters).
+# (deploy_bases: DeployBase.session.robot_adapters).
 ADAPTER = HyVlaXArm7Adapter
 
 

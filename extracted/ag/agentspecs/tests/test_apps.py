@@ -392,8 +392,8 @@ def test_what_is_not_enabled_is_said_as_setup_and_not_as_a_mistake() -> None:
     # application still runs it, and says so as setup.
     triage = APP_CATALOGUE["inbox-triage"]
     assert app_problems(triage) == []
-    assert app_setup(triage) == ["The agent 'worker-mail-triage:0.0.1' is not enabled."]
-    # Its agent, worker-accountant, is enabled since 0.0.184 (14 November 2026), and its
+    assert app_setup(triage) == ["The agent 'mail-triage:0.0.1' is not enabled."]
+    # Its agent, accountant, is enabled since 0.0.184 (14 November 2026), and its
     # odoo-accounting server since 0.0.162: nothing left to set up.
     accounting = APP_CATALOGUE["accounting"]
     assert app_problems(accounting) == []
@@ -421,7 +421,7 @@ def test_an_example_is_offered_where_its_agent_works_and_says_why_otherwise() ->
     for identity in ("quote-calculator", "report-from-a-file", "customer-interview"):
         spec = APP_CATALOGUE[identity]
         assert spec.enabled and spec.unavailable_because == "", identity
-        # Their agent, worker-data-analyst, is enabled (the seventh seed agent, offered by
+        # Their agent, data-analyst, is enabled (the seventh seed agent, offered by
         # the pickers since 0.0.215, 18 November 2026): nothing to set up.
         assert app_setup(spec) == [], identity
     # Decide's agent, chat-agent, the neutral default, likewise.
@@ -430,7 +430,7 @@ def test_an_example_is_offered_where_its_agent_works_and_says_why_otherwise() ->
     # (8 November 2026): the application is still offered, and says so as setup.
     support = APP_CATALOGUE["support-desk"]
     assert support.enabled and support.unavailable_because == ""
-    assert app_setup(support) == ["The agent 'worker-document-qa:0.0.1' is not enabled."]
+    assert app_setup(support) == ["The agent 'document-qa:0.0.1' is not enabled."]
     # Off without a reason, or a reason on one that is offered, is refused.
     with pytest.raises(AppError, match="says why, under `unavailable_because`"):
         app(enabled=False)
@@ -815,7 +815,7 @@ def test_the_four_decision_templates_are_in_the_catalogue() -> None:
     for identity in templates:
         found = APP_CATALOGUE[identity]
         assert found.kind is AppKind.DECISION, identity
-        assert found.agent == "worker-data-analyst:0.0.2", identity
+        assert found.agent == "data-analyst:0.0.2", identity
         assert found.interface.components == ship.interface.components, identity
         assert (
             found.decision is not None
@@ -929,7 +929,7 @@ EXAMPLES = {
     "functional-analyst-tryout": AppKind.CHAT,
 }
 
-#: Each of the SDK's seven recorded PAP journeys (agent-runtimes' trace examples) and the example it became.
+#: Each of the SDK's seven recorded Poppy journeys (agent-runtimes' trace examples) and the example it became.
 PAP_JOURNEYS = {
     "order-tracker": "account-tokens",
     "shop-concierge": "conversation-control",
@@ -946,7 +946,7 @@ PAP_JOURNEYS_LIVE = {"order-desk", "order-tracker", "returns-desk", "shop-concie
 
 
 def test_the_seven_pap_journeys_are_examples_saying_they_are_recorded() -> None:
-    """Decided 2026-10-13: each recorded PAP trace is a Studio example, off until run live."""
+    """Decided 2026-10-13: each recorded Poppy trace is a Studio example, off until run live."""
     journeys = {**PAP_JOURNEYS, "order-desk": "user-with-a-company"}
     assert sorted(journeys.values()) == [
         "account-tokens", "conversation-control", "conversation-streaming", "mediated-sign-in",
@@ -954,7 +954,7 @@ def test_the_seven_pap_journeys_are_examples_saying_they_are_recorded() -> None:
     ]
     for identity, trace in journeys.items():
         found = APP_CATALOGUE[identity]
-        assert found.protocols == ["pap"] and found.pap is not None, identity
+        assert found.protocols == ["poppy"] and found.pap is not None, identity
         # account-tokens is said in a Maker's words: a token is a builder's word.
         said = "of a sign-in kept for each person" if trace == "account-tokens" else trace
         assert any(f"recorded journey {said}" in line for line in found.tests.verified.recorded), identity
@@ -2226,7 +2226,7 @@ def test_the_reference_says_every_field_and_is_the_one_in_the_docs() -> None:
             document.pop("agent")
         if key in ("pap", "pact", "a2a"):
             # A block configuring a protocol is read with its protocol listed.
-            document["protocols"] = [key]
+            document["protocols"] = [{"pap": "poppy"}.get(key, key)]
         parse_app(document)
     if REFERENCE_PATH.exists():
         assert REFERENCE_PATH.read_text() == page, "run `python -m agentspecs.apps`"

@@ -37,7 +37,12 @@ from coord.failure_evidence import (
     failure_signature,
     format_evidence_block,
 )
-from coord.models import DELIVERABLE_ANALYSIS_LABEL
+from coord.models import (
+    DELIVERABLE_ANALYSIS_LABEL,
+    PHASE_TYPE_FIX,
+    PHASE_TYPE_IMPLEMENT,
+    PHASE_TYPE_REVIEW,
+)
 from coord.platform_paths import default_coord_dir
 from coord.smoke_tags import smoke_leg_capabilities
 
@@ -48,6 +53,7 @@ if TYPE_CHECKING:
     # still rely on the `isinstance(provider_obj, ClaudePtyProvider)` guard
     # in `_spawn` so the attribute access in `_spawn_pty` is safe.
     from coord.providers.claude_pty import ClaudePtyProvider
+    from coord.workflow_leg import PhaseResult
 
 
 DEFAULT_WORKER_BINARY = "claude"
@@ -4187,6 +4193,33 @@ def setup_interactive_worktree(
     return worktree_path, branch_name
 
 
+# #4234: maps a `coord.workflow_leg` phase kind onto the `AssignmentSpec.type`
+# whose prompt/allowed-tools branch a phase's own `claude -p` invocation
+# should use. "implement" has no `AssignmentSpec.type` of its own — it is
+# just the leg's ordinary "work" turn — while "review"/"fix" reuse the
+# literal type strings those legs already have elsewhere in this module.
+_WORKFLOW_PHASE_SPEC_TYPE = {
+    PHASE_TYPE_IMPLEMENT: "work",
+    PHASE_TYPE_REVIEW: "review",
+    PHASE_TYPE_FIX: "fix",
+}
+
+
+@dataclass
+class _WorkflowPhaseOutcome:
+    """Pairs a #4234 `coord.workflow_leg.PhaseResult` with the real `Popen`
+    it ran.
+
+    Kept local to `coord.agent` — `coord.workflow_leg` itself never sees a
+    live process object, which is what keeps it provider-agnostic and
+    testable without a real subprocess. `proc` is `None` iff `result.ok` is
+    `False` (the phase never got as far as a live process).
+    """
+
+    result: "PhaseResult"
+    proc: subprocess.Popen | None
+
+
 @dataclass
 class AgentAssignment:
     """Server-side record. Carries the spec plus runtime metadata."""
@@ -4217,6 +4250,17 @@ class AgentAssignment:
     # restart.  The coordinator reads it from the `/status` response and
     # writes it to the coordinator DB (see coord/notify.py).
     claude_session_id: str | None = None
+    # #4234: a workflow-mode leg's own phase records (JSON-safe
+    # `coord.models.PhaseRecord.to_dict()` shape) and fallback reason, kept
+    # IN-MEMORY on this assignment and exposed read-only via `/status` —
+    # exactly like `claude_session_id` above — rather than written to
+    # `coord.state`'s board DB from here. The agent process is not the
+    # board (see `claude_session_id`'s own comment): the coordinator is the
+    # one process that owns that DB, and captures these the same way it
+    # captures `claude_session_id` (`coord/notify.py`'s
+    # `_capture_workflow_phases`).
+    workflow_phases: list[dict] = field(default_factory=list)
+    mode_degraded_reason: str | None = None
     # #448: advisory reason when the worker exited cleanly (exit_code==0) but
     # pushed 0 commits.  None on all other status values.
     #
@@ -6320,6 +6364,118 @@ def _claude_md_system_prompt_suffix(repo_path: str) -> str:
     if not claude_md:
         return ""
     return "\n\n## Project rules (from CLAUDE.md)\n\n" + claude_md.strip() + "\n"
+
+
+def _workflow_review_briefing(spec: "AssignmentSpec") -> str:
+    """#4234: the in-leg review phase's user-message briefing.
+
+    Unlike the EXTERNAL Review leg (a different machine with no worktree of
+    its own, briefed with a diff/commit history fetched over the GitHub
+    API), this phase runs in the SAME worktree the implement/fix phase just
+    committed to — so it is pointed at ``git diff`` directly rather than
+    carrying the diff text itself. The system prompt (``REVIEWER_SYSTEM_
+    PROMPT``, selected automatically by the ``type="review"`` branch in
+    ``ClaudeProvider.build_command``/``default_worker_command``) already
+    covers the review process and the ``REVIEW_VERDICT``/``END_REVIEW``
+    format contract — this briefing only needs to say WHAT to look at.
+
+    Diffs against ``origin/{spec.branch or 'main'}`` — the SAME base
+    ``_setup_worktree``/``_commits_ahead``/``_reap`` already treat as this
+    leg's canonical one (#255: the worktree is cut from the origin ref, not
+    the local one), rather than re-deriving a second, independent answer
+    from ``refs/remotes/origin/HEAD`` that can disagree with it (a repo
+    configured with a non-``main`` ``default_branch:``, or simply a stale
+    local default-branch ref) and point the reviewer at the wrong base.
+
+    #4247 (part 9 of #4220 Phase 2): when `spec.briefing` carries a
+    ``## Riding along`` section (`coord.dispatch.ride_along_briefing_block`,
+    #4246), this adds one instruction naming every rider — judge the diff
+    against the anchor's acceptance AND each rider's own, and emit one
+    ``RIDE_ALONG:`` line per rider in the review body. `coord.workflow_leg.
+    decide_review_verdict` reads those lines (`parse_ride_along_coverage`)
+    and fails closed when one is missing, so a rider whose acceptance the
+    diff never touched can never ride an in-leg approve to a close.
+    """
+    from coord.workflow_leg import parse_riding_along  # noqa: PLC0415
+
+    default_branch = f"origin/{spec.branch or 'main'}"
+    riders = parse_riding_along(spec.briefing)
+    rider_instruction = ""
+    if riders:
+        rider_list = ", ".join(f"#{member}" for member in riders)
+        rider_instruction = (
+            "\n\nThis leg's briefing also carries ride-along member(s) "
+            f"{rider_list} (#4246/#4247) — see its own \"## Riding along\" "
+            "section for each one's full acceptance criteria. Judge the "
+            "diff against the ANCHOR issue's acceptance AND every listed "
+            "member's acceptance, not just the anchor's. For EVERY member "
+            "listed there, emit exactly one line in your review body: "
+            "`RIDE_ALONG: #M addressed` if the diff satisfies that "
+            "member's own acceptance, or `RIDE_ALONG: #M unaddressed: "
+            "<what is missing>` otherwise — a member you say nothing "
+            "about is treated as unaddressed, so do not omit any."
+        )
+    return (
+        f"Review the diff on the current git branch in this working "
+        f"directory, for issue #{spec.issue_number}: {spec.issue_title}\n\n"
+        f"Run `git diff {default_branch}...HEAD` (and `git log "
+        f"{default_branch}..HEAD` for the commit history) to see the full "
+        "diff under review — it is NOT included in this message. Follow "
+        "your system prompt's review process and format contract exactly."
+        f"{rider_instruction}\n\n"
+        "Original issue briefing, for context on what this diff is meant "
+        f"to do:\n\n{spec.briefing}"
+    )
+
+
+def _workflow_fix_briefing(spec: "AssignmentSpec", findings: object | None) -> str:
+    """#4234: the in-leg fix phase's user-message briefing — the adversarial
+    review's own findings, verbatim, the same way any other fix leg's
+    briefing elsewhere in this codebase carries forward a prior review's
+    findings.
+
+    #4247: when the leg carries ride-along members, names every one the
+    prior review left uncovered (no `RIDE_ALONG: #M addressed` line) ahead
+    of the findings body — `decide_review_verdict` already forced this fix
+    round for exactly that reason, so the worker needs to know WHICH
+    member(s), not just that the review was blocking. Calls
+    `coord.workflow_leg._uncovered_riders` — the SAME helper
+    `decide_review_verdict` and `run_workflow_leg`'s bound-reached branch
+    use — rather than re-deriving the answer, so all three can never name
+    a different member set for the same review (#2096: one question, one
+    answer).
+    """
+    from coord.workflow_leg import (  # noqa: PLC0415
+        _uncovered_riders,
+        parse_riding_along,
+    )
+
+    body = getattr(findings, "body", None) if findings is not None else None
+    riders = parse_riding_along(spec.briefing)
+    uncovered = _uncovered_riders(findings, riders)
+    if not body:
+        body = (
+            "(No structured findings were captured from the in-leg review "
+            "session's transcript.) Re-read the diff on this branch "
+            "yourself and fix anything that looks wrong before pushing "
+            "again."
+        )
+    uncovered_notice = ""
+    if uncovered:
+        member_list = ", ".join(f"#{member}" for member in uncovered)
+        uncovered_notice = (
+            "The in-leg review could not confirm acceptance coverage for "
+            f"ride-along member(s) {member_list} (#4246/#4247) — address "
+            "each one's own acceptance criteria (see this leg's \"## "
+            "Riding along\" briefing section) in addition to the findings "
+            "below.\n\n"
+        )
+    return (
+        f"An adversarial review of your diff for issue #{spec.issue_number}: "
+        f"{spec.issue_title} requested changes. Address every blocking "
+        "finding below, then commit and push your fix to this SAME branch "
+        "before ending your session.\n\n" + uncovered_notice + body
+    )
 
 
 def _workflow_leg_system_prompt_suffix() -> str:
@@ -11997,6 +12153,56 @@ class AgentServer:
             self._run_plain_runner_smoke(assignment, repo_path)
             return
 
+        # #4234 (part 2 of #4220): a workflow-mode Work leg's own implement
+        # -> review -> fix -> re-review loop runs entirely inside
+        # `_run_workflow_leg`, driven by THIS AgentServer rather than
+        # delegated to the worker's own #3681 in-session `Workflow`/`Task`
+        # recipe. Every phase there blocks synchronously in the calling
+        # thread, so — exactly like the PTY path below — it runs on its own
+        # background thread rather than the caller's (the async HTTP
+        # `assign` handler has no executor). Gated on `spec.type == "work"`
+        # — `is_workflow_leg` already restricts the dispatch-time label to
+        # `type="work"` (see its docstring), but `spec.workflow` is a plain
+        # bool on the wire with no such enforcement of its own, so this
+        # checks it again here rather than trusting a hand-built spec.
+        #
+        # `not spec.tranche`: #4128's canned tranche recipe is a DIFFERENT,
+        # already-shipped shape (a fixed implement->integrate->review->fix
+        # Workflow-tool script the worker itself runs, parameterized with
+        # the issue's children/base SHA/prep pack) that this issue never
+        # asked to replace — only #3681's generic, worker-invented workflow
+        # structure is this orchestrator's target. A tranche leg (which
+        # also sets `spec.workflow=True`, per `is_workflow_leg`) keeps
+        # running the #4128 path below unchanged.
+        if spec.workflow and spec.type == "work" and not spec.tranche:
+            thread = threading.Thread(
+                target=self._run_workflow_leg,
+                args=(assignment, repo_path),
+                daemon=True,
+                name=f"agent-workflow-{assignment.id}",
+            )
+            # #1424: register the reap-completion event BEFORE starting the
+            # thread — see the identical comment at the end of
+            # `_spawn_single_session` for why a late registration races
+            # `wait_for`.
+            self._reap_complete_event(assignment.id)
+            with self._lock:
+                self._threads[assignment.id] = thread
+            thread.start()
+            return
+
+        self._spawn_single_session(assignment, repo_path)
+
+    def _spawn_single_session(self, assignment: AgentAssignment, repo_path: Path) -> None:
+        """Body of the ordinary (non-workflow) ``claude -p`` spawn path.
+
+        Factored out of `_spawn` (#4234) so `_run_workflow_leg`'s degraded
+        fallback — a phase-dispatch failure partway through a workflow-mode
+        leg's own orchestration — can run the EXACT SAME path a leg with
+        `spec.workflow` False would have taken, with zero duplication.
+        """
+        spec = assignment.spec
+
         provider_obj = self._resolve_provider(spec)
         if provider_obj is not None:
             # Deferred import keeps the cycle latent at module load time.
@@ -12173,6 +12379,361 @@ class AgentServer:
             self._threads[assignment.id] = thread
         thread.start()
         self._persist()
+
+    def _run_workflow_leg(self, assignment: AgentAssignment, repo_path: Path) -> None:
+        """#4234 (part 2 of #4220): in-leg orchestrator entry point for a
+        workflow-mode Work leg.
+
+        Runs on its own background thread (started by `_spawn`, mirroring
+        `_spawn_pty`) because every phase it dispatches blocks synchronously
+        in the calling thread, with no caller to propagate an exception to
+        — so the whole body runs inside a guard that fails the assignment
+        (never leaves it stuck RUNNING) on any unexpected error. See
+        `_run_workflow_leg_body` for the actual orchestration.
+        """
+        try:
+            self._run_workflow_leg_body(assignment, repo_path)
+        except Exception:
+            _log.error(
+                "agent-workflow-%s: unhandled exception in _run_workflow_leg",
+                assignment.id,
+                exc_info=True,
+            )
+            with self._lock:
+                assignment.status = FAILED
+                assignment.error = "workflow-leg orchestration raised an exception (#4234)"
+                assignment.finished_at = time.time()
+            self._persist()
+            self._reap_complete_event(assignment.id).set()
+
+    def _run_workflow_leg_body(self, assignment: AgentAssignment, repo_path: Path) -> None:
+        """Drives implement -> review -> (fix -> review)* via
+        `coord.workflow_leg.run_workflow_leg`, then hands off to the EXACT
+        SAME push/cleanup path (`_reap_guarded`) every ordinary leg's
+        spawned subprocess reaches once it exits — reusing it rather than
+        re-implementing worktree teardown, so the #1424 per-assignment
+        cleanup lock and the existing reap/push/teardown ordering apply
+        unchanged.
+
+        Hands `_reap_guarded` the LAST phase that actually produced/pushed
+        a diff — an `implement` or `fix` phase, never a `review` turn, so
+        its cost/session parsing reads the transcript that actually
+        produced the pushed diff — tracked by `log_path`, since
+        `coord.workflow_leg.WorkflowLegResult.final_log_path` is the
+        authoritative pointer to which phase that was.
+
+        Phase records and any fallback reason live in-memory on
+        `assignment.workflow_phases`/`mode_degraded_reason`, exposed
+        read-only via `/status` for the coordinator to persist (see those
+        fields' own comment) — this method never calls `coord.state`
+        itself, since the agent process is not the board.
+
+        On any phase-dispatch failure (`coord.workflow_leg.
+        WorkflowLegResult.degraded_reason` set — see that field's docstring
+        for what counts), falls back to `_spawn_single_session` — the
+        normal Popen + `_reap_guarded` path `_spawn` itself would have
+        taken had `spec.workflow` been False. A leg cancelled mid-flight
+        (`coord stop`, between phases) instead stops immediately with
+        neither a fallback spawn nor a reap handoff — `cancel()` already
+        killed the in-flight phase, set the terminal status and torn down
+        the worktree; dispatching anything further here would either
+        resurrect a cancelled assignment or hand `_reap` a worktree that no
+        longer exists.
+        """
+        from coord.workflow_leg import DEFAULT_MAX_FIX_ROUNDS, run_workflow_leg  # noqa: PLC0415
+
+        spec = assignment.spec
+        assignment_id = assignment.id
+        phase_procs: dict[str, subprocess.Popen] = {}
+
+        with self._lock:
+            # #4234: an operator can `coord stop` this assignment before
+            # this background thread even gets to run (it was only PENDING
+            # when `cancel()` ran) — never stomp that CANCELLED status back
+            # to RUNNING, which would resurrect it and let the loop below
+            # dispatch a brand-new paid session onto an assignment the
+            # operator already stopped.
+            if assignment.status == CANCELLED:
+                already_cancelled = True
+            else:
+                already_cancelled = False
+                assignment.status = RUNNING
+                assignment.started_at = time.time()
+        if already_cancelled:
+            self._reap_complete_event(assignment_id).set()
+            return
+        self._persist()
+
+        def _run_phase(phase_type: str, briefing: str, label: str):
+            outcome = self._run_workflow_phase(
+                assignment, repo_path,
+                phase_type=phase_type, briefing=briefing, label=label,
+            )
+            if outcome.result.ok and outcome.proc is not None and outcome.result.log_path:
+                phase_procs[outcome.result.log_path] = outcome.proc
+            return outcome.result
+
+        def _record_phase(phase) -> None:
+            with self._lock:
+                assignment.workflow_phases.append(phase.to_dict())
+            self._persist()
+
+        def _should_stop() -> bool:
+            with self._lock:
+                return assignment.status == CANCELLED
+
+        leg_result = run_workflow_leg(
+            run_phase=_run_phase,
+            implement_briefing=spec.briefing,
+            build_review_briefing=lambda: _workflow_review_briefing(spec),
+            build_fix_briefing=lambda findings: _workflow_fix_briefing(spec, findings),
+            record_phase=_record_phase,
+            max_fix_rounds=DEFAULT_MAX_FIX_ROUNDS,
+            should_stop=_should_stop,
+        )
+
+        if leg_result.cancelled:
+            # `cancel()` already killed the in-flight phase, set
+            # CANCELLED/finished_at and torn down the worktree — nothing
+            # left for this thread to do except unblock any `wait_for`.
+            self._reap_complete_event(assignment_id).set()
+            return
+
+        if leg_result.degraded_reason:
+            with self._lock:
+                assignment.mode_degraded_reason = leg_result.degraded_reason
+            self._persist()
+            try:
+                with open(assignment.log_path, "a", encoding="utf-8") as fh:
+                    fh.write(
+                        f"# workflow-leg: {leg_result.degraded_reason} — "
+                        "falling back to a single-session leg (#4234)\n"
+                    )
+            except OSError:
+                pass
+            self._spawn_single_session(assignment, repo_path)
+            return
+
+        if leg_result.bound_reached and (
+            leg_result.last_review_body or leg_result.unaddressed_riders
+        ):
+            # #4234: the in-leg review's own bound-reached findings never
+            # reach a production reader on their own — write them as a
+            # `### Summary` block into the MAIN log (not any phase's
+            # sidecar), the same shape/location `coord.progress.
+            # parse_completion_summary_from_log` already looks for and
+            # `coord.notify._capture_completion_summary` already persists
+            # to `Assignment.completion_summary` — which `build_review_
+            # briefing`'s `completion_summary` parameter feeds straight
+            # into the EXTERNAL Review leg's own prompt. `_reap` only ever
+            # appends plain `# reap: ...` comment lines to this file (never
+            # another `### Summary` heading), so this stays the last,
+            # unambiguous match.
+            #
+            # #4247: when any rider is still `unaddressed_riders` at the
+            # bound, the block ENDS with one `ISSUE_RESOLUTION: partial`
+            # line per rider — `coord.models.parse_issue_resolution` reads
+            # the LAST marker line in the text, so this becomes the
+            # `completion_summary`'s effective resolution: `partial`, never
+            # the worker's own `resolved` claim, so the PR this leg feeds
+            # (#4246, part 8) opens with `Refs` instead of `Closes` and the
+            # external Review sees a blocking partial rather than silently
+            # auto-closing a rider the diff never touched.
+            summary_text = (
+                "\n### Summary\n"
+                f"In-leg review reached the {DEFAULT_MAX_FIX_ROUNDS}-round "
+                "fix/re-review bound with blocking findings still "
+                "outstanding (#4234); pushing the diff as-is."
+            )
+            if leg_result.last_review_body:
+                summary_text += (
+                    " In-leg reviewer's last findings, for the external "
+                    f"Review to judge:\n\n{leg_result.last_review_body}\n"
+                )
+            else:
+                summary_text += "\n"
+            for member in leg_result.unaddressed_riders:
+                summary_text += (
+                    f"\nISSUE_RESOLUTION: partial: #{member} acceptance "
+                    "not addressed in-leg\n"
+                )
+            try:
+                with open(assignment.log_path, "a", encoding="utf-8") as fh:
+                    fh.write(summary_text)
+            except OSError:
+                pass
+
+        proc = phase_procs.get(leg_result.final_log_path) if leg_result.final_log_path else None
+        log_path = leg_result.final_log_path or assignment.log_path
+        log_fh = open(log_path, "a", encoding="utf-8")  # noqa: SIM115 — closed by _reap
+        with self._lock:
+            if proc is not None:
+                assignment.pid = proc.pid
+                self._processes[assignment_id] = proc
+        self._persist()
+        self._reap_guarded(assignment_id, proc, log_fh, log_path)
+
+    def _run_workflow_phase(
+        self,
+        assignment: AgentAssignment,
+        repo_path: Path,
+        *,
+        phase_type: str,
+        briefing: str,
+        label: str,
+    ) -> "_WorkflowPhaseOutcome":
+        """Run ONE `claude -p` invocation for a #4234 workflow-leg phase and
+        block in the calling thread until it exits.
+
+        Builds a fresh `AssignmentSpec` — a copy of the leg's own spec with
+        `type` mapped from *phase_type* via `_WORKFLOW_PHASE_SPEC_TYPE`,
+        `workflow=False`/`tranche=False` (a phase is never itself a
+        workflow leg — that would recurse), and `briefing=briefing` — then
+        reuses the exact provider-resolution / argv-building / environment-
+        setup `_spawn_single_session` uses for an ordinary leg of that type,
+        so a phase's argv/env is byte-for-byte what a dispatched
+        `type=<mapped type>` leg would get.
+
+        Writes to its own sidecar log file (``f"{assignment.log_path}.
+        {label}"``) rather than the leg's main `log_path` — so
+        `_wait_for_proc_or_result`'s result-marker scan for THIS phase can
+        never see a stale marker a PRIOR phase already wrote (each phase is
+        a fresh single-session transcript, never multiple phases
+        concatenated into one file).
+
+        #4234 review-phase env: `COORD_ASSIGNMENT_ID` is deliberately left
+        UNSET for a `PHASE_TYPE_REVIEW` phase. `REVIEWER_SYSTEM_PROMPT`
+        instructs a reviewer that sees this var set to run `coord
+        report-result --assignment "$COORD_ASSIGNMENT_ID" --status done
+        --verdict ...` as its PRIMARY verdict path (#2217) — against the
+        REAL Work leg's own assignment id, that call would overwrite this
+        leg's own board row with a bogus `done`/review-verdict status
+        mid-leg. Leaving it unset degrades the reviewer cleanly to its
+        BACKUP path (the printed `REVIEW_VERDICT:`/`END_REVIEW` block),
+        which is exactly what `coord.review.parse_review_from_log` reads.
+        """
+        from coord.workflow_leg import PhaseResult  # noqa: PLC0415
+
+        spec = replace(
+            assignment.spec,
+            type=_WORKFLOW_PHASE_SPEC_TYPE[phase_type],
+            workflow=False,
+            tranche=False,
+            briefing=briefing,
+            resume_session_id=None,
+        )
+        phase_log_path = f"{assignment.log_path}.{label}"
+
+        provider_obj = self._resolve_provider_best_effort(spec)
+        try:
+            if provider_obj is not None:
+                argv: list[str] = provider_obj.build_command(  # type: ignore[attr-defined]
+                    spec, resolved_model=spec.model
+                )
+                initial_input: bytes = provider_obj.initial_input(spec)  # type: ignore[attr-defined]
+            else:
+                argv = self.worker_command(spec)
+                initial_input = _user_message_line(spec.briefing)
+        except Exception as e:  # noqa: BLE001 — a phase that can't even
+            # build its own argv is exactly the "phase dispatch failed"
+            # shape #4234 asks for — degrade the whole leg rather than
+            # crash this background thread.
+            return _WorkflowPhaseOutcome(
+                result=PhaseResult(ok=False, error=f"{label}: argv build failed: {e}"),
+                proc=None,
+            )
+
+        try:
+            log_fh = open(phase_log_path, "a", encoding="utf-8")  # noqa: SIM115 — closed below
+        except OSError as e:
+            return _WorkflowPhaseOutcome(
+                result=PhaseResult(ok=False, error=f"{label}: could not open log: {e}"),
+                proc=None,
+            )
+
+        argv_oneline = shlex.join(argv).replace("\n", "\\n")
+        log_fh.write(
+            f"# agent={self.machine_name} repo={spec.repo_name} "
+            f"issue=#{spec.issue_number} workflow-leg-phase={phase_type} "
+            f"label={label} argv={argv_oneline}\n"
+        )
+        log_fh.flush()
+
+        spawn_argv = _maybe_bash_wrap(argv, self.bash_wrap_spawn)
+        # See this method's docstring — the review phase never carries the
+        # real assignment id into its environment.
+        _phase_assignment_id = None if phase_type == PHASE_TYPE_REVIEW else assignment.id
+        env = _worker_subprocess_env(cwd=repo_path, assignment_id=_phase_assignment_id)
+        env.update(
+            cargo_cache.cargo_env(
+                spec.repo_name, self.state_dir, env,
+                leg_suffix=_fanout_leg_cargo_suffix(spec.issue_title),
+            )
+        )
+        if provider_obj is not None:
+            env.update(provider_obj.env())  # type: ignore[attr-defined]
+        _strip_venv_bins_from_path(env, _pinned_venv_bin_dirs(env))
+
+        t_start = time.monotonic()
+        try:
+            proc = subprocess.Popen(
+                spawn_argv,
+                cwd=str(repo_path),
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.PIPE,
+                start_new_session=True,
+                env=env,
+            )
+        except (FileNotFoundError, OSError) as e:
+            log_fh.write(f"\n# spawn failed: {e}\n")
+            log_fh.close()
+            return _WorkflowPhaseOutcome(
+                result=PhaseResult(
+                    ok=False, log_path=phase_log_path,
+                    error=f"{label}: spawn failed: {e}",
+                ),
+                proc=None,
+            )
+
+        try:
+            assert proc.stdin is not None
+            proc.stdin.write(initial_input)
+            proc.stdin.flush()
+            if provider_obj is not None and not provider_obj.capabilities().inject:  # type: ignore[attr-defined]
+                proc.stdin.close()
+        except (BrokenPipeError, OSError) as e:
+            log_fh.write(f"\n# failed to send initial briefing: {e}\n")
+
+        with self._lock:
+            self._processes[assignment.id] = proc
+
+        _wait_for_proc_or_result(
+            proc, phase_log_path,
+            first_output_timeout=self.first_output_timeout,
+            runtime_ceiling_s=self.runtime_ceiling_s,
+        )
+        log_fh.close()
+        duration = time.monotonic() - t_start
+
+        cost_usd: float | None = None
+        try:
+            if provider_obj is not None:
+                summary = provider_obj.parse_log(phase_log_path)  # type: ignore[attr-defined]
+            else:
+                from coord.worker_events import parse_log  # noqa: PLC0415
+                summary = parse_log(phase_log_path)
+            cost_usd = getattr(summary, "cost_usd", None)
+        except Exception:  # noqa: BLE001 — best-effort cost accounting only
+            cost_usd = None
+
+        return _WorkflowPhaseOutcome(
+            result=PhaseResult(
+                ok=True, log_path=phase_log_path, cost_usd=cost_usd,
+                duration_seconds=duration,
+            ),
+            proc=proc,
+        )
 
     def _spawn_pty(
         self,

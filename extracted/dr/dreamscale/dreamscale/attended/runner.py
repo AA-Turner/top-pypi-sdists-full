@@ -256,7 +256,7 @@ class AttendedTaskRunner:
         )
         self.mode = task_mode(model, mode, self.strategy)
         # "auto" before a session follows the preview; the session's own default replaces it
-        # (isaac-0.5-yam runs sync), as policy.run() resolves it.
+        # (e.g. a sync-default session contract), as policy.run() resolves it.
         self._session_mode = mode == "auto" and follows_session_contract(model)
         resolve_action_smoothing(self.strategy, contract)
         if trace_images and trace_dir is None:

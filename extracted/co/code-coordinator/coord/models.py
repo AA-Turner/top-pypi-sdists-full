@@ -274,6 +274,42 @@ class TrancheRepoConfig:
 
 
 @dataclass
+class RideAlongRepoConfig:
+    """Per-repo opt-in to ride-along (#4243, Phase 2 of the #4220
+    workflow-mode trial): bundling same-epic siblings into ONE
+    workflow-mode Work leg that runs its members SERIALLY, in dependency
+    order, instead of dispatching each as its own leg.
+
+    Distinct from :class:`TrancheRepoConfig`: a tranche row dispatches N
+    children in PARALLEL off one shared ``base_sha`` and needs at least
+    `coord.preflight_size.MIN_TRANCHE_MEMBERS`; ride-along runs serially
+    inside one leg, so two members (an anchor plus one rider) are enough,
+    and an ``after`` chain — which a tranche refuses outright
+    (``serial_recommended``) — is ride-along's main case.
+
+    ``enabled`` is ``False`` by default: an un-opted-in repo's
+    decomposition is completely unaffected, same posture as
+    :attr:`TrancheRepoConfig.enabled`. Nothing reads this field yet —
+    `coord.preflight_size.propose_ride_along` is pure and takes every
+    one of these knobs (already resolved) as plain arguments, never
+    config; the caller that resolves THIS dataclass into those arguments
+    is a separate, later slice (#4243 part 7).
+
+    ``max_members`` (riders only — the anchor is never counted against
+    it) and ``max_combined_score`` bound how large a bundled leg can
+    grow: ``max_members`` caps the rider COUNT, ``max_combined_score``
+    (when set) overrides the repo's own `SizeThresholds.triage_threshold`
+    as the `score_issue_size` budget the bundle's combined body size must
+    stay under. ``None`` (the default) means "use the resolved triage
+    threshold" — see `propose_ride_along`'s ``size_budget`` parameter.
+    """
+
+    enabled: bool = False
+    max_members: int = 3
+    max_combined_score: float | None = None
+
+
+@dataclass
 class Repo:
     name: str
     github: str
@@ -476,6 +512,9 @@ class Repo:
     # #4129/#4199: this repo's opt-in to the native tranche row kind. See
     # `TrancheRepoConfig.enabled` for the full rationale.
     tranche: TrancheRepoConfig = field(default_factory=TrancheRepoConfig)
+    # #4243: this repo's opt-in to ride-along. See
+    # `RideAlongRepoConfig.enabled` for the full rationale.
+    ride_along: RideAlongRepoConfig = field(default_factory=RideAlongRepoConfig)
 
     def unresolved_uat_preview_placeholder(
         self,
@@ -1461,6 +1500,105 @@ def is_merge_landed_reason(text: str | None) -> bool:
     return bool(text) and MERGE_LANDED_MARKER in text
 
 
+# #4233 (part 1 of #4220): the three turn shapes a workflow-mode Work leg's
+# own orchestration can run. `implement` is the initial (or a later
+# fix-round) worker turn producing/updating the diff; `review` is an
+# adversarial-review turn judging that diff; `fix` is a turn responding to a
+# `review` turn's findings. Exhaustive — `PhaseRecord.type` is never anything
+# else.
+PHASE_TYPE_IMPLEMENT = "implement"
+PHASE_TYPE_REVIEW = "review"
+PHASE_TYPE_FIX = "fix"
+PHASE_TYPES = (PHASE_TYPE_IMPLEMENT, PHASE_TYPE_REVIEW, PHASE_TYPE_FIX)
+
+# #4233: the three values `Assignment.mode`/`derive_leg_mode` can produce.
+# `MODE_SINGLE` and `MODE_WORKFLOW` keep the #3681 spelling so every existing
+# reader (`coord.gates`, the TUI, `coord.state.load_assignment_mode`'s own
+# docstring) that already compares against the literal strings "single"/
+# "workflow" keeps working unchanged; `MODE_WORKFLOW_DEGRADED` is the new
+# third value this issue adds.
+MODE_SINGLE = "single"
+MODE_WORKFLOW = "workflow"
+MODE_WORKFLOW_DEGRADED = "workflow-degraded"
+
+
+@dataclass
+class PhaseRecord:
+    """One turn of a workflow-mode Work leg's own orchestration (#4233, part
+    1 of #4220).
+
+    The #4220 orchestrator (part 2 — not implemented here) appends one of
+    these per phase it actually runs, via
+    :func:`coord.state.record_workflow_phase`. ``cost_usd``/
+    ``duration_seconds`` are THIS PHASE's own cost/wall-clock, not the leg's
+    running total (``Assignment.cost_usd`` stays the leg-wide figure).
+    ``verdict`` is populated only for ``type == PHASE_TYPE_REVIEW`` — the
+    same ``"approve"``/``"request-changes"`` vocabulary as
+    ``Assignment.review_verdict`` — and left ``None`` for ``implement``/
+    ``fix`` phases, which have no verdict of their own.
+    """
+
+    type: str
+    cost_usd: float | None = None
+    duration_seconds: float | None = None
+    verdict: str | None = None
+
+    def to_dict(self) -> dict:
+        """JSON-safe representation — the shape stored in
+        ``assignments.phases_json`` and sent over the wire."""
+        return {
+            "type": self.type,
+            "cost_usd": self.cost_usd,
+            "duration_seconds": self.duration_seconds,
+            "verdict": self.verdict,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "PhaseRecord":
+        """Inverse of :meth:`to_dict`. Tolerates extra/missing keys so a
+        future field addition or an older row never raises here — unknown
+        keys are dropped, missing ones fall back to the dataclass defaults."""
+        return cls(
+            type=d.get("type", ""),
+            cost_usd=d.get("cost_usd"),
+            duration_seconds=d.get("duration_seconds"),
+            verdict=d.get("verdict"),
+        )
+
+
+def derive_leg_mode(
+    phases: "Iterable[PhaseRecord | dict] | None",
+    degraded_reason: str | None,
+) -> str:
+    """The #4233 replacement for #3681's label-only ``mode`` derivation —
+    reads what actually ran instead of the opt-in label.
+
+    * :data:`MODE_WORKFLOW` when *phases* contains at least one
+      ``PHASE_TYPE_REVIEW`` record — the leg genuinely ran a review turn,
+      regardless of what label the issue carried or whether a degraded
+      reason was ALSO recorded earlier in the same run (a later successful
+      review turn outweighs an earlier fallback).
+    * :data:`MODE_WORKFLOW_DEGRADED` when there's no recorded review phase
+      but *degraded_reason* is set — the leg was dispatched intending to run
+      as a workflow but a phase dispatch fell back, recorded by
+      :func:`coord.state.record_mode_degraded`.
+    * :data:`MODE_SINGLE` otherwise — including every ordinary label-less
+      Work leg and a freshly-dispatched (zero-phase, no fallback) leg, even
+      one carrying ``coord:workflow``: the label alone is never enough.
+
+    Accepts either :class:`PhaseRecord` instances or plain dicts (the
+    decoded-JSON shape) in *phases* so callers reading straight off a DB row
+    don't have to re-wrap each entry first.
+    """
+    for p in phases or ():
+        ptype = p.type if isinstance(p, PhaseRecord) else p.get("type")
+        if ptype == PHASE_TYPE_REVIEW:
+            return MODE_WORKFLOW
+    if degraded_reason:
+        return MODE_WORKFLOW_DEGRADED
+    return MODE_SINGLE
+
+
 @dataclass
 class Assignment:
     machine_name: str
@@ -1901,23 +2039,48 @@ class Assignment:
     # column is the ONLY thing that can bypass the `_die()` there.
     premise_rechecked_at: float | None = None
     premise_rechecked_reason: str | None = None
-    # #3681/#3686: "single" or "workflow" — whether this Work leg ran as a
-    # plain single-agent `claude -p` session or an opted-in (`coord:workflow`,
-    # `ultracode`, or #4128's `coord:tranche` issue label) Claude Code
-    # workflow (implement -> adversarial review -> fix, several agent
-    # turns). A tranche leg (#4128) is a workflow leg running a canned
-    # template and still records "workflow" here, not a third value — see
+    # #3681/#3686, re-derived by #4233 (part 1 of #4220): "single",
+    # "workflow", or "workflow-degraded" — see `coord.models.derive_leg_mode`
+    # for the exact rule and `MODE_SINGLE`/`MODE_WORKFLOW`/
+    # `MODE_WORKFLOW_DEGRADED` for the three values.
+    #
+    # Originally (#3681) this was set ONCE at dispatch time from whether the
+    # issue carried `coord.agent.WORKFLOW_LEG_LABEL` (or an implying label)
+    # and never touched again — which meant it recorded the OPT-IN, not
+    # whether a workflow (implement -> adversarial review -> fix, several
+    # agent turns) actually ran. #4233 replaces that: a freshly-dispatched
+    # row (no phases recorded yet) now always reads "single", regardless of
+    # label, and only flips to "workflow" once `phases` actually contains a
+    # recorded `PHASE_TYPE_REVIEW` entry — see
+    # `coord.state.record_workflow_phase`. A labelled leg whose orchestration
+    # fell back before running a review turn records "workflow-degraded"
+    # (with `mode_degraded_reason` set) instead of silently staying
+    # "single" — see `coord.state.record_mode_degraded`. A tranche leg
+    # (#4128) is a workflow leg running a canned template and is judged by
+    # the same rule, not a third value — see
     # `coord.agent.AssignmentSpec.tranche` for the separate flag that
-    # distinguishes it. Set once, at dispatch time, by
-    # `coord.state._record_dispatched_local` from
-    # `coord.agent.WORKFLOW_LEG_LABEL`; never updated afterwards. `None` for
-    # a row predating the `mode` column (#3681) — every caller must read
-    # that identically to `"single"` (every pre-#3681 leg ran single-agent),
-    # never leave it unhandled, since this is the field `coord gates`/cost
-    # reporting needs to compare review-round and request-changes rates
-    # between workflow and single legs before anyone relaxes Test/Review for
-    # workflow legs.
+    # distinguishes it. `None` for a row predating the `mode` column
+    # (#3681) — every caller must read that identically to `"single"`
+    # (every pre-#3681 leg ran single-agent), never leave it unhandled,
+    # since this is the field `coord gates`/cost reporting needs to compare
+    # review-round and request-changes rates between workflow and single
+    # legs before anyone relaxes Test/Review for workflow legs.
     mode: str | None = None
+    # #4233: machine-readable reason a workflow-mode Work leg's phase
+    # dispatch fell back (so `mode` reads "workflow-degraded" instead of
+    # silently "single") — see `coord.state.record_mode_degraded`. `None`
+    # for every row predating this column and for every leg that never had
+    # a fallback recorded (including every ordinary single-mode leg and
+    # every workflow leg that ran its review turn cleanly).
+    mode_degraded_reason: str | None = None
+    # #4233 (part 1 of #4220): one `PhaseRecord` per phase the leg's own
+    # orchestration actually ran (`implement` / `review` / `fix`), appended
+    # by `coord.state.record_workflow_phase` as each phase completes. Empty
+    # for every row predating this column and for every ordinary
+    # single-agent leg — `mode`'s own derivation is what reads this list, so
+    # readers that only care about single-vs-workflow should prefer `mode`
+    # over re-deriving it from `phases` themselves.
+    phases: list[PhaseRecord] = field(default_factory=list)
     # #4147: capabilities `coord.dispatch.route_work_by_capability` could
     # not satisfy on ANY configured machine for this `type="work"`
     # dispatch — the leg still dispatched to the best-covering machine
@@ -2222,6 +2385,58 @@ class TrancheRow:
     children: list[TrancheChild] = field(default_factory=list)
     state: str = "pending"
     created_at: float | None = None
+
+
+#: A `RideAlongMember.state` lifecycle (#4243 part 7): `"riding"` while the
+#: anchor's workflow-mode leg is in flight, `"done"` once the anchor's own
+#: drive-queue row lands, `"released"` once the anchor is removed or fails.
+RIDE_ALONG_MEMBER_STATES: tuple[str, ...] = ("riding", "done", "released")
+
+
+@dataclass
+class RideAlongMember:
+    """One sibling bundled onto the anchor's workflow-mode leg by
+    `coord.preflight_size.propose_ride_along` (part 6, #4243) and wired in by
+    the drive queue's pre-start hook (part 7, #4220 Phase 2).
+
+    Unlike `TrancheRow`/`TrancheChild`, there is no separate "row" — the
+    bundle's own identity IS the anchor's drive-queue row, keyed on
+    ``anchor_repo``/``anchor_issue`` (see `coord.state.save_ride_along`'s
+    docstring). A riding member has no queue row of its own: it is never
+    launched independently while ``state == "riding"``, the same posture a
+    `TrancheChild` takes while its row is in flight.
+
+    ``position`` is the member's index in `RideAlongProposal.
+    ordered_issue_numbers` (`coord.preflight_size.propose_ride_along`) — the
+    dependency order the anchor's own leg works through its members in, NOT
+    a drive-queue queue position.
+
+    ``state`` is one of `RIDE_ALONG_MEMBER_STATES`. ``"riding"`` is the
+    initial state a proposal is saved in; it becomes ``"done"`` once the
+    anchor's row reaches `coord.drive_queue.STATE_DONE` (the member's own
+    work landed with it — nothing to hand back), or ``"released"`` once the
+    anchor is removed or reaches `coord.drive_queue.STATE_FAILED` (the
+    bundle never landed, so the member goes back to the ordinary queue as a
+    plain `waiting` row).
+
+    ``original_after``/``original_position`` remember a never-launched
+    `waiting` row's own ``after=``/``position`` at the moment the pre-start
+    hook removed it to ride (`None` for a member that had no queue row of
+    its own before riding) — a `"released"` member's requeue uses these
+    when present, or appends at the end of the queue otherwise.
+    """
+
+    id: int | None = None
+    anchor_repo: str = ""
+    anchor_issue: int = 0
+    member_issue: int = 0
+    title: str = ""
+    position: int = 0
+    state: str = "riding"
+    reason: str = ""
+    created_at: float | None = None
+    original_after: tuple[str, ...] | None = None
+    original_position: int | None = None
 
 
 @dataclass(frozen=True)

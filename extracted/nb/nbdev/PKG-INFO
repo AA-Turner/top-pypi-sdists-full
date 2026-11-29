@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nbdev
-Version: 3.3.33
+Version: 3.3.35
 Summary: Create delightful software with Jupyter Notebooks
 Author-email: "Jeremy Howard and the fast.ai community" <j@fast.ai>
 License-Expression: Apache-2.0
@@ -15,7 +15,7 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: fastcore>=2.3.1
+Requires-Dist: fastcore>=2.3.8
 Requires-Dist: astunparse
 Requires-Dist: ghapi>=2.0.2
 Requires-Dist: watchdog
@@ -24,7 +24,8 @@ Requires-Dist: setuptools
 Requires-Dist: build
 Requires-Dist: fastgit>=0.0.7
 Requires-Dist: pyyaml
-Requires-Dist: pyskills>=0.0.37
+Requires-Dist: pyskills>=0.0.41
+Requires-Dist: tomlkit>=0.13
 Provides-Extra: exec
 Requires-Dist: execnb>=0.3.3; extra == "exec"
 Provides-Extra: dev
@@ -36,7 +37,6 @@ Requires-Dist: pandas; extra == "dev"
 Requires-Dist: matplotlib; extra == "dev"
 Requires-Dist: black; extra == "dev"
 Requires-Dist: svg.py; extra == "dev"
-Requires-Dist: pysym2md>=0.0.6; extra == "dev"
 Requires-Dist: sphinx; extra == "dev"
 Requires-Dist: plum-dispatch; extra == "dev"
 Requires-Dist: nbclient; extra == "dev"

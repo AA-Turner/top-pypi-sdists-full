@@ -1,7 +1,9 @@
 r"""Contain git utility functions to inspect the tags of the current
 repository.
 
-These functions require the ``gitpython`` package.
+These functions require the ``gitpython`` package, which can be
+installed with ``pip install 'feu[git]'``. The repository is searched
+from the current working directory and its parent directories.
 """
 
 from __future__ import annotations
@@ -25,7 +27,8 @@ def get_tags() -> list[git.TagReference]:
 
     The repository is searched from the current working directory
     and its parent directories. The tags are sorted by the commit
-    date of the commit they point to.
+    date of the commit they point to. The repository is closed before
+    returning, so that no ``git`` helper process is left running.
 
     Returns:
         The list of git tags sorted by commit date/time, from the
@@ -36,14 +39,12 @@ def get_tags() -> list[git.TagReference]:
         git.InvalidGitRepositoryError: if the current directory is
             not in a git repository.
 
-    The repository is closed before returning, so that no ``git``
-    helper process is left running.
-
     Example:
         ```pycon
         >>> from feu.local_git import get_tags
         >>> tags = get_tags()
-        >>> tags
+        >>> isinstance(tags, list)
+        True
 
         ```
     """
@@ -72,14 +73,15 @@ def get_last_tag_name(*, raise_error: bool = True) -> str | None:
     Raises:
         RuntimeError: if no tag was found and ``raise_error=True``.
         MissingPackageError: if the ``gitpython`` package is not installed.
+        git.InvalidGitRepositoryError: if the current directory is
+            not in a git repository.
 
     Example:
         ```pycon
         >>> from feu.local_git import get_last_tag_name
-        >>> tag = get_last_tag_name()
-        >>> tag
         >>> tag = get_last_tag_name(raise_error=False)
-        >>> tag
+        >>> tag is None or isinstance(tag, str)
+        True
 
         ```
     """
@@ -114,14 +116,15 @@ def get_last_version_tag_name(*, raise_error: bool = True) -> str | None:
             ``raise_error=True``.
         MissingPackageError: if the ``gitpython`` package is not
             installed.
+        git.InvalidGitRepositoryError: if the current directory is
+            not in a git repository.
 
     Example:
         ```pycon
         >>> from feu.local_git import get_last_version_tag_name
-        >>> tag = get_last_version_tag_name()
-        >>> tag
         >>> tag = get_last_version_tag_name(raise_error=False)
-        >>> tag
+        >>> tag is None or tag.startswith("v")
+        True
 
         ```
     """

@@ -5,10 +5,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import quote
 
 from probe.foundation.compat.compat import StrEnum
 
 from ... import errors
+from ...routes import WriteOp, path_for
+from ...settings.settings import RUN_TOKEN_PREFIX
 from ..ids import _is_uuid
 from ..resource import Resource
 
@@ -39,6 +42,14 @@ class ChartSmoothing(StrEnum):
 _WINDOWED = {ChartSmoothing.SMA, ChartSmoothing.GAUSSIAN}
 #: The anchor field a scope kind is saved under.
 _ANCHOR_FIELD = {"run": "run_id", "experiment": "experiment_id", "project": "project_id"}
+
+
+def normalize_chart_title(title: str) -> str:
+    """The saved display name for a chart."""
+    text = title.strip()
+    if not text or "\x00" in text:
+        raise errors.ValidationError("a chart title must contain text and no NUL")
+    return text
 
 
 def parse_smoothing(spec: str) -> dict[str, Any]:
@@ -90,15 +101,30 @@ class ChartsMixin:
         key: str,
         *,
         kind: str = "model",
+        title: str | None = None,
         x_axis: str | None = None,
         smoothing: str | None = None,
         is_log_y: bool | None = None,
     ) -> dict:
         """Save how metric ``key`` draws in ``scope``: ``x_axis`` (``step``, ``wall_clock``,
         ``relative`` or a metric ``[kind:]key``), ``smoothing`` (``ema:0.6``, ``sma:10``, ``none``) and
-        ``is_log_y``. Fields left None stay as they are. Returns the saved row."""
-        self._require_chart_layouts()
+        ``is_log_y``. Use ``title`` to name the chart. Omitted fields keep their values. A run title-only save returns the key and title."""
         patch: dict[str, Any] = {}
+        anchor = None
+        if title is not None:
+            title = normalize_chart_title(title)
+            patch["title"] = title
+            if x_axis is None and smoothing is None and is_log_y is None:
+                # A run token cannot look up arbitrary scopes. Its route checks the run binding.
+                if (self.settings.token or "").startswith(RUN_TOKEN_PREFIX):
+                    anchor = {"run_id": str(scope).removeprefix("id:")}
+                else:
+                    anchor = self._resolve_chart_anchor(scope)
+                if run_id := anchor.get("run_id"):
+                    return self.transport.put(
+                        path_for(WriteOp.CHART_TITLE, quote(run_id, safe="")), {"metric_key": key, "title": title}
+                    )
+        self._require_chart_layouts()
         if x_axis is not None:
             patch["x_axis"] = parse_x_axis(x_axis, kind=kind)
         if smoothing is not None:
@@ -106,8 +132,10 @@ class ChartsMixin:
         if is_log_y is not None:
             patch["y_scale"] = "log" if is_log_y else "linear"
         if not patch:
-            raise errors.ValidationError("nothing to set: give --x-axis, --smoothing or --log-y")
-        return self._save_chart_settings(scope, key, patch, should_drop_amounts=bool(smoothing))
+            raise errors.ValidationError("nothing to set: give a title, x axis, smoothing or log scale")
+        return self._save_chart_settings(
+            anchor or self._resolve_chart_anchor(scope), key, patch, should_drop_amounts=bool(smoothing)
+        )
 
     def set_chart_layout(
         self,
@@ -133,7 +161,7 @@ class ChartsMixin:
             patch["hidden_sections"] = list(dict.fromkeys(hide))
         if not patch:
             raise errors.ValidationError("nothing to set: give --key-metrics, --order or --hide")
-        return self._save_chart_settings(scope, PAGE_ROW_KEY, patch)
+        return self._save_chart_settings(self._resolve_chart_anchor(scope), PAGE_ROW_KEY, patch)
 
     def _require_chart_layouts(self) -> None:
         """Refuse before any read or write unless the team has the flag: agent chart writes are
@@ -151,9 +179,8 @@ class ChartsMixin:
         return {field: str(found["id"])}
 
     def _save_chart_settings(
-        self, scope: str, key: str, patch: dict[str, Any], *, should_drop_amounts: bool = False
+        self, anchor: dict[str, str], key: str, patch: dict[str, Any], *, should_drop_amounts: bool = False
     ) -> dict:
-        anchor = self._resolve_chart_anchor(scope)
         target = {**anchor, "metric_key": key}
         rows = self.transport.get(CHART_SETTINGS_PATH, params=target).get("rows") or []
         own = next((row for row in rows if _is_own_row(row, anchor, key)), None)

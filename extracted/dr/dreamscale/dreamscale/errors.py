@@ -439,6 +439,14 @@ def catalog(code: str, **kwargs) -> DreamscaleError:
             cause=detail or "the login service could not be reached",
             fix=_then_rerun("check this machine's internet connection", COMMAND_WHOAMI),
         ),
+        "cli_login_unavailable": ErrorInfo(
+            code="cli_login_unavailable",
+            problem="this control plane has no Dreamscale login service",
+            cause=(f"{kwargs.get('control_plane_url', 'this control plane')} has no dashboard, so"
+                   f" browser login and `{COMMAND_WHOAMI}` are unavailable"),
+            fix=(f"sign in with an API key: `{COMMAND_LOGIN} --api-key`, or set DREAMSCALE_API_KEY;"
+                 " every other command works with it"),
+        ),
         "cli_login_protocol_failed": ErrorInfo(
             code="cli_login_protocol_failed",
             problem="browser login received an invalid response",

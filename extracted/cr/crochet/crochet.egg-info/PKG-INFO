@@ -1,24 +1,26 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: crochet
-Version: 2.1.1
+Version: 2.2.1
 Summary: Use Twisted anywhere!
-Home-page: https://github.com/itamarst/crochet
-Maintainer: Itamar Turner-Trauring
-Maintainer-email: itamar@itamarst.org
-License: MIT
-Keywords: twisted threading
+Author: Itamar Turner-Trauring
+License-Expression: MIT
+Project-URL: Homepage, https://github.com/itamarst/crochet
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
-Requires-Python: >=3.8.0
+Requires-Python: >=3.11.0
 License-File: LICENSE
+Requires-Dist: twisted
+Requires-Dist: wrapt
+Dynamic: description
+Dynamic: license-file
 
 Crochet: Use Twisted anywhere!
 ==============================
@@ -79,6 +81,12 @@ Crochet will do the following on your behalf in order to enable these APIs:
 
 What's New
 ==========
+
+2.2.0
+^^^^^
+
+* Modernized infrastructure a bit.
+* Dropped Python 3.8, 3.9, 3.10.
 
 2.1.0
 ^^^^^

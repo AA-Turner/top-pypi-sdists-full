@@ -56,7 +56,7 @@ __all__ = [
 class RunStatus(StrEnum):
     CREATED = "created"
     PENDING = "pending"
-    RUNNING = "running"
+    LIVE = "running"
     COMPLETED = "completed"
     FAILED = "failed"
     CRASHED = "crashed"

@@ -17,6 +17,7 @@ from tensor_grep.cli.mcp.security import (
     _meta_confinement_error,
     _meta_envelope,
     _meta_invalid_input_error,
+    _meta_missing_param_error,
     _meta_unknown_action_error,
     _safe_exception_class_name,
     _sanitized_tool_error,
@@ -27,7 +28,6 @@ from tensor_grep.cli.mcp.server import (
     _register_legacy_tool,
     _register_tool,
 )
-from tensor_grep.cli.mcp_coverage_tool import coverage_tool
 from tensor_grep.cli.mcp_path_errors import PathConfinementError
 
 AuditAction = _tool_contract.AuditAction
@@ -126,6 +126,8 @@ def tg_repo_map(path: str = ".", max_repo_files: int | None = _DEFAULT_MCP_REPO_
 def tg_coverage(path: str = ".") -> str:
     """Report repo-map session and AST-cache coverage for PATH without writing state."""
     try:
+        from tensor_grep.cli.mcp_coverage_tool import coverage_tool
+
         return coverage_tool(path)
     except Exception as exc:
         _log_tool_exception("tg_coverage", exc)
@@ -348,6 +350,8 @@ def tg_devices(json_output: bool = True) -> str:
 def tg_explore(
     action: ExploreAction,
     path: str = ".",
+    query: str | None = None,
+    max_turns: int = 2,
     max_tokens: int = 3000,
     max_central_files: int = 10,
     ignore: list[str] | None = None,
@@ -357,8 +361,9 @@ def tg_explore(
     fast: bool = True,
     json_output: bool = True,
     compact: bool = False,
+    deadline: float | None = None,
 ) -> str:
-    """Repo orient/repo_map/doctor/devices. compact=True bounds JSON <=4000B (requires json_output=True)."""
+    """Repo explore and diagnostics."""
     try:
         try:
             path = str(_confine_mcp_path(path, label="path"))
@@ -389,6 +394,29 @@ def tg_explore(
                 )
             elif action == "devices":
                 result_json = _self.tg_devices(json_output=json_output)
+            elif action == "fast_context":
+                if not query or not query.strip():
+                    return _meta_missing_param_error("tg_explore", action, "query")
+                from tensor_grep.cli.fast_context import run_fast_context_explore
+                from tensor_grep.cli.repo_map import _deadline_monotonic_from_seconds
+
+                if deadline is not None and (
+                    isinstance(deadline, bool)
+                    or not isinstance(deadline, (int, float))
+                    or deadline <= 0
+                ):
+                    return _meta_invalid_input_error(
+                        "tg_explore", action, "deadline must be a positive number of seconds."
+                    )
+                fast_payload = run_fast_context_explore(
+                    query=query,
+                    path=path,
+                    max_turns=max_turns,
+                    max_tokens=max_tokens,
+                    max_repo_files=max_repo_files,
+                    deadline_monotonic=_deadline_monotonic_from_seconds(deadline),
+                )
+                result_json = _self._inject_mcp_contract_fields(json.dumps(fast_payload, indent=2))
             else:
                 return _meta_unknown_action_error("tg_explore", action, _TG_EXPLORE_ACTIONS)
             if compact:

@@ -11,7 +11,7 @@ from probe.integrations.miles.samples.samples import (
     make_log_samples,
 )
 from probe.integrations.miles.samples.trainer import TRAINER, find_new_checkpoint, record_checkpoint
-from probe.integrations.miles.samples.wraps import install_worker_wraps
+from probe.integrations.miles.samples.wraps import install_resume_wraps, install_worker_wraps
 
 __all__ = [
     "PROCESS",
@@ -22,6 +22,7 @@ __all__ = [
     "find_new_checkpoint",
     "get_trainer_name",
     "install_event_recorder",
+    "install_resume_wraps",
     "install_worker_wraps",
     "log_dropped_samples",
     "log_eval_samples",

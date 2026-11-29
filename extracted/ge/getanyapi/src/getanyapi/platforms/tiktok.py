@@ -219,7 +219,7 @@ class TiktokPhotosInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    requireFields: NotRequired[list[Literal["authorFollowers"]]]
+    requireFields: NotRequired[list[Literal["authorFollowers", "watermarkedImage"]]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `authorFollowers`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
@@ -690,6 +690,7 @@ class TiktokVideoInput(TypedDict, total=False):
         list[
             Literal[
                 "authorFollowers",
+                "authorImage",
                 "authorVerified",
                 "comments",
                 "likes",
@@ -1408,7 +1409,7 @@ class TiktokPhotosImage(BaseModel):
     watermarked_image: str | None = Field(
         default=None,
         alias="watermarkedImage",
-        description="The same image carrying TikTok's watermark and the creator's handle. Signed and short-lived on the same terms as image.",
+        description="The same image carrying TikTok's watermark and the creator's handle. Signed and short-lived on the same terms as image. Absent when the serving source does not return it.",
     )
     width: int | None = Field(default=None, description="Pixel width of the image.")
 
@@ -3565,7 +3566,8 @@ class TiktokNamespace:
         """TikTok Photos
 
         Get every image in a TikTok photo-mode (slideshow) post by URL, in order,
-        with pixel dimensions and both the clean and watermarked variant of each.
+        with pixel dimensions. Every image comes without TikTok's watermark, and the
+        watermarked version of each is included too when the serving source has it.
         Videos carry no images - use tiktok.video_download for those.
 
         Price: $0.00118 per request.
@@ -3785,7 +3787,7 @@ class TiktokNamespace:
         List a TikTok creator's recent videos (views, likes, comments) by handle
         with cursor pagination.
 
-        Price: $0.00058 per request.
+        Price: $0.00056 per request.
 
         Example:
             res = client.tiktok.profile_videos(handle="zachking")
@@ -4223,7 +4225,7 @@ class TiktokNamespace:
         Fetch a single TikTok video by URL with its caption and engagement counts
         (views, likes, comments, shares, saves).
 
-        Price: $0.00036 per request.
+        Price: $0.00029 per request.
 
         Example:
             res = client.tiktok.video(url="https://www.tiktok.com/@mrbeast/video/7654638524729216287?_r=1&u_code=elgjf3ff8cajhk&preview_pb=0&sharer_language=en&_d=elh6737j6kjl71&share_item_id=7654638524729216287&source=h5_m")
@@ -4244,7 +4246,7 @@ class TiktokNamespace:
         List the comments on a TikTok video by URL with cursor pagination (text,
         author, likes, reply count).
 
-        Price: $0.00059 per request.
+        Price: $0.00057 per request.
 
         Example:
             res = client.tiktok.video_comments(url="https://www.tiktok.com/@zachking/video/7650468599424945422?_r=1&u_code=f0hj7d780760m9&preview_pb=0&sharer_language=en&_d=f0hj7blh067h71&share_item_id=7650468599424945422&source=h5_m")
@@ -4286,13 +4288,14 @@ class TiktokNamespace:
         """TikTok Video Download
 
         Get the playable media files behind a TikTok video URL: the clean
-        no-watermark MP4, the watermarked one TikTok's own save button produces, and
-        the cover image, with duration and pixel dimensions. A photo-mode post has
-        no video: for one, videoUrl and sdVideoUrl carry the post's music (an audio
-        file) and watermarkedUrl is usually absent, or the call may answer not
-        found; use tiktok.photos for its images.
+        no-watermark MP4 and the cover image, with duration and pixel dimensions,
+        plus the watermarked MP4 TikTok's own save button produces when the serving
+        source has it. A photo-mode post has no video: for one, videoUrl and
+        sdVideoUrl carry the post's music (an audio file) and watermarkedUrl is
+        usually absent, or the call may answer not found; use tiktok.photos for its
+        images.
 
-        Price: $0.00078 per request.
+        Price: $0.00079 per request.
 
         Example:
             res = client.tiktok.video_download(url="https://www.tiktok.com/@mrbeast/video/7654638524729216287")
@@ -4698,7 +4701,8 @@ class AsyncTiktokNamespace:
         """TikTok Photos
 
         Get every image in a TikTok photo-mode (slideshow) post by URL, in order,
-        with pixel dimensions and both the clean and watermarked variant of each.
+        with pixel dimensions. Every image comes without TikTok's watermark, and the
+        watermarked version of each is included too when the serving source has it.
         Videos carry no images - use tiktok.video_download for those.
 
         Price: $0.00118 per request.
@@ -4918,7 +4922,7 @@ class AsyncTiktokNamespace:
         List a TikTok creator's recent videos (views, likes, comments) by handle
         with cursor pagination.
 
-        Price: $0.00058 per request.
+        Price: $0.00056 per request.
 
         Example:
             res = client.tiktok.profile_videos(handle="zachking")
@@ -5356,7 +5360,7 @@ class AsyncTiktokNamespace:
         Fetch a single TikTok video by URL with its caption and engagement counts
         (views, likes, comments, shares, saves).
 
-        Price: $0.00036 per request.
+        Price: $0.00029 per request.
 
         Example:
             res = client.tiktok.video(url="https://www.tiktok.com/@mrbeast/video/7654638524729216287?_r=1&u_code=elgjf3ff8cajhk&preview_pb=0&sharer_language=en&_d=elh6737j6kjl71&share_item_id=7654638524729216287&source=h5_m")
@@ -5377,7 +5381,7 @@ class AsyncTiktokNamespace:
         List the comments on a TikTok video by URL with cursor pagination (text,
         author, likes, reply count).
 
-        Price: $0.00059 per request.
+        Price: $0.00057 per request.
 
         Example:
             res = client.tiktok.video_comments(url="https://www.tiktok.com/@zachking/video/7650468599424945422?_r=1&u_code=f0hj7d780760m9&preview_pb=0&sharer_language=en&_d=f0hj7blh067h71&share_item_id=7650468599424945422&source=h5_m")
@@ -5419,13 +5423,14 @@ class AsyncTiktokNamespace:
         """TikTok Video Download
 
         Get the playable media files behind a TikTok video URL: the clean
-        no-watermark MP4, the watermarked one TikTok's own save button produces, and
-        the cover image, with duration and pixel dimensions. A photo-mode post has
-        no video: for one, videoUrl and sdVideoUrl carry the post's music (an audio
-        file) and watermarkedUrl is usually absent, or the call may answer not
-        found; use tiktok.photos for its images.
+        no-watermark MP4 and the cover image, with duration and pixel dimensions,
+        plus the watermarked MP4 TikTok's own save button produces when the serving
+        source has it. A photo-mode post has no video: for one, videoUrl and
+        sdVideoUrl carry the post's music (an audio file) and watermarkedUrl is
+        usually absent, or the call may answer not found; use tiktok.photos for its
+        images.
 
-        Price: $0.00078 per request.
+        Price: $0.00079 per request.
 
         Example:
             res = client.tiktok.video_download(url="https://www.tiktok.com/@mrbeast/video/7654638524729216287")

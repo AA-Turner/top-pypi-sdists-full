@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -46,6 +47,9 @@ UNAVAILABLE_STATES = {
     "capacity_unavailable",
 }
 PROVIDER_NAMES = {"ec2": "aws"}
+# The words of a target's variant that name the hardware it runs on (modal-h100, aws-l4,
+# modal-b200x2, g7e): a row shows what serves the model, never its GPU.
+_HARDWARE = re.compile(r"(?:gb|[abhlt])\d{1,3}[gs]?(?:x\d+)?|[gp]\d+[a-z]{0,2}|rtx\w*", re.I)
 
 
 def _runs_on(model: dict) -> str:
@@ -82,6 +86,15 @@ def _int_value(info: dict[str, Any], key: str, default: int = 0) -> int:
         return int(info.get(key, default) or 0)
     except (TypeError, ValueError):
         return default
+
+
+def _route(variant: str) -> str:
+    """A target's variant without its hardware or its provider (which its row names):
+    ``modal-h100-rtc`` reads ``rtc``, ``modal-h100`` and ``aws-l4`` read ``default``."""
+    words = [word for word in variant.split("-") if not _HARDWARE.fullmatch(word)]
+    if words and words[0] in {"modal", "aws", "ec2"}:
+        words = words[1:]
+    return "-".join(words) or "default"
 
 
 def _target_state(info: dict[str, Any]) -> str:
@@ -122,7 +135,7 @@ def _targets(status: dict[str, Any], model_id: str) -> list[tuple[str, str, str,
         rows.append((
             region.strip() or "—",
             PROVIDER_NAMES.get(provider, provider),
-            str(target.get("variant") or key_variant or "default"),
+            _route(str(target.get("variant") or key_variant or "default")),
             _target_state(target),
         ))
     return sorted(rows)
@@ -152,8 +165,9 @@ def _format_table(
         # and what serves it under RUNS ON.
         for i, (region, provider, variant, state) in enumerate(targets[model["id"]]):
             branch = "└" if i == len(targets[model["id"]]) - 1 else "├"
+            serves = provider if variant == "default" else f"{provider} · {variant}"
             rows.append([Text(f"  {branch} {region}", style=f"not bold {tables.DIM}"),
-                         tables.dim(f"{provider} · {variant}"),
+                         tables.dim(serves),
                          Text(""), Text(""), _state(state), Text("")])
         following = models[index + 1] if index + 1 < len(models) else None
         if following is not None and _group(following) != _group(model):

@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,24 @@ from typing import Any
 from tensor_grep.cli._index_lock import atomic_write_bytes
 from tensor_grep.cli.progress import ProgressReporter
 from tensor_grep.cli.subprocess_policy import decode_diagnostic_output, decode_protocol_output
+
+_ISOLATED_SUBPROCESS_ENV_STRIP_KEYS = (
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "VIRTUAL_ENV",
+    "__PYVENV_LAUNCHER__",
+    "TG_FRONTDOOR_HOPS",
+)
+
+
+def _isolated_subprocess_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Copy base (or os.environ) without inherited Python/venv/hop overrides."""
+    env = dict(os.environ if base is None else base)
+    for key in _ISOLATED_SUBPROCESS_ENV_STRIP_KEYS:
+        env.pop(key, None)
+    env.setdefault("PYTHONUTF8", "1")
+    return env
+
 
 ARTIFACT_TAIL_LINE_LIMIT = 20
 ARTIFACT_TAIL_LINE_CHAR_LIMIT = 4000
@@ -473,8 +492,7 @@ def _derive_readiness_timeout_s(
         include_shell_probes=include_shell_probes,
         include_wsl_probe=include_wsl_probe,
     )
-    env = dict(os.environ)
-    env.setdefault("PYTHONUTF8", "1")
+    env = _isolated_subprocess_env()
     try:
         completed = subprocess.run(
             command,
@@ -618,23 +636,22 @@ def run_dogfood_readiness(
             stdout = ""
             stderr = ""
         else:
-            env = dict(os.environ)
-            env.setdefault("PYTHONUTF8", "1")
+            env = _isolated_subprocess_env()
             try:
                 child_output.unlink()
             except FileNotFoundError:
                 pass
-            popen_kwargs: dict[str, Any] = {
-                "cwd": repo_root,
-                "env": env,
-                "stdout": subprocess.PIPE,
-                "stderr": subprocess.PIPE,
-            }
-            if os.name == "nt":
-                popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            else:
-                popen_kwargs["start_new_session"] = True
-            process = subprocess.Popen(command, **popen_kwargs)
+            process = subprocess.Popen(
+                command,
+                cwd=repo_root,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                if os.name == "nt"
+                else 0,
+                start_new_session=os.name != "nt",
+            )
             try:
                 raw_stdout, raw_stderr = process.communicate(timeout=effective_timeout_s)
                 protocol_decode_error: UnicodeDecodeError | None = None

@@ -3,8 +3,10 @@
 from __future__ import print_function
 
 import datetime
+
 import dateutil
 import re
+import six
 import sys
 import unittest
 import json
@@ -16,7 +18,7 @@ from vobject import VERSION, base, iCalendar
 from vobject import icalendar
 
 from vobject.base import __behaviorRegistry as behavior_registry
-from vobject.base import ContentLine, parseLine, ParseError
+from vobject.base import ContentLine, parseLine, ParseError, VObjectError
 from vobject.base import readComponents, textLineToContentLine
 
 from vobject.change_tz import change_tz
@@ -155,6 +157,187 @@ class TestCalendarSerializing(unittest.TestCase):
         # json tries to encode as utf-8 and it would break if some chars could not be encoded
         json.dumps(cal.serialize())
 
+    def test_missing_object_terminator(self):
+        """
+        Test parsing of vObject without line terminator on final line.
+        """
+        # Proper CRLF.
+        raw = "BEGIN:VCARD\r\n" \
+            + "END:VCARD"
+        card = base.readOne(raw)
+        self.assertIsNotNone(card)
+
+        # Check with folded line too.
+        raw = "BEGIN:VCARD\r\n" \
+            + "END:\r\n" \
+            + " VCARD"
+        card = base.readOne(raw)
+        self.assertIsNotNone(card)
+
+        # LF-only (Unix-style).
+        raw = "BEGIN:VCARD\n" \
+            + "END:VCARD"
+        card = base.readOne(raw)
+        self.assertIsNotNone(card)
+
+        # CR-only (old MacOS-style).
+        raw = "BEGIN:VCARD\r" \
+            + "END:VCARD"
+        card = base.readOne(raw)
+        self.assertIsNotNone(card)
+
+    def test_parsing_folded_value(self):
+        """
+        Test a folded logical line, using vObject folding (a leading space).
+        """
+        raw = "BEGIN:XXX\r\n" \
+            + "PROPERTY:start\r\n" \
+            + "  middle \r\n" \
+            + " end\r\n" \
+            + "END:XXX\r\n"
+        obj = base.readOne(raw)
+        self.assertEqual(obj.contents['property'][0].value, "start middle end")
+
+    def test_parsing_folded_value_with_blank_line(self):
+        """
+        Test a folded logical line, with an empty link save for the folding space.
+        """
+        raw = "BEGIN:XXX\r\n" \
+            + "PROPERTY:start\r\n" \
+            + "  pre-blank\r\n" \
+            + " \r\n" \
+            + "  post-blank\r\n" \
+            + "  end\r\n" \
+            + "END:XXX\r\n"
+        obj = base.readOne(raw)
+        self.assertEqual(obj.contents['property'][0].value, "start pre-blank post-blank end")
+
+    def test_parsing_error_line_number(self):
+        """
+        Check that the line number reported for a parsing error is correct.
+        """
+        # Mismatched item names, with folded line.
+        raw = "BEGIN:\r\n" \
+            + " AAA\r\n" \
+            + "END:BBB"
+        with self.assertRaises(base.ParseError) as context:
+            card = base.readOne(raw)
+
+        # Check line number of parsing error.
+        e = context.exception
+        self.assertEqual(e.lineNumber, 3)
+
+    def test_parsing_quopri_folded_value(self):
+        """
+        Test parsing of QUOTED-PRINTABLE folded logical lines.
+        """
+        raw = "PROP1;PAR1;PAR2=PV:plain text\r\n" \
+            + "PROP2;PAR1;ENCODING=QUOTED-PRINTABLE:start =\r\n" \
+            + "middle=\r\n" \
+            + " end\r\n"  \
+            + "PROP3;QUOTED-PRINTABLE:embedded newline >=0C=0A<\r\n" \
+            + "PROP4:plain text\r\n"
+
+        fp = six.StringIO(raw)
+        lines = list(base.getLogicalLines(fp, allowQP=True))
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(lines[0][0], "PROP1;PAR1;PAR2=PV:plain text")
+        self.assertEqual(lines[1][0], "PROP2;PAR1;ENCODING=QUOTED-PRINTABLE:start middle end")
+        self.assertEqual(lines[2][0], "PROP3;QUOTED-PRINTABLE:embedded newline >=0C=0A<")
+        self.assertEqual(lines[3][0], "PROP4:plain text")
+        self.assertEqual(lines[0][1], 1)
+        self.assertEqual(lines[1][1], 2)
+        self.assertEqual(lines[2][1], 5)
+        self.assertEqual(lines[3][1], 6)
+
+    def test_contentline_parameter_getattr(self):
+        cl = textLineToContentLine("NAME;P1=P1V1,P1V2;P2=P2V1;P3;P4:VALUE\r\n")
+        self.assertEqual(cl.p1_param, "P1V1")
+        self.assertEqual(cl.p2_param, "P2V1")
+        self.assertEqual(cl.p3_param, "P3")
+        self.assertEqual(cl.p4_param, "P4")
+        self.assertEqual(cl.p1_paramlist, ["P1V1", "P1V2"])
+        self.assertEqual(cl.p2_paramlist, ["P2V1"])
+        self.assertEqual(cl.p3_paramlist, None)
+        self.assertEqual(cl.p4_paramlist, None)
+
+    def test_contentline_parameter_setattr(self):
+        cl = textLineToContentLine("NAME:VALUE\r\n")
+        self.assertEqual(len(cl.params), 0)
+        self.assertEqual(len(cl.singletonparams), 0)
+
+        cl.p1_param = None
+        self.assertEqual(len(cl.singletonparams), 1)
+        self.assertEqual(cl.singletonparams[0], "P1")
+
+        cl.p2_param = None
+        self.assertEqual(len(cl.singletonparams), 2)
+        self.assertEqual(cl.singletonparams[0], "P1")
+        self.assertEqual(cl.singletonparams[1], "P2")
+
+        cl.p3_param = "P3V1"
+        self.assertEqual(len(cl.params), 1)
+        self.assertEqual("P3" in cl.params, True)
+        self.assertEqual(cl.params["P3"], ["P3V1"])
+
+        cl.p3_param = "P3V2"
+        self.assertEqual(len(cl.params), 1)
+        self.assertEqual("P3" in cl.params, True)
+        self.assertEqual(cl.params["P3"], ["P3V2"])
+
+        cl.p3_param = ["P3V1", "P3V2"]
+        self.assertEqual(len(cl.params), 1)
+        self.assertEqual("P3" in cl.params, True)
+        self.assertEqual(cl.params["P3"], ["P3V1", "P3V2"])
+
+        cl.p4_paramlist = ["P4V1", "P4V2"]
+        self.assertEqual(len(cl.params), 2)
+        self.assertEqual("P4" in cl.params, True)
+        self.assertEqual(cl.params["P4"], ["P4V1", "P4V2"])
+
+        with self.assertRaises(VObjectError) as error:
+            cl.p4_paramlist = None
+        self.assertEqual(error.exception.msg, "Cannot set standalone parameter using _paramlist suffix")
+        self.assertEqual(cl.params["P4"], ["P4V1", "P4V2"])
+
+        with self.assertRaises(VObjectError) as error:
+            cl.p4_paramlist = ("no", "nein", "non", "nyet")
+        self.assertEqual(error.exception.msg, "Parameter list set to a non-list")
+        self.assertEqual(cl.params["P4"], ["P4V1", "P4V2"])
+
+    def test_contentline_parameter_delattr(self):
+        cl = textLineToContentLine("NAME;P1=P1V1,P1V2;P2=P2V1;P3;P4:VALUE\r\n")
+        self.assertEqual(len(cl.params), 2)
+        self.assertEqual("P1" in cl.params, True)
+        self.assertEqual(cl.params["P1"], ["P1V1", "P1V2"])
+        self.assertEqual("P2" in cl.params, True)
+        self.assertEqual(cl.params["P2"], ["P2V1"])
+
+        self.assertEqual(len(cl.singletonparams), 2)
+        self.assertEqual("P3" in cl.singletonparams, True)
+        self.assertEqual("P4" in cl.singletonparams, True)
+
+        del cl.p4_param
+        self.assertEqual(len(cl.singletonparams), 1)
+        self.assertEqual("P3" in cl.singletonparams, True)
+        self.assertEqual("P4" in cl.singletonparams, False)
+
+        with self.assertRaises(AttributeError) as error:
+            del cl.p4_param
+        self.assertEqual(error.exception.args[0], "P4")
+
+        with self.assertRaises(VObjectError) as error:
+            del cl.p3_paramlist
+
+        del cl.p3_param
+        self.assertEqual(len(cl.singletonparams), 0)
+
+        del cl.p1_param
+        self.assertEqual(len(cl.params), 1)
+
+        del cl.p2_paramlist
+        self.assertEqual(len(cl.params), 0)
+
     @staticmethod
     def test_ical_to_hcal():
         """
@@ -252,11 +435,11 @@ class TestBehaviors(unittest.TestCase):
         parseRDate = MultiDateBehavior.transformToNative
         self.assertEqual(
             str(parseRDate(textLineToContentLine("RDATE;VALUE=DATE:19970304,19970504,19970704,19970904"))),
-            "<RDATE{'VALUE': ['DATE']}[datetime.date(1997, 3, 4), datetime.date(1997, 5, 4), datetime.date(1997, 7, 4), datetime.date(1997, 9, 4)]>"
+            "<RDATE{'VALUE': ['DATE']}[][datetime.date(1997, 3, 4), datetime.date(1997, 5, 4), datetime.date(1997, 7, 4), datetime.date(1997, 9, 4)]>"
         )
         self.assertEqual(
             str(parseRDate(textLineToContentLine("RDATE;VALUE=PERIOD:19960403T020000Z/19960403T040000Z,19960404T010000Z/PT3H"))),
-            "<RDATE{'VALUE': ['PERIOD']}[(datetime.datetime(1996, 4, 3, 2, 0, tzinfo=tzutc()), datetime.datetime(1996, 4, 3, 4, 0, tzinfo=tzutc())), (datetime.datetime(1996, 4, 4, 1, 0, tzinfo=tzutc()), " + ("datetime.timedelta(0, 10800)" if sys.version_info < (3,7) else "datetime.timedelta(seconds=10800)") + ")]>"
+            "<RDATE{'VALUE': ['PERIOD']}[][(datetime.datetime(1996, 4, 3, 2, 0, tzinfo=tzutc()), datetime.datetime(1996, 4, 3, 4, 0, tzinfo=tzutc())), (datetime.datetime(1996, 4, 4, 1, 0, tzinfo=tzutc()), " + ("datetime.timedelta(0, 10800)" if sys.version_info < (3,7) else "datetime.timedelta(seconds=10800)") + ")]>"
         )
 
     def test_periodBehavior(self):
@@ -283,6 +466,28 @@ class TestBehaviors(unittest.TestCase):
             line.serialize().strip(),
             'TEST:20060216T100000/PT2H,20060516T100000/PT2H'
         )
+
+    def test_rrdate_with_period(self):
+        """
+        Test round-trip parsing and serialization of an RRULE with
+        an RDATE using a PERIOD.
+        """
+
+        raw = "BEGIN:VCALENDAR\r\n" \
+            + "VERSION:2.0\r\n" \
+            + "PRODID:test\r\n" \
+            + "BEGIN:VEVENT\r\n" \
+            + "UID:test\r\n" \
+            + "DTSTART:20000101T000000Z\r\n" \
+            + "DURATION:PT1H\r\n" \
+            + "DTSTAMP:20000101T000000Z\r\n" \
+            + "RDATE;VALUE=PERIOD:20000102T000000Z/PT2H\r\n" \
+            + "RRULE:FREQ=WEEKLY\r\n" \
+            + "END:VEVENT\r\n" \
+            + "END:VCALENDAR\r\n"
+        obj = base.readOne(raw)
+        serialized = obj.serialize()
+        self.assertEqual(raw, serialized)
 
 
 class TestVTodo(unittest.TestCase):
@@ -324,8 +529,8 @@ class TestVobject(unittest.TestCase):
         """
         cal = next(readComponents(self.simple_test_cal))
 
-        self.assertEqual(str(cal), "<VCALENDAR| [<VEVENT| [<SUMMARY{'BLAH': ['hi!']}Bastille Day Party>]>]>")
-        self.assertEqual(str(cal.vevent.summary), "<SUMMARY{'BLAH': ['hi!']}Bastille Day Party>")
+        self.assertEqual(str(cal), "<VCALENDAR| [<VEVENT| [<SUMMARY{'BLAH': ['hi!']}[]Bastille Day Party>]>]>")
+        self.assertEqual(str(cal.vevent.summary), "<SUMMARY{'BLAH': ['hi!']}[]Bastille Day Party>")
 
     def test_parseLine(self):
         """
@@ -367,11 +572,11 @@ class TestGeneralFileParsing(unittest.TestCase):
         silly = base.readOne(cal)
         self.assertEqual(
             str(silly),
-            "<SILLYPROFILE| [<MORESTUFF{}this line is not folded, but in practice probably ought to be, as it is exceptionally long, and moreover demonstratively stupid>, <SILLYNAME{}name>, <STUFF{}foldedline>]>"
+            "<SILLYPROFILE| [<MORESTUFF{}['asinine']this line is not folded, but in practice probably ought to be, as it is exceptionally long, and moreover demonstratively stupid>, <SILLYNAME{}[]name>, <STUFF{}[]foldedline>]>"
         )
         self.assertEqual(
             str(silly.stuff),
-            "<STUFF{}foldedline>"
+            "<STUFF{}[]foldedline>"
         )
 
     def test_importing(self):
@@ -382,7 +587,7 @@ class TestGeneralFileParsing(unittest.TestCase):
         c = base.readOne(cal, validate=True)
         self.assertEqual(
             str(c.vevent.valarm.trigger),
-            "<TRIGGER{}-1 day, 0:00:00>"
+            "<TRIGGER{}[]-1 day, 0:00:00>"
         )
 
         self.assertEqual(
@@ -407,7 +612,7 @@ class TestGeneralFileParsing(unittest.TestCase):
         vevent = c.vevent.transformFromNative()
         self.assertEqual(
             str(vevent.rrule),
-            "<RRULE{}FREQ=Weekly;COUNT=10>"
+            "<RRULE{}[]FREQ=Weekly;COUNT=10>"
         )
 
     def test_bad_stream(self):
@@ -427,7 +632,7 @@ class TestGeneralFileParsing(unittest.TestCase):
         newcal = base.readOne(cal, ignoreUnreadable=True)
         self.assertEqual(
             str(newcal.vevent.x_bad_underscore),
-            '<X-BAD-UNDERSCORE{}TRUE>'
+            '<X-BAD-UNDERSCORE{}[]TRUE>'
         )
 
     def test_parseParams(self):
@@ -537,6 +742,42 @@ class TestVcards(unittest.TestCase):
             new_card = base.readOne(card.serialize())
             self.assertEqual(new_card.org.value, card.org.value)
             card = new_card
+
+    def test_vcard_21_parameters_separate(self):
+        raw = "BEGIN:VCARD\r\n" \
+            + "VERSION:2.1\r\n" \
+            + "N:John;Doe;;;\r\n" \
+            + "FN:John Doe\r\n" \
+            + "TEL;TYPE=WORK:225\r\n" \
+            + "TEL;TYPE=CELL;TYPE=PREF:+12345678901\r\n" \
+            + "END:VCARD\r\n"
+        card = base.readOne(raw)
+        text = card.serialize()
+        assert text is not None
+
+    def test_vcard_21_parameters_combined(self):
+        raw = "BEGIN:VCARD\r\n" \
+            + "VERSION:2.1\r\n" \
+            + "N:John;Doe;;;\r\n" \
+            + "FN:John Doe\r\n" \
+            + "TEL;TYPE=WORK:225\r\n" \
+            + "TEL;TYPE=CELL,PREF:+12345678901\r\n" \
+            + "END:VCARD\r\n"
+        card = base.readOne(raw)
+        text = card.serialize()
+        assert text is not None
+
+    def test_vcard_21_parameters_compact(self):
+        raw = "BEGIN:VCARD\r\n" \
+            + "VERSION:2.1\r\n" \
+            + "N:John;Doe;;;\r\n" \
+            + "FN:John Doe\r\n" \
+            + "TEL;WORK:225\r\n" \
+            + "TEL;CELL;PREF:+12345678901\r\n" \
+            + "END:VCARD\r\n"
+        card = base.readOne(raw)
+        text = card.serialize()
+        assert text is not None
 
 
 class TestIcalendar(unittest.TestCase):
@@ -654,12 +895,12 @@ class TestIcalendar(unittest.TestCase):
         pacific = icalendar.TimezoneComponent(tzs.get('US/Pacific'))
         self.assertEqual(
             str(pacific),
-            "<VTIMEZONE | <TZID{}US/Pacific>>"
+            "<VTIMEZONE | <TZID{}[]US/Pacific>>"
         )
         santiago = icalendar.TimezoneComponent(tzs.get('Santiago'))
         self.assertEqual(
             str(santiago),
-            "<VTIMEZONE | <TZID{}Santiago>>"
+            "<VTIMEZONE | <TZID{}[]Santiago>>"
         )
         for year in range(2001, 2010):
             for month in (2, 9):
@@ -853,6 +1094,172 @@ class TestIcalendar(unittest.TestCase):
         self.assertEqual(dates[1], datetime.datetime(2013, 1, 24, 0, 0))
         self.assertEqual(dates[-1], datetime.datetime(2013, 3, 28, 0, 0))
 
+    def test_recurrence_rdate_implicit_datetime_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+            + "VERSION:2.0\r\n" \
+            + "PRODID:test\r\n" \
+            + "BEGIN:VEVENT\r\n" \
+            + "UID:test\r\n" \
+            + "DTSTART:20000101T000000Z\r\n" \
+            + "DTSTAMP:20000101T000000Z\r\n" \
+            + "DURATION:PT1H\r\n" \
+            + "RDATE:20000104T090000Z\r\n" \
+            + "END:VEVENT\r\n" \
+            + "END:VCALENDAR\r\n"
+        cal = base.readOne(raw)
+        rrs = cal.vevent.getrruleset()
+        dates = list(rrs.xafter(dateutil.parser.parse("19700101T000000Z")))
+        self.assertEqual(len(dates), 1)
+        self.assertEqual(dates[0], dateutil.parser.parse("20000104T090000Z"))
+
+    def test_serialize_rdate_implicit_datetime_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+            + "VERSION:2.0\r\n" \
+            + "PRODID:test\r\n" \
+            + "BEGIN:VEVENT\r\n" \
+            + "UID:test\r\n" \
+            + "DTSTART:20000101T000000Z\r\n" \
+            + "DTSTAMP:20000101T000000Z\r\n" \
+            + "DURATION:PT1H\r\n" \
+            + "RDATE:20000104T090000Z\r\n" \
+            + "END:VEVENT\r\n" \
+            + "END:VCALENDAR\r\n"
+        cal = base.readOne(raw)
+        serialized = cal.serialize()
+        self.assertIn("RDATE:20000104T090000Z", serialized)
+
+    def test_recurrence_rdate_bad_implicit_datetime_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+            + "VERSION:2.0\r\n" \
+            + "PRODID:test\r\n" \
+            + "BEGIN:VEVENT\r\n" \
+            + "UID:test\r\n" \
+            + "DTSTART:20000101T000000Z\r\n" \
+            + "DTSTAMP:20000101T000000Z\r\n" \
+            + "DURATION:PT1H\r\n" \
+            + "RDATE:bogus\r\n" \
+            + "END:VEVENT\r\n" \
+            + "END:VCALENDAR\r\n"
+        with self.assertRaises(base.ParseError):
+            base.readOne(raw)
+
+    def test_recurrence_rate_explicit_datetime_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+            + "VERSION:2.0\r\n" \
+            + "PRODID:test\r\n" \
+            + "BEGIN:VEVENT\r\n" \
+            + "UID:test\r\n" \
+            + "DTSTART:20000101T000000Z\r\n" \
+            + "DTSTAMP:20000101T000000Z\r\n" \
+            + "DURATION:PT1H\r\n" \
+            + "RDATE;VALUE=DATE-TIME:20000104T090000Z\r\n" \
+            + "END:VEVENT\r\n" \
+            + "END:VCALENDAR\r\n"
+        cal = base.readOne(raw)
+        rrs = cal.vevent.getrruleset()
+        dates = list(rrs.xafter(dateutil.parser.parse("19700101T000000Z")))
+        self.assertEqual(len(dates), 1)
+        self.assertEqual(dates[0], dateutil.parser.parse("20000104T090000Z"))
+
+    def test_recurrence_rdate_bad_explicit_datetime_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+              + "VERSION:2.0\r\n" \
+              + "PRODID:test\r\n" \
+              + "BEGIN:VEVENT\r\n" \
+              + "UID:test\r\n" \
+              + "DTSTART:20000101T000000Z\r\n" \
+              + "DTSTAMP:20000101T000000Z\r\n" \
+              + "DURATION:PT1H\r\n" \
+              + "RDATE;VALUE=DATE-TIME:bogus\r\n" \
+              + "END:VEVENT\r\n" \
+              + "END:VCALENDAR\r\n"
+        with self.assertRaises(base.ParseError):
+            base.readOne(raw)
+
+    def test_recurrence_rdate_explicit_date_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+            + "VERSION:2.0\r\n" \
+            + "PRODID:test\r\n" \
+            + "BEGIN:VEVENT\r\n" \
+            + "UID:test\r\n" \
+            + "DTSTART:20000101T000000Z\r\n" \
+            + "DTSTAMP:20000101T000000Z\r\n" \
+            + "DURATION:PT1H\r\n" \
+            + "RDATE;VALUE=DATE:20000104\r\n" \
+            + "END:VEVENT\r\n" \
+            + "END:VCALENDAR\r\n"
+        cal = base.readOne(raw)
+        rrs = cal.vevent.getrruleset()
+        dates = list(rrs.xafter(dateutil.parser.parse("19700101")))
+        self.assertEqual(len(dates), 1)
+        self.assertEqual(dates[0], dateutil.parser.parse("20000104"))
+
+    def test_recurrence_rdate_bad_explicit_date_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+              + "VERSION:2.0\r\n" \
+              + "PRODID:test\r\n" \
+              + "BEGIN:VEVENT\r\n" \
+              + "UID:test\r\n" \
+              + "DTSTART:20000101T000000Z\r\n" \
+              + "DTSTAMP:20000101T000000Z\r\n" \
+              + "DURATION:PT1H\r\n" \
+              + "RDATE;VALUE=DATE:bogus\r\n" \
+              + "END:VEVENT\r\n" \
+              + "END:VCALENDAR\r\n"
+        with self.assertRaises(base.ParseError):
+            base.readOne(raw)
+
+    def test_recurrence_rdate_period_datetimes_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+              + "VERSION:2.0\r\n" \
+              + "PRODID:test\r\n" \
+              + "BEGIN:VEVENT\r\n" \
+              + "UID:test\r\n" \
+              + "DTSTART:20000101T000000Z\r\n" \
+              + "DTSTAMP:20000101T000000Z\r\n" \
+              + "DURATION:PT1H\r\n" \
+              + "RDATE;VALUE=PERIOD:20000104T090000Z/20000104T110000Z\r\n" \
+              + "END:VEVENT\r\n" \
+              + "END:VCALENDAR\r\n"
+        cal = base.readOne(raw)
+        rrs = cal.vevent.getrruleset()
+        dates = list(rrs.xafter(dateutil.parser.parse("19700101T000000Z")))
+        self.assertEqual(len(dates), 1)
+        self.assertEqual(dates[0], dateutil.parser.parse("20000104T090000Z"))
+
+    def test_recurrence_rdate_period_datetime_duration_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+              + "VERSION:2.0\r\n" \
+              + "PRODID:test\r\n" \
+              + "BEGIN:VEVENT\r\n" \
+              + "UID:test\r\n" \
+              + "DTSTART:20000101T000000Z\r\n" \
+              + "DTSTAMP:20000101T000000Z\r\n" \
+              + "DURATION:PT1H\r\n" \
+              + "RDATE;VALUE=PERIOD:20000104T090000Z/PT3H\r\n" \
+              + "END:VEVENT\r\n" \
+              + "END:VCALENDAR\r\n"
+        cal = base.readOne(raw)
+        rrs = cal.vevent.getrruleset()
+        dates = list(rrs.xafter(dateutil.parser.parse("19700101T000000Z")))
+        self.assertEqual(len(dates), 1)
+        self.assertEqual(dates[0], dateutil.parser.parse("20000104T090000Z"))
+
+    def test_recurrence_rdate_bad_explicit_period_value(self):
+        raw = "BEGIN:VCALENDAR\r\n" \
+              + "VERSION:2.0\r\n" \
+              + "PRODID:test\r\n" \
+              + "BEGIN:VEVENT\r\n" \
+              + "UID:test\r\n" \
+              + "DTSTART:20000101T000000Z\r\n" \
+              + "DTSTAMP:20000101T000000Z\r\n" \
+              + "DURATION:PT1H\r\n" \
+              + "RDATE;VALUE=PERIOD:bogus\r\n" \
+              + "END:VEVENT\r\n" \
+              + "END:VCALENDAR\r\n"
+        with self.assertRaises(base.ParseError):
+            base.readOne(raw)
+
     def test_issue50(self):
         """
         Ensure leading spaces in a DATE-TIME value are ignored when not in
@@ -863,6 +1270,62 @@ class TestIcalendar(unittest.TestCase):
         test_file = get_test_file("vobject_0050.ics")
         cal = base.readOne(test_file)
         self.assertEqual(datetime.datetime(2024, 8, 12, 22, 30, tzinfo=tzutc()), cal.vevent.dtend.value)
+
+    def test_nested_begin_depth(self):
+        """
+        Catch deeply nested BEGIN and raise ParseError rather than
+        exceeding interpreter recursion limit.
+
+        Reported by: oc-8a8a9d
+        """
+        depth = 200
+        deep_ical = ("".join("BEGIN:X\r\n" for _ in range(depth))
+            + "FN:test\r\n"
+            + "".join("END:X\r\n" for _ in range(depth)))
+        obj = None
+
+        default_recursion_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(150)
+        try:
+            # Vector 1: default readOne (transform=True)
+            with self.assertRaises(ParseError):
+                obj = base.readOne(deep_ical)
+
+            # Vector 2: serialize()
+            if obj:
+                with self.assertRaises(ParseError):
+                    obj.serialize()
+
+        finally:
+            sys.setrecursionlimit(default_recursion_limit)
+
+    def test_vtimezone_without_observances(self):
+        """
+        A VTIMEZONE holding only a TZID, without any STANDARD or DAYLIGHT
+        observance, must not make the whole calendar unparseable.
+        """
+        test_file = get_test_file("vtimezone_without_observances.ics")
+        cal = base.readOne(test_file)
+        self.assertIsNone(cal.vtimezone.tzinfo)
+        self.assertEqual(cal.vevent.summary.value, "Busy")
+
+    def test_vtimezone_without_observances_tzid_lookup(self):
+        """
+        The TZID of a VTIMEZONE without observances is resolved by name.
+        """
+        try:
+            import pytz  # NOQA
+        except ImportError:
+            return self.skipTest("pytz not installed")  # NOQA
+
+        test_file = get_test_file("vtimezone_without_observances.ics")
+        cal = base.readOne(test_file)
+        self.assertEqual(
+            cal.vevent.dtstart.value.astimezone(tzutc()),
+            datetime.datetime(2026, 12, 7, 12, 0, tzinfo=tzutc()))
+        self.assertEqual(
+            cal.vevent.dtend.value.astimezone(tzutc()),
+            datetime.datetime(2026, 12, 7, 13, 0, tzinfo=tzutc()))
 
 
 class TestChangeTZ(unittest.TestCase):

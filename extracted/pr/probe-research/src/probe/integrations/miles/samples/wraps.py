@@ -188,6 +188,20 @@ def install_worker_wraps() -> None:
         watch_import(name, wrap, framework="Miles")
 
 
+def wrap_saved_rate(module: Any) -> None:
+    from probe.integrations.miles.training.learning_rate import install_saved_rate
+
+    install_saved_rate(module)
+
+
+def install_resume_wraps() -> None:
+    """Probe off in this worker: only the resume after a live learning-rate change (D48), which reads a local file
+    and would crash in Megatron's assert without it."""
+    from probe.sdk.run.samples.points import watch_import
+
+    watch_import(MEGATRON_MODEL_MODULE, wrap_saved_rate, framework="Miles")
+
+
 _warned: set[str] = set()
 
 

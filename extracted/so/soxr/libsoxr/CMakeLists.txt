@@ -146,7 +146,6 @@ check_function_exists (lrint HAVE_LRINT)
 check_include_files (fenv.h HAVE_FENV_H)
 check_include_files (stdbool.h HAVE_STDBOOL_H)
 check_include_files (stdint.h HAVE_STDINT_H)
-check_include_files (sys/auxv.h HAVE_GETAUXVAL)
 test_big_endian (HAVE_BIGENDIAN)
 
 
@@ -203,12 +202,10 @@ endif ()
 if (${BUILD_SHARED_LIBS} AND ${CMAKE_SYSTEM_NAME} STREQUAL Windows)
   # Allow exes to find dlls:
   set (BIN ${PROJECT_BINARY_DIR}/bin/)
-  set (EXAMPLES_BIN ${BIN})
   set (CMAKE_LIBRARY_OUTPUT_DIRECTORY ${BIN})
   set (CMAKE_RUNTIME_OUTPUT_DIRECTORY ${BIN})
 else ()
   set (BIN ./)
-  set (EXAMPLES_BIN ../examples/)
 endif ()
 
 set (LIB_TYPE STATIC)

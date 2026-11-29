@@ -29,11 +29,11 @@ __all__ = ["URTaskRunner", "preflight_lines", "run_ur"]
 
 
 def _runs_on_ur(model, checkpoint) -> bool:
-    """Deployments of the bases that run on this rig (DeployBase.robots)."""
+    """Deployments of the bases that run on this rig (DeployBase.session.robots)."""
     from dreamscale import deploy_bases
 
     base = deploy_bases.of_model(model)
-    return (base is not None and UR.name in base.robots and bool(checkpoint)
+    return (base is not None and UR.name in base.session.robots and bool(checkpoint)
             and checkpoint != "base")
 
 

@@ -200,9 +200,13 @@ IMAGE_PREFIX = "observation.images."
 _ROLE = re.compile(r"base|left_wrist|right_wrist|extra_(scene|wrist)_[1-9][0-9]*")
 
 
+_IMAGE_FIT_SHORTHANDS = frozenset({"stretch", "cover", "letterbox", "native", "strip"})
+
+
 def parse_inputs(specs: list[str]) -> dict[str, dict[str, Any]]:
-    """`--input urdf=robot.json`: each a name and a JSON file holding one object (the server
-    checks what the base takes)."""
+    """`--input urdf=robot.json` or `--input image=native` / `--input image=strip`: each a name
+    and a JSON file holding one object, or a fit shorthand for ``image`` (the server checks what
+    the base takes)."""
     out: dict[str, dict[str, Any]] = {}
     for spec in specs:
         name, _, path = spec.partition("=")
@@ -210,6 +214,12 @@ def parse_inputs(specs: list[str]) -> dict[str, dict[str, Any]]:
         problem = None
         if not name or not path:
             problem = f"--input {spec} isn't NAME=FILE.json"
+        elif (
+            name == "image"
+            and path in _IMAGE_FIT_SHORTHANDS
+            and not Path(path).expanduser().is_file()
+        ):
+            value: Any = {"fit": path}
         else:
             try:
                 value = json.loads(Path(path).expanduser().read_text())
@@ -224,7 +234,7 @@ def parse_inputs(specs: list[str]) -> dict[str, dict[str, Any]]:
             raise errors.DreamscaleError(errors.ErrorInfo(
                 code="invalid_input", problem=problem,
                 cause="each --input names one input and a JSON file holding one object",
-                fix="pass e.g. --input urdf=robot.json"))
+                fix="pass e.g. --input urdf=robot.json or --input image=native"))
         out[name] = value
     return out
 
@@ -712,19 +722,15 @@ def quote_lines(estimate: dict, demo_hours: Any, *, rtc: bool | None = None) -> 
         f"{eta_text(quote)} · {usd(quote.get('usd'))}"
         + (f" (balance {usd(balance)})" if balance is not None else ""),
     ]
-    if quote.get("gpus") and quote.get("gpu_hours") is not None:
-        # The run's shape and the price's units: batch, learning rate, H100s and GPU-hours.
+    rate = quote.get("learning_rate")
+    if rate:
+        # The run's shape: its batch, learning rate and schedule.
         schedule = (quote.get("lr_schedule") or {}).get("kind")
-        rate = quote.get("learning_rate")
         trains = f"  Batch {int(quote['batch_size'])}"
-        if rate:
-            trains += f" at {float(rate):.1e}".replace("e-0", "e-")
-            trains += f" ({schedule})" if schedule else ""
-            if quote.get("warmup_steps"):
-                trains += f" after a {int(quote['warmup_steps']):,}-step warm-up"
-        trains += f" · {int(quote['gpus'])}× H100 · {float(quote['gpu_hours']):,.1f} GPU-hours"
-        if quote.get("usd_per_gpu_hour"):
-            trains += f" at {usd(quote['usd_per_gpu_hour'])}"
+        trains += f" at {float(rate):.1e}".replace("e-0", "e-")
+        trains += f" ({schedule})" if schedule else ""
+        if quote.get("warmup_steps"):
+            trains += f" after a {int(quote['warmup_steps']):,}-step warm-up"
         lines.append(trains)
     if quote.get("checkpoints") and quote.get("checkpoint_every"):
         lines.append(f"  {int(quote['checkpoints'])} checkpoints, every "
@@ -902,13 +908,14 @@ def run_line(deployment: dict) -> str:
     """How to run a trained deployment: its robot's command, or Python for other robots."""
     from dreamscale import deploy_bases
 
-    base = deploy_bases.named(deployment.get("model"))
-    command = base.run_command(deployment) if base and base.run_command else None
+    model = deployment.get("model") or deployment.get("base_model")
+    base = deploy_bases.named(model)
+    command = base.session.run_command(deployment) if base and base.session.run_command else None
     if command is not None:
         return command
-    # Any other (a base without a command of its own, or one this SDK doesn't know): the
-    # default base's answer.
-    return deploy_bases.default().run_command(deployment)
+    # Without its own base's command for its robot, Python: another base's command names a
+    # robot `dreamscale run` refuses for this deployment.
+    return f'dreamscale.connect("{model}", deployment="{deployment["id"]}")'
 
 
 # --- following a run ------------------------------------------------------------------------
@@ -1135,7 +1142,7 @@ def create(
     quote = estimate.get("quote") or {}
     price = Decimal(str(quote.get("usd") or 0))
     if price > limit:
-        # The most steps the limit buys, as the control plane prices them (a run's GPU-hours).
+        # The most steps the limit buys, as the control plane prices them.
         within = call(client_factory, "estimate_training", estimate_body(
             {**{k: v for k, v in body.items() if k != "steps"}, **extra, "max_usd": str(limit),
              "dataset": dataset_json}

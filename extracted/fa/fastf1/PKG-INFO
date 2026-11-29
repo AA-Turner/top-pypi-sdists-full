@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: fastf1
-Version: 3.9.2
+Version: 3.10.0
 Summary: Python package for accessing and analyzing Formula 1 results, schedules, timing data and telemetry.
 Project-URL: Source Code, https://github.com/theOehrly/Fast-F1
 Project-URL: Documentation, https://docs.fastf1.dev
@@ -37,11 +37,13 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Requires-Dist: cryptography
-Requires-Dist: matplotlib<4.0.0,>=3.8.0
-Requires-Dist: numpy<3.0.0,>=1.26.0
-Requires-Dist: pandas<3.0.0,>=2.1.1
+Requires-Dist: matplotlib<4.0.0,>=3.8.4
+Requires-Dist: numpy<3.0.0,>=2.0
+Requires-Dist: pandas<4.0.0,>=2.2.2; python_version <= '3.14'
+Requires-Dist: pandas<4.0.0,>=3.0.0; python_version >= '3.15'
 Requires-Dist: platformdirs
 Requires-Dist: pydantic
 Requires-Dist: pyjwt
@@ -49,7 +51,7 @@ Requires-Dist: python-dateutil
 Requires-Dist: rapidfuzz
 Requires-Dist: requests-cache>=1.3.0
 Requires-Dist: requests>=2.30.0
-Requires-Dist: scipy<2.0.0,>=1.11.0
+Requires-Dist: scipy<2.0.0
 Requires-Dist: signalrcore
 Requires-Dist: timple>=0.1.6
 Requires-Dist: websockets>=10.3

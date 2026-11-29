@@ -1775,16 +1775,8 @@ exclude = ["docs/temp"]
     );
     // Should not mention .rumdl.toml
     assert!(!stdout.contains(".rumdl.toml"), "Output should not mention .rumdl.toml");
-    // Should contain a known default (e.g., enable = [])
-    assert!(
-        stdout.contains("enable = ["),
-        "Output should contain default enable = []"
-    );
-    // Should NOT contain the custom value from .rumdl.toml
-    assert!(
-        !stdout.contains("enable = [\"MD013\"]"),
-        "Output should not contain custom config values from .rumdl.toml"
-    );
+    assert!(stdout.lines().any(|line| line.starts_with("disable = []")));
+    assert!(!stdout.lines().any(|line| line.starts_with("enable =")));
     // Output is NOT valid TOML (annotated), so do not parse as TOML
 }
 
@@ -1828,29 +1820,9 @@ exclude = ["docs/temp"]
     );
     // Should not mention .rumdl.toml
     assert!(!stdout.contains(".rumdl.toml"), "Output should not mention .rumdl.toml");
-    // Should contain a known default (e.g., enable = [])
-    assert!(
-        stdout.contains("enable = ["),
-        "Output should contain default enable = []"
-    );
-    // Should NOT contain the custom value from .rumdl.toml
-    assert!(
-        !stdout.contains("enable = [\"MD013\"]"),
-        "Output should not contain custom config values from .rumdl.toml"
-    );
-    // Output should be valid TOML (parse all [section] blocks)
-    let mut current = String::new();
-    for line in stdout.lines() {
-        if line.starts_with('[') && !current.is_empty() {
-            toml::from_str::<Value>(&current).expect("Section is not valid TOML");
-            current.clear();
-        }
-        current.push_str(line);
-        current.push('\n');
-    }
-    if !current.trim().is_empty() {
-        toml::from_str::<Value>(&current).expect("Section is not valid TOML");
-    }
+    let config: Value = toml::from_str(&stdout).expect("defaults must be valid TOML");
+    assert!(config["global"]["disable"].as_array().is_some_and(Vec::is_empty));
+    assert!(config["global"].get("enable").is_none());
 }
 
 #[test]
@@ -4190,4 +4162,107 @@ fn test_default_discovery_does_not_include_rs_files() {
         stdout.contains("1 file"),
         "Should process only 1 file, stdout: {stdout}"
     );
+}
+
+#[test]
+fn md001_preserves_exdoc_rendering_roles_when_enabled() {
+    let cases = [
+        (
+            "# Guide\n\n> #### Note {: .error}\n",
+            "# Guide\n\n> #### Note {: .error}\n",
+        ),
+        (
+            "# Guide\n\n> > ### Note\n> > {: .tip}\n",
+            "# Guide\n\n> > ### Note\n> > {: .tip}\n",
+        ),
+        (
+            "# Guide\n\n> #### Other {: .unknown}\n",
+            "# Guide\n\n> ## Other {: .unknown}\n",
+        ),
+        (
+            "# Guide\n\n> Before.\n>\n> #### Late {: .error}\n",
+            "# Guide\n\n> Before.\n>\n> ## Late {: .error}\n",
+        ),
+        (
+            "# Guide\n\n<!-- tabs-open -->\n\n### One\n\n#### Detail\n\n### Two\n\n<!-- tabs-close -->\n",
+            "# Guide\n\n<!-- tabs-open -->\n\n### One\n\n#### Detail\n\n### Two\n\n<!-- tabs-close -->\n",
+        ),
+        (
+            "# Guide\n\n<!-- tabs-open -->\n\n### Ordinary\n",
+            "# Guide\n\n<!-- tabs-open -->\n\n## Ordinary\n",
+        ),
+        (
+            "# Guide\n\n```html\n<!-- tabs-open -->\n```\n\n### Ordinary\n\n<!-- tabs-close -->\n",
+            "# Guide\n\n```html\n<!-- tabs-open -->\n```\n\n## Ordinary\n\n<!-- tabs-close -->\n",
+        ),
+        (
+            "# Guide\n\n> #### Title\n>\n> {: .error}\n",
+            "# Guide\n\n> #### Title\n>\n> {: .error}\n",
+        ),
+        (
+            "# Guide\n\n> #### Title {: class='custom error'}\n",
+            "# Guide\n\n> #### Title {: class='custom error'}\n",
+        ),
+        (
+            "# Guide\n\n> #### Title {: title='some .error text'}\n",
+            "# Guide\n\n> ## Title {: title='some .error text'}\n",
+        ),
+        (
+            "# Guide\n\n> #### Note {: .error}\n\n#### After\n",
+            "# Guide\n\n> #### Note {: .error}\n\n## After\n",
+        ),
+        (
+            "# Guide\n\n<!-- tabs-open -->\n\n### One\n\n<!-- tabs-close -->\n\n#### After\n",
+            "# Guide\n\n<!-- tabs-open -->\n\n### One\n\n<!-- tabs-close -->\n\n## After\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        for input in [source, expected] {
+            cargo_bin_cmd!("rumdl")
+                .args([
+                    "fmt",
+                    "--isolated",
+                    "--enable",
+                    "MD001",
+                    "--config",
+                    "MD001.exdoc-headings=true",
+                    "-",
+                ])
+                .write_stdin(input)
+                .assert()
+                .success()
+                .stdout(expected);
+        }
+    }
+    cargo_bin_cmd!("rumdl")
+        .args(["fmt", "--isolated", "--enable", "MD001", "-"])
+        .write_stdin(cases[0].0)
+        .assert()
+        .success()
+        .stdout("# Guide\n\n> ## Note {: .error}\n");
+}
+
+#[test]
+fn md001_reports_skips_without_converting_ordinary_headings_to_exdoc_widgets() {
+    for source in [
+        "## Context\n\n> ##### Ordinary {: .error}\n",
+        "## Context\n\n<!-- tabs-open -->\n\n##### Deep\n\n<!-- tabs-close -->\n",
+    ] {
+        cargo_bin_cmd!("rumdl")
+            .args([
+                "check",
+                "--isolated",
+                "--enable",
+                "MD001",
+                "--config",
+                "MD001.exdoc-headings=true",
+                "--fix",
+                "-",
+            ])
+            .write_stdin(source)
+            .assert()
+            .code(1)
+            .stdout(source)
+            .stderr(predicate::str::contains("Expected heading level 3"));
+    }
 }

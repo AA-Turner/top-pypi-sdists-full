@@ -966,7 +966,7 @@ class CanvasTotals(BaseModel):
     experiments: int = Field(..., title='Experiments')
     live_runs: int = Field(
         ...,
-        description='Live runs on the board: running and reporting within the live window; a paused run is not counted.',
+        description='Live runs on the board: started and still open, regardless of recent reporting; paused runs are excluded.',
         title='Live Runs',
     )
     project_trees: int = Field(..., title='Project Trees')
@@ -4724,8 +4724,62 @@ class Config(RootModel[list[ConfigItem]]):
     root: list[ConfigItem] = Field(..., max_length=32, title='Config')
 
 
+
+
+class OtherItem(RootModel[str]):
+    root: str = Field(..., max_length=256, min_length=1)
+
+
+class RlItem(RootModel[str]):
+    root: str = Field(..., max_length=256, min_length=1)
+
+
+class SftItem(RootModel[str]):
+    root: str = Field(..., max_length=256, min_length=1)
+
+
+class GalleryKeys(BaseModel):
+    other: list[OtherItem] = Field(..., max_length=64, min_length=1, title='Other')
+    rl: list[RlItem] = Field(..., max_length=64, min_length=1, title='Rl')
+    sft: list[SftItem] = Field(..., max_length=64, min_length=1, title='Sft')
+
+
+class GalleryLens(BaseModel):
+    customer_id: str = Field(..., max_length=256, min_length=1, title='Customer Id')
+    workspace_id: str = Field(..., max_length=64, min_length=1, title='Workspace Id')
+
+
+class GalleryOpeningRequest(BaseModel):
+    keys: GalleryKeys
+    max_wait_ms: int | None = Field(2000, ge=1, le=2000, title='Max Wait Ms')
+    saved_lens: GalleryLens | None = None
+    source_read_contract: Literal['coverage-v1'] = Field(
+        ..., title='Source Read Contract'
+    )
+
+
+class GalleryProject(BaseModel):
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
 class Key1(RootModel[str]):
     root: str = Field(..., max_length=256, min_length=1)
+
+
+class GalleryRunKeys(BaseModel):
+    keys: list[Key1] = Field(..., max_length=64, min_length=1, title='Keys')
+    run_id: UUID = Field(..., title='Run Id')
+
+
+class MaxWaitMs(RootModel[int]):
+    root: int = Field(..., ge=1, le=2000, title='Max Wait Ms')
+
+
+class GallerySeriesRequest(BaseModel):
+    max_wait_ms: MaxWaitMs | None = Field(None, title='Max Wait Ms')
+    runs: list[GalleryRunKeys] = Field(..., max_length=12, min_length=1, title='Runs')
+    source_read_contract: Literal['coverage-v1'] = Field(
+        ..., title='Source Read Contract'
+    )
 
 
 class PaneRunsEntry(BaseModel):
@@ -6820,6 +6874,18 @@ class Note4(RootModel[str]):
     root: str = Field(..., max_length=256, title='Note')
 
 
+class RunChartTitleIn(BaseModel):
+    """
+    A job can name a recorded metric on its own run.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    metric_key: str = Field(..., title='Metric Key')
+    title: str = Field(..., min_length=1, title='Title')
+
+
 class RunCommandAsk(BaseModel):
     """
     `POST /v1/runs/{run}/commands`: ask the run's script for a run kind, with that kind's arguments.
@@ -7012,6 +7078,7 @@ class RunInputsWriteOut(BaseModel):
 
 class RunKeyMetricsOut(BaseModel):
     key_metrics: list[KeyMetric] = Field(..., title='Key Metrics')
+    metric_titles: dict[str, str] | None = Field(None, title='Metric Titles')
     run_id: UUID = Field(..., title='Run Id')
 
 
@@ -10504,12 +10571,12 @@ class CanvasExperiment(BaseModel):
     id: UUID = Field(..., title='Id')
     live_run_count: int | None = Field(
         0,
-        description="The experiment's live runs: running and reporting within the live window; a paused run is not counted.",
+        description="The experiment's live runs: started and still open, regardless of recent reporting; paused runs are excluded.",
         title='Live Run Count',
     )
     live_runs: list[CanvasLiveRun] | None = Field(
         [],
-        description='A bounded sample of those live runs (running and reporting within the live window; a paused run is not counted); `live_run_count` is the full count.',
+        description='A bounded sample of those live runs (started and still open, regardless of recent reporting; paused runs are excluded); `live_run_count` is the full count.',
         title='Live Runs',
         validate_default=True,
     )
@@ -10598,7 +10665,7 @@ class CanvasProject(BaseModel):
     kind: str = Field(..., title='Kind')
     live_run_count: int | None = Field(
         0,
-        description="Every live run under the project, its own and each experiment's, on the board or not: running and reporting within the live window; a paused run is not counted.",
+        description="Every live run under the project, its own and each experiment's, on the board or not: started and still open, regardless of recent reporting; paused runs are excluded.",
         title='Live Run Count',
     )
     name: str = Field(..., title='Name')
@@ -11789,7 +11856,7 @@ class ExperimentInheritedOut(BaseModel):
 class ExperimentNode(BaseModel):
     active_run_count: int | None = Field(
         0,
-        description="The experiment's live runs: running and reporting within the live window; a paused run is not counted.",
+        description="The experiment's live runs: started and still open, regardless of recent reporting; paused runs are excluded.",
         title='Active Run Count',
     )
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -11930,6 +11997,29 @@ class FeedbackIn(BaseModel):
     kind: FeedbackKind
     milestone_id: UUID | None = Field(None, title='Milestone Id')
     other_ids: list[UUID] | None = Field(None, title='Other Ids')
+
+
+class GalleryRun(BaseModel):
+    alive: bool | None = Field(False, title='Alive')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    created_by: str | None = Field(None, title='Created By')
+    current_step: int | None = Field(None, title='Current Step')
+    ended_at: AwareDatetime | None = Field(None, title='Ended At')
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    project_id: UUID = Field(..., title='Project Id')
+    run_type: RunType | None = 'general'
+    slug: str | None = Field(None, title='Slug')
+    started_at: AwareDatetime | None = Field(None, title='Started At')
+    status: RunStatus
+    total_steps: int | None = Field(None, title='Total Steps')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+
+
+class GalleryRunPage(BaseModel):
+    count: int = Field(..., title='Count')
+    next_cursor: str | None = Field(..., title='Next Cursor')
+    rows: list[GalleryRun] = Field(..., title='Rows')
 
 
 class Generation(BaseModel):
@@ -13030,7 +13120,7 @@ class ProjectExperimentListOut(BaseModel):
 class ProjectNode(BaseModel):
     active_run_count: int | None = Field(
         0,
-        description='Every live run in the project, experiment-attached and project-direct (0054): running and reporting within the live window; a paused run is not counted.',
+        description='Every live run in the project, experiment-attached and project-direct (0054): started and still open, regardless of recent reporting; paused runs are excluded.',
         title='Active Run Count',
     )
     code_source_count: int | None = Field(0, title='Code Source Count')
@@ -14273,6 +14363,46 @@ class SeriesQueryResult(BaseModel):
     read_catalog: list[SeriesCatalogReceipt] | None = Field(None, title='Read Catalog')
     series: list[SeriesResult] = Field(..., title='Series')
     truncated: bool | None = Field(False, title='Truncated')
+
+
+class LatestScalarsResult(BaseModel):
+    """
+    Scalar summaries only.
+
+    The comparison grid needs chart settings alongside these, but
+    `ChartSettingsOut` lives in a module that imports THIS one, so the combined
+    shape is `LatestScalarsWithSettings` in `series_router` rather than a
+    circular import here.
+    """
+
+    errors: list[MetricSeriesReadError] | None = Field(None, title='Errors')
+    scalars: list[LatestScalarOut] = Field(..., title='Scalars')
+
+
+class GalleryFirstSeries(BaseModel):
+    catalog: LatestScalarsResult
+    history: SeriesQueryResult | None
+    run_ids: list[UUID] = Field(..., title='Run Ids')
+
+
+class GalleryOpening(BaseModel):
+    completed: GalleryRunPage
+    customer_id: str = Field(..., title='Customer Id')
+    first: GalleryFirstSeries | None = None
+    projects: list[GalleryProject] = Field(..., title='Projects')
+    running: GalleryRunPage
+    scope: UUID | Literal['all'] = Field(..., title='Scope')
+
+
+class GalleryPreload(BaseModel):
+    gallery: GalleryOpening | None
+    me: dict[str, Any] = Field(..., title='Me')
+    saved_lens: GalleryLens | None
+
+
+class GallerySeriesResult(BaseModel):
+    catalog: LatestScalarsResult
+    history: SeriesQueryResult | None
 
 
 class ServiceTokenCreated(BaseModel):

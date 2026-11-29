@@ -15,12 +15,24 @@ from dreamscale_core.pi05_deploy import (
     MAX_HORIZON,
     MAX_HZ,
     MAX_TRAINED_RTC_DELAY,
-    PI05_DEPLOY_SLOTS,
 )
 
 from dreamscale import errors
 from dreamscale.control import ControlPlaneClient
-from dreamscale.deploy_bases import Base, DeployBase, SessionBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    Fact,
+    Rtc,
+    Session,
+    SessionBase,
+    Show,
+    cli,
+    cmd,
+    create_flags,
+)
 from dreamscale.model_names import internal_model
 from dreamscale.policy.deployment import joint_actions, non_joint_run_error
 from dreamscale.policy.pi05_deployment import (
@@ -86,11 +98,8 @@ def pi05_robot_line(checkpoint: dict) -> str:
     )
 
 
-def _describe_pi05(checkpoint: dict) -> list[str]:
-    source = checkpoint.get("source") or {}
-    revision = source.get("resolved_revision") or source.get("revision") or "main"
+def _pi05_facts(checkpoint: dict) -> list[Fact]:
     embodiment = checkpoint.get("embodiment") or {}
-    label = CLI.presets.get(embodiment.get("preset"), "Custom")
     executed, horizon = embodiment.get("executed_actions"), embodiment.get("action_horizon")
     geometry = f"executes {executed} of {horizon} actions" if horizon else (
         f"executes {executed} actions"
@@ -100,46 +109,20 @@ def _describe_pi05(checkpoint: dict) -> list[str]:
         geometry += f" · prompt {embodiment['token_length']} tokens"
     if embodiment.get("state_in_prompt") is not None:
         geometry += ", state in prompt" if embodiment["state_in_prompt"] else ", no state"
-    path = source.get("path")
     fmt = checkpoint.get("source_format")
-    where = f"hf://{source.get('repo')}@{revision}" + (f" · {path}" if path else "")
-    training = checkpoint.get("training") or {}
-    if training.get("run_id"):
-        step = training.get("step")
-        where = f"training run {training['run_id']}" + (
-            f" · step {step:,}" if isinstance(step, int) else ""
-        )
-    elif source.get("kind") == "upload":
-        where = f"local folder (upload {source.get('repo')})" + (f" · {path}" if path else "")
     runs = cmd.non_joint_line(embodiment.get("state_dim"), embodiment.get("action_dim"))
-    lines = [
-        f"{cmd._title(checkpoint)}  (π0.5)",
-        *cmd._id_line(checkpoint),
-        f"  robot:    {label} · state {embodiment.get('state_dim')} → "
-        f"{embodiment.get('action_dim')} actions",
-        f"  cameras:  {cmd._cameras_line(embodiment.get('cameras') or [])}",
-        f"  geometry: {geometry}",
-        f"  rtc:      {_pi05_rtc(checkpoint)}",
-        f"  region:   {cmd.region_line(checkpoint)}",
-        *([f"  runs:     {runs}"] if runs else []),
-        f"  status:   {checkpoint['status']}",
-        f"  source:   {where}" + (f" ({fmt})" if fmt else ""),
-        f"  size:     {cmd._gb(checkpoint.get('size_bytes'))}",
+    facts = [
+        Fact("cameras", "cameras", cmd._cameras_line(embodiment.get("cameras") or [])),
+        Fact("geometry", "geometry", geometry),
+        *([Fact("runs", "runs", runs)] if runs else []),
+        *([Fact("format", "format", fmt)] if fmt else []),
     ]
     validation = checkpoint.get("validation") or {}
     if validation.get("mean_std") is not None:
-        lines.append(
-            f"  validated: matches LeRobot · {validation['mean_std']:.3f} std average "
-            f"difference (limit {validation.get('limit_std', 0.05):g})"
-        )
-    if cmd.autoscaling(checkpoint):
-        lines.append(f"  robots:   {cmd.robots_line(checkpoint)} (scales automatically)")
-    if checkpoint.get("keep_warm") is not None:
-        lines.append(f"  warm:     {cmd.keep_warm_line(checkpoint)}")
-    error = checkpoint.get("error")
-    if error:
-        lines += [f"  error:    {error['code']}: {error['message']}", f"  fix:      {error['fix']}"]
-    return lines
+        facts.append(Fact(
+            "validated", "validated", f"matches LeRobot · {validation['mean_std']:.3f} std "
+            f"average difference (limit {validation.get('limit_std', 0.05):g})"))
+    return facts
 
 
 def is_pi05_inspect(found: dict) -> bool:
@@ -211,23 +194,6 @@ _PI05_GEOMETRY = (
 
 
 _PI05_DEFAULTS = {"action_horizon": 50, "token_length": 200, "state_in_prompt": True}
-
-
-def parse_pi05_cameras(values: list[str] | None) -> list[dict] | None:
-    """`--camera key=slot` (repeatable, in the order the robot sends them)."""
-    if not values:
-        return None
-    cameras = []
-    for value in values:
-        key, sep, slot = value.partition("=")
-        key, slot = key.strip(), slot.strip()
-        if not sep or not key or slot not in PI05_DEPLOY_SLOTS:
-            raise ValueError(
-                f"--camera takes key=slot with slot {', '.join(PI05_DEPLOY_SLOTS)} "
-                f"(e.g. wrist_cam=left_wrist), got {value!r}"
-            )
-        cameras.append({"key": key, "slot": slot})
-    return cameras
 
 
 def _preset_template(preset: str, server_preset: dict | None) -> dict:
@@ -599,44 +565,37 @@ async def inspect(client, repo: str, revision: str | None, token: str | None, ba
 def create(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
            rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
            region_fallback=None) -> None:
-    """`deployments create --base pi0.5` (or with no --base): the flags only Isaac 0.5 takes,
-    and the units bases' (--rtc-prefix, --steps, --joint-unit), are refused by name."""
-    for flag, value in (("--rtc-prefix", rtc_prefix), ("--steps", steps),
-                        ("--joint-unit", joint_unit)):
-        if value is not None:
-            raise cli.typer.BadParameter(f"{flag} doesn't apply to {BASE.label} deployments.",
-                                         param_hint=f"'{flag}'")
+    """`deployments create --base pi0.5` (or with no --base): its robot flags are its create
+    fields' (create_flags), and --rtc-prefix is refused by name."""
+    if rtc_prefix is not None:
+        raise cli.typer.BadParameter(f"--rtc-prefix doesn't apply to {BASE.label} deployments.",
+                                     param_hint="'--rtc-prefix'")
     if keep_warm is not None and keep_warm not in cmd.KEEP_WARM_VALUES:
         raise cli.typer.BadParameter(
             f"use one of {', '.join(cmd.KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
         )
-    for field in cli._ISAAC_ONLY:
-        if given[field] is not None:
-            raise cli.typer.BadParameter(
-                f"{cli._flag(field)} applies to Isaac 0.5 deployments only.")
-    for field in cli._NO_BASE:
-        if given[field] is not None:
-            raise cli.typer.BadParameter(
-                f"{cli._flag(field)} doesn't apply to {BASE.label} deployments.")
+    robot = create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz,
+                                    executed=executed, steps=steps, joint_unit=joint_unit)
     try:
         region = cmd.parse_region(region)
-        if preset is not None and preset not in (*PI05_PRESET_CHOICES, "custom"):
+        if robot.get("preset") not in (None, *PI05_PRESET_CHOICES, "custom"):
             raise ValueError(f"--preset is one of {', '.join(PI05_PRESET_CHOICES)} for π0.5")
-        options = dict(
-            cameras=parse_pi05_cameras(camera), delta_mask=cmd.parse_delta_mask(
-                given["delta_mask"]),
-            rtc=cmd.parse_rtc(rtc),
-        )
+        rtc = cmd.parse_rtc(rtc)
     except ValueError as error:
         raise cli.typer.BadParameter(str(error)) from None
+    # `--delta-mask none` writes null: the detected mask is dropped, not replaced.
+    delta_mask = robot.get("delta_action_mask")
+    if delta_mask is None and "delta_action_mask" in robot:
+        delta_mask = cmd.CLEAR
     result: dict = {}
     cli._run(
         lambda **kwargs: result.update(run_add_pi05(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, preset=preset, path=path,
-        hz=hz, horizon=given["horizon"], executed=executed, token_length=given["token_length"],
-        state_in_prompt=False if given["no_state_in_prompt"] else None,
-        rtc_max_delay=given["rtc_max_delay"], region=region,
-        wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback, **options,
+        repo=repo, revision=revision, name=name, hf_token=hf_token, preset=robot.get("preset"),
+        path=path, cameras=robot.get("cameras"), hz=robot.get("action_hz"),
+        horizon=robot.get("action_horizon"), executed=robot.get("executed_actions"),
+        token_length=robot.get("token_length"), state_in_prompt=robot.get("state_in_prompt"),
+        delta_mask=delta_mask, rtc=rtc, rtc_max_delay=given.get("rtc_max_delay"), region=region,
+        wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
     )
     if result.get("status") == "failed":
         raise cli.typer.Exit(code=1)
@@ -664,10 +623,6 @@ def robot_line(checkpoint: dict) -> str:
     return pi05_robot_line(checkpoint)
 
 
-def describe(checkpoint: dict) -> list[str]:
-    return _describe_pi05(checkpoint)
-
-
 def runner(embodiment, checkpoint_id, row, model):
     return _pi05_runner_model(embodiment, checkpoint_id, row, model)
 
@@ -678,17 +633,22 @@ def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> 
 
 BASE = DeployBase(
     family="pi05", name=NAME, label="π0.5", cli=CLI, aliases=("pi05",), listed_as=NAME,
-    robot_line=robot_line, describe=describe, shows_rtc=True, runner=runner, set_rtc=set_rtc,
-    found_lines=pi05_inspect_lines, create=create, run_command=run_command, default=True,
-    claims_rows=True, row_steps=row_steps, inspect=inspect,
-    preview_contract=PREVIEW_CONTRACT,
-    session=SessionBase(
-        "dreamscale.policy.pi05_deployment:SessionDeployment",
-        "dreamscale.policy.pi05_deployment:runtime_contract",
-        "dreamscale.policy.pi05_deployment:control_hz",
+    default=True,
+    create=Create(command=create),
+    show=Show(robot_line=robot_line, facts=_pi05_facts, describe_rtc=_pi05_rtc, lists_rtc=True,
+              row_steps=row_steps),
+    detect=Detect(found_lines=pi05_inspect_lines, inspect=inspect, claims_rows=True),
+    rtc=Rtc(set=set_rtc),
+    session=Session(
+        hooks=SessionBase(
+            "dreamscale.policy.pi05_deployment:SessionDeployment",
+            "dreamscale.policy.pi05_deployment:runtime_contract",
+            "dreamscale.policy.pi05_deployment:control_hz",
+        ),
+        preview_contract=PREVIEW_CONTRACT, unavailable="pi05_deployments_unavailable",
+        robot_presets=PRESET_LAYOUTS, runner=runner, run_command=run_command,
+        # Fine-tunes on a LeRobot recording of these rigs (their cameras keep the recording's
+        # names).
+        robots=("ur", "xarm7", "openarm"),
     ),
-    unavailable="pi05_deployments_unavailable", robot_presets=PRESET_LAYOUTS,
-    # Fine-tunes on a LeRobot recording of these rigs (their cameras keep the recording's
-    # names).
-    robots=("ur", "xarm7", "openarm"),
 )

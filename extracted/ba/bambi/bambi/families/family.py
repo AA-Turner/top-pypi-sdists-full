@@ -92,10 +92,10 @@ class Family:
 
         Returns
         -------
-        set
-            Names of auxiliary parameters in the family
+        list of str
+            Names of auxiliary parameters in the likelihood's declared order
         """
-        return set(self.likelihood.params) - {self.likelihood.parent}
+        return [p for p in self.likelihood.params if p != self.likelihood.parent]
 
     def check_string_link(self, link_name, param_name):
         # When you instantiate Family directly
@@ -122,7 +122,7 @@ class Family:
         priors = {k: v for k, v in priors.items() if k in self.auxiliary_parameters}
         self.default_priors.update(priors)
 
-    def posterior_predictive(self, model, posterior, random_seed, **kwargs):
+    def posterior_predictive(self, model, posterior, random_seed=None, **kwargs):
         """Get draws from the posterior predictive distribution
 
         This function works for almost all the families. It grabs the draws for the parameters
@@ -161,7 +161,8 @@ class Family:
             lower = lower if lower != -np.inf else None
             upper = upper if upper != np.inf else None
             output_array = pm.draw(
-                pm.Truncated.dist(response_dist.dist(**kwargs), lower=lower, upper=upper)
+                pm.Truncated.dist(response_dist.dist(**kwargs), lower=lower, upper=upper),
+                random_seed=random_seed,
             )
         else:
             output_array = pm.draw(response_dist.dist(**kwargs), random_seed=random_seed)

@@ -76,6 +76,7 @@ class TestAccess(BaseTestCase):
             fleet_time=timezone.now(),
             fleet_doctrine="Ships",
             aar_link="",
+            debrief_link="",
             srp_code=get_random_string(length=16),
             creator=cls.user_with_create_srp,
         )
@@ -267,6 +268,8 @@ class TestAccess(BaseTestCase):
         """
 
         # given
+        self.defaul_srp_link.creator = self.user_with_manage_srp
+        self.defaul_srp_link.save(update_fields=["creator"])
         self.client.force_login(user=self.user_with_manage_srp)
 
         # when

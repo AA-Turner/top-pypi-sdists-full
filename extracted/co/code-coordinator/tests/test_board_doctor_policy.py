@@ -25,15 +25,20 @@ from coord.board_doctor import (
     CAUSE_MERGE_PENDING_STUCK,
     CAUSE_SMOKE_NO_VERDICT,
     CAUSE_STRANDED_PREREQ,
+    CAUSE_TEST_FAILED,
+    CAUSE_TEST_FAILED_AT_CEILING,
     CONVERGENCE_LIMIT,
     MERGE_PENDING_STALE_AFTER_SECONDS,
     TIER_ALERT,
     TIER_AUTO,
+    TRIAGE_BUCKET_EVIDENCE_PREFIX,
     StuckRow,
     _confirm_merge_pending_stuck,
     _reclassify_after_prereqs_landed,
     _reclassify_blocked_on_prereq,
+    _reclassify_no_pr_in_flight,
     _reclassify_stale_latch,
+    _reclassify_test_failed,
     after_prereqs_landed_for_entry,
     blocked_on_prereq_dep_for_entry,
     merge_queue_rows,
@@ -56,6 +61,7 @@ from coord.board_doctor_policy import (
     _requeue_after_prereqs_landed,
     _requeue_ceiling_blocked_mergeable,
     _requeue_never_dispatched,
+    _row_triage_bucket,
     dismiss_resolved_escalation,
     escalation_alert_dispatcher,
     make_investigate_capacity_check,
@@ -63,7 +69,14 @@ from coord.board_doctor_policy import (
     write_drive_escalation,
 )
 from coord.config import Config
-from coord.drive_queue import parse_key
+from coord.drive_queue import (
+    Blocked,
+    Reconcile,
+    TickPlan,
+    branch_specific_test_failures,
+    ceiling_block_failure_edges,
+    parse_key,
+)
 from coord.models import Assignment, Board, Machine, Repo
 
 _IN_FLIGHT_DETAIL = (
@@ -228,6 +241,12 @@ class TestPolicyTierOf:
             queue_diagnose.CAUSE_GATE_BLOCKED,
             queue_diagnose.CAUSE_AGENT_UNREACHABLE,
             queue_diagnose.CAUSE_UNKNOWN,
+            # A row whose failing Test leg's own evidence names a real,
+            # branch-specific failure — see
+            # `coord.board_doctor._reclassify_test_failed`.
+            CAUSE_TEST_FAILED,
+            # The same evidence, but also at the #2972 fix-round ceiling.
+            CAUSE_TEST_FAILED_AT_CEILING,
         }
         for cause in INVESTIGATE_CAUSES:
             assert policy_tier_of(cause) == TIER_AUTO
@@ -4767,3 +4786,1024 @@ class TestSweepMarkDoneThenTickWritesMergedPartial:
 
         reconcile = next(r for r in plan.reconciles if r.key == "acme/widgets#81")
         assert reconcile.updates["state"] == STATE_MERGED_PARTIAL
+
+
+class TestBranchSpecificTestFailures:
+    """#4210's pure subtraction primitive — the "subtract, not mask" half
+    of the baseline-red fix, shared by `coord.board_doctor.
+    _reclassify_test_failed` and any future caller (#2096).
+    """
+
+    def test_subtracts_the_shared_failure(self) -> None:
+        assert branch_specific_test_failures(
+            ("tests/test_a.py::test_x", "tests/test_b.py::test_y"),
+            ("tests/test_a.py::test_x",),
+        ) == ("tests/test_b.py::test_y",)
+
+    def test_empty_when_every_own_failure_is_also_on_the_base(self) -> None:
+        assert branch_specific_test_failures(
+            ("tests/test_a.py::test_x",), ("tests/test_a.py::test_x",),
+        ) == ()
+
+    def test_empty_for_no_own_failures(self) -> None:
+        assert branch_specific_test_failures((), ("tests/test_a.py::test_x",)) == ()
+
+    def test_everything_kept_when_base_has_no_failures(self) -> None:
+        assert branch_specific_test_failures(
+            ("tests/test_a.py::test_x",), (),
+        ) == ("tests/test_a.py::test_x",)
+
+    def test_order_preserving_and_deduplicated(self) -> None:
+        assert branch_specific_test_failures(
+            ("t2", "t1", "t2", "t3"), ("t3",),
+        ) == ("t2", "t1")
+
+
+class TestCeilingBlockFailureEdges:
+    """#4210's pure read of the FAILURE EDGE: which rows a tick itself
+    just blocked on the #2972 fix-round ceiling, i.e. which rows the
+    same-tick board-doctor pass (`coord.board_doctor.
+    run_test_failure_edge_sweep`) is allowed to look at this tick.
+    """
+
+    def _ceiling(self, key: str) -> Blocked:
+        return Blocked(
+            key=key,
+            reason=(
+                "fix-round ceiling reached across relaunches (#2972): 3 work "
+                "leg(s) already run against this row's own budget of 3"
+            ),
+        )
+
+    def test_picks_only_the_ceiling_blocks(self) -> None:
+        plan = TickPlan(
+            blocked=(
+                self._ceiling("acme/widgets#40"),
+                Blocked(key="acme/widgets#41", reason="dead end (#2019)"),
+                Blocked(
+                    key="acme/widgets#42",
+                    reason="pre-dispatch guard refused (#1844)",
+                ),
+                Blocked(key="acme/widgets#43", reason="attempts 3/3 exhausted"),
+            ),
+        )
+
+        assert ceiling_block_failure_edges(plan) == (("acme/widgets", 40),)
+
+    def test_empty_when_this_tick_blocked_nothing(self) -> None:
+        assert ceiling_block_failure_edges(TickPlan()) == ()
+
+    def test_a_row_already_blocked_before_this_tick_is_not_a_candidate(self) -> None:
+        """``plan.blocked`` is only what THIS tick moves into ``blocked``.
+        A row carrying the same ceiling reason that is merely still sitting
+        there arrives as a `Reconcile`, never a `Blocked` — so it is not
+        re-offered to the edge pass on every subsequent tick.
+        """
+        plan = TickPlan(
+            reconciles=(
+                Reconcile(
+                    "acme/widgets#40",
+                    "exhausted",
+                    "fix-round ceiling reached across relaunches (#2972): ...",
+                ),
+            ),
+        )
+
+        assert ceiling_block_failure_edges(plan) == ()
+
+    def test_order_preserving_and_deduplicated(self) -> None:
+        plan = TickPlan(
+            blocked=(
+                self._ceiling("acme/widgets#41"),
+                self._ceiling("acme/widgets#40"),
+                self._ceiling("acme/widgets#41"),
+            ),
+        )
+
+        assert ceiling_block_failure_edges(plan) == (
+            ("acme/widgets", 41), ("acme/widgets", 40),
+        )
+
+    def test_an_unparseable_key_is_skipped(self) -> None:
+        plan = TickPlan(blocked=(self._ceiling("not-a-key"),))
+
+        assert ceiling_block_failure_edges(plan) == ()
+
+
+class TestReclassifyTestFailed:
+    """#4210: classify a row from its failing Test leg's own evidence,
+    never the generic live-check/next-action wording — the #4202
+    incident's own shape.
+    """
+
+    def _row(self, **kw) -> StuckRow:
+        base = dict(
+            queue="drive-queue", key="acme/widgets#40", state="blocked",
+            cause=queue_diagnose.CAUSE_CI_PENDING, confidence=queue_diagnose.CONFIDENCE_MEDIUM,
+            evidence=(), fresh=True, suppressed=False,
+        )
+        base.update(kw)
+        return StuckRow(**base)
+
+    def test_leaves_a_row_with_no_evidence_entirely_unchanged(self) -> None:
+        row = self._row()
+        reclassified = _reclassify_test_failed([row], failing_tests_by_key={})
+        assert reclassified[0] == row
+
+    def test_leaves_a_row_fully_explained_by_the_base_unchanged(self) -> None:
+        # Acceptance case 2: the same failing test also fails on the base
+        # — nothing here is the branch's own doing, so the existing
+        # baseline-red fold must still be free to suppress it.
+        row = self._row()
+        reclassified = _reclassify_test_failed(
+            [row],
+            failing_tests_by_key={"acme/widgets#40": ("tests/test_a.py::test_thin_client",)},
+            base_failing_tests_by_repo={
+                "acme/widgets": ("tests/test_a.py::test_thin_client",),
+            },
+        )
+        assert reclassified[0].cause == queue_diagnose.CAUSE_CI_PENDING
+        assert reclassified[0].suppressed is False
+
+    def test_classifies_test_failed_at_ceiling_when_branch_specific_and_at_ceiling(
+        self, monkeypatch,
+    ) -> None:
+        # Acceptance case 1 (the #4202 replay): one failing test is NOT
+        # also failing on the base, and the row's own drive-queue entry
+        # has already exhausted the #2972 ceiling.
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: True,
+        )
+        row = self._row(suppressed=True)
+
+        reclassified = _reclassify_test_failed(
+            [row],
+            failing_tests_by_key={
+                "acme/widgets#40": ("tests/test_thin_client_board_audit",),
+            },
+            base_failing_tests_by_repo={"acme/widgets": ("tests/test_populated_home",)},
+            triage_bucket_by_key={"acme/widgets#40": "mechanical"},
+        )
+
+        result = reclassified[0]
+        assert result.cause == CAUSE_TEST_FAILED_AT_CEILING
+        # #4210: "subtract, not mask" — a genuinely branch-specific
+        # failure is never withdrawn, even if it arrived already
+        # suppressed from an earlier pass.
+        assert result.suppressed is False
+        assert result.fresh is True
+        assert "failing_test=tests/test_thin_client_board_audit" in result.evidence
+        assert f"{TRIAGE_BUCKET_EVIDENCE_PREFIX}mechanical" in result.evidence
+
+    def test_classifies_plain_test_failed_when_not_at_the_ceiling(
+        self, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: False,
+        )
+        row = self._row()
+
+        reclassified = _reclassify_test_failed(
+            [row],
+            failing_tests_by_key={"acme/widgets#40": ("tests/test_x.py::test_y",)},
+        )
+
+        assert reclassified[0].cause == CAUSE_TEST_FAILED
+
+    def test_never_overwrites_a_row_with_no_parseable_key(self, monkeypatch) -> None:
+        row = self._row(key="not-a-valid-key")
+
+        reclassified = _reclassify_test_failed(
+            [row], failing_tests_by_key={"not-a-valid-key": ("tests/test_x.py::test_y",)},
+        )
+
+        assert reclassified[0].cause == queue_diagnose.CAUSE_CI_PENDING
+
+
+class TestFixitRebudgetEnvironmentalTestFailedAtCeiling:
+    """#4210: the triage-bucket-keyed admission path, independent of
+    :data:`_FIXIT_REBUDGET_ENVIRONMENTAL_CAUSES`/``confidence``.
+    """
+
+    def _row(self, bucket: str | None, **kw) -> StuckRow:
+        evidence = ("failing_test=tests/test_x.py::test_y",)
+        if bucket is not None:
+            evidence = (*evidence, f"{TRIAGE_BUCKET_EVIDENCE_PREFIX}{bucket}")
+        base = dict(
+            queue="drive-queue", key="acme/widgets#40", state="blocked",
+            cause=CAUSE_TEST_FAILED_AT_CEILING, confidence=queue_diagnose.CONFIDENCE_NONE,
+            evidence=evidence, fresh=True,
+        )
+        base.update(kw)
+        return StuckRow(**base)
+
+    def test_mechanical_bucket_is_environmental(self) -> None:
+        assert _fixit_rebudget_environmental(self._row("mechanical")) is True
+
+    def test_substantive_bucket_is_flailing(self) -> None:
+        assert _fixit_rebudget_environmental(self._row("substantive")) is False
+
+    def test_no_bucket_at_all_is_flailing(self) -> None:
+        assert _fixit_rebudget_environmental(self._row(None)) is False
+
+    def test_a_stale_row_never_reads_as_environmental_even_mechanical(self) -> None:
+        assert _fixit_rebudget_environmental(self._row("mechanical", fresh=False)) is False
+
+    def test_row_triage_bucket_reads_the_marker_back(self) -> None:
+        row = self._row("mechanical")
+        assert _row_triage_bucket(row) == "mechanical"
+
+    def test_row_triage_bucket_is_none_when_absent(self) -> None:
+        row = self._row(None)
+        assert _row_triage_bucket(row) is None
+
+
+class TestInvestigateTestFailedAtCeiling:
+    """#4210 end-to-end (within `_investigate`'s own existing wiring): a
+    row this sweep reclassified to `CAUSE_TEST_FAILED_AT_CEILING` reaches
+    exactly the SAME ceiling-bypass/alert-fallback branches every other
+    investigate-eligible cause does — one more confirmation that
+    `_reclassify_test_failed` producing the right cause is sufficient; no
+    bespoke dispatch path was added for it (#2096).
+    """
+
+    def _mechanical_row(self) -> StuckRow:
+        reclassified = _reclassify_test_failed(
+            [
+                StuckRow(
+                    queue="drive-queue", key="acme/widgets#40", state="blocked",
+                    cause=queue_diagnose.CAUSE_CI_PENDING,
+                    confidence=queue_diagnose.CONFIDENCE_MEDIUM,
+                    evidence=(), fresh=True, suppressed=True,
+                )
+            ],
+            failing_tests_by_key={
+                "acme/widgets#40": ("tests/test_thin_client_board_audit",),
+            },
+            base_failing_tests_by_repo={"acme/widgets": ("tests/test_populated_home",)},
+            triage_bucket_by_key={"acme/widgets#40": "mechanical"},
+        )
+        return reclassified[0]
+
+    def test_replay_of_4202_dispatches_one_investigate_leg_at_the_ceiling(
+        self, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: True,
+        )
+        monkeypatch.setattr(common, "resolve_and_load_config", lambda path, **k: object())
+        monkeypatch.setattr(board_doctor_policy, "_investigate_tier_enabled", lambda *a, **k: True)
+        monkeypatch.setattr(state, "build_board", lambda: object())
+        dispatched: list[str] = []
+
+        def fake_dispatch(*a, **k):
+            dispatched.append("leg")
+            return {
+                "dispatched": True, "assignment_id": "asn-1", "machine": "mac1",
+                "detail": "dispatched",
+            }
+
+        monkeypatch.setattr(board_doctor_policy, "dispatch_sweep_action", fake_dispatch)
+
+        row = self._mechanical_row()
+        assert row.cause == CAUSE_TEST_FAILED_AT_CEILING
+        assert row.suppressed is False
+
+        assert _investigate(row) is True
+        assert dispatched == ["leg"]
+        assert state.list_drive_escalations() == []
+
+    def test_substantive_verdict_escalates_once_with_no_leg(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: True,
+        )
+        monkeypatch.setattr(
+            common, "resolve_and_load_config", lambda *a, **k: Config(repos=[], machines=[]),
+        )
+
+        def dispatch_must_not_be_called(*args, **kwargs):
+            raise AssertionError(
+                "dispatch_sweep_action must not run for a substantive "
+                "test-failed-at-ceiling row"
+            )
+
+        monkeypatch.setattr(
+            board_doctor_policy, "dispatch_sweep_action", dispatch_must_not_be_called
+        )
+
+        reclassified = _reclassify_test_failed(
+            [
+                StuckRow(
+                    queue="drive-queue", key="acme/widgets#40", state="blocked",
+                    cause=queue_diagnose.CAUSE_CI_PENDING,
+                    confidence=queue_diagnose.CONFIDENCE_MEDIUM,
+                    evidence=(), fresh=True, suppressed=True,
+                )
+            ],
+            failing_tests_by_key={
+                "acme/widgets#40": ("tests/test_thin_client_board_audit",),
+            },
+            base_failing_tests_by_repo={"acme/widgets": ("tests/test_populated_home",)},
+            triage_bucket_by_key={"acme/widgets#40": "substantive"},
+        )
+        row = reclassified[0]
+        assert row.cause == CAUSE_TEST_FAILED_AT_CEILING
+
+        assert _investigate(row) is False
+        escalation = state.get_drive_escalation("acme/widgets", 40)
+        assert escalation is not None
+        assert escalation["stage"] == "board-doctor:drive-queue"
+
+
+class TestNeedsDecompositionReplayEscapedThreeChildVerdict:
+    """#4215 item 3 ("auto-split no-ops on a valid verdict"): replays the
+    exact shape #4211's live incident reported -- a terminal decomposition-
+    followup leg (``47e87b6dae54`` in that incident) whose own final
+    message is a valid ``SIZE_TRIAGE_VERDICT: split`` / three ``## Child
+    N:`` blocks / ``END_SIZE_TRIAGE`` verdict, fetched as the RAW
+    ``claude -p --output-format stream-json`` log (so the verdict's own
+    line breaks are a literal two-character ``\\n`` in *that* text, not a
+    real newline) through
+    :func:`coord.board_doctor_policy._consume_decomposition_leg`'s
+    production entry point (``AUTO_DISPATCHERS[CAUSE_NEEDS_DECOMPOSITION]``).
+
+    ``final_message_from_log_text`` already decodes this shape correctly
+    before ever handing the text to ``consume_split_verdict`` -- this is a
+    same-shape regression guard in THIS module's own test file rather than
+    relying solely on ``tests/test_board_doctor.py``'s existing coverage of
+    that decode step, since a future change to either file must not
+    silently reopen the gap for the other. The escaped-log hypothesis the
+    issue asked to verify is therefore NOT what produced the incident's
+    two ``auto-dispatch-noop`` lines; what did is replayed verbatim by
+    ``TestNeedsDecompositionGateRejectedVerdictIsWhyTheSweepNoOpped``
+    below, off ``47e87b6dae54``'s own recorded verdict.
+    """
+
+    REPO = "widgets"
+    ISSUE = 4211
+
+    @staticmethod
+    def _config() -> Config:
+        config = Config(
+            repos=[Repo(name="widgets", github="acme/widgets")],
+            machines=[
+                Machine(
+                    name="dell64", host="dell64.tail", repos=["widgets"],
+                    repo_paths={"widgets": "/home/dell64/widgets"},
+                ),
+            ],
+        )
+        config.decomposition.auto_split.enabled = True
+        return config
+
+    def _row(self) -> StuckRow:
+        from coord.models import NEEDS_DECOMPOSITION_MARKER
+
+        return StuckRow(
+            queue="drive-queue",
+            key=f"{self.REPO}#{self.ISSUE}",
+            state="parked",
+            cause=queue_diagnose.CAUSE_NEEDS_DECOMPOSITION,
+            confidence="high",
+            evidence=(f"last_reason: {NEEDS_DECOMPOSITION_MARKER} ...",),
+        )
+
+    def test_three_child_verdict_in_a_raw_stream_json_log_still_files(
+        self, monkeypatch,
+    ) -> None:
+        import json as _json
+
+        from coord.decomposition_chat import board_doctor_decomposition_review_target_for
+
+        config = self._config()
+        monkeypatch.setattr(common, "resolve_and_load_config", lambda *a, **k: config)
+
+        final_message = (
+            "SIZE_TRIAGE_VERDICT: split\n"
+            "## Child 1: API surface\n"
+            "Do the API half.\n\n"
+            "## Files\n"
+            "- coord/api_part.py\n\n"
+            "## Child 2: CLI wiring\n"
+            "Do the CLI half.\n\n"
+            "## Files\n"
+            "- coord/cli_part.py\n\n"
+            "## Child 3: Docs\n"
+            "Write the docs.\n\n"
+            "## Files\n"
+            "- docs/part.md\n\n"
+            "END_SIZE_TRIAGE\n"
+        )
+        # A genuine stream-json log: each line is its own JSON event, so
+        # the verdict's newlines round-trip as a literal `\n` substring in
+        # `raw_log` itself -- exactly the shape the incident reported.
+        raw_log = "\n".join(
+            _json.dumps(e)
+            for e in [
+                {
+                    "type": "assistant",
+                    "message": {"content": [{"type": "text", "text": "thinking..."}]},
+                },
+                {"type": "result", "result": final_message},
+            ]
+        )
+        assert "\\n" in raw_log  # the escaped shape this test guards against
+
+        board = Board(
+            active=[],
+            completed=[
+                Assignment(
+                    machine_name="dell64", repo_name=self.REPO, issue_number=self.ISSUE,
+                    issue_title="[size-triage] A giant issue", status="done",
+                    review_target=board_doctor_decomposition_review_target_for(self.ISSUE),
+                    assignment_id="47e87b6dae54", dispatched_at=1.0,
+                ),
+            ],
+        )
+        monkeypatch.setattr("coord.state.build_board", lambda: board)
+        monkeypatch.setattr(
+            "coord.notify._fetch_raw_log_text_by_id", lambda *a, **k: raw_log
+        )
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue",
+            lambda *a, **k: {"state": "OPEN", "title": "A giant issue"},
+        )
+        monkeypatch.setattr("coord.github_ops.get_open_issues", lambda *a, **k: [])
+
+        consumed: list[str] = []
+
+        def fake_consume_split_verdict(raw_response, **kwargs):
+            consumed.append(raw_response)
+            return 9000
+
+        monkeypatch.setattr(
+            "coord.decomposition_chat.consume_split_verdict", fake_consume_split_verdict,
+        )
+
+        result = AUTO_DISPATCHERS[queue_diagnose.CAUSE_NEEDS_DECOMPOSITION](self._row())
+
+        assert result is True
+        assert len(consumed) == 1
+        # The decoded verdict text -- real newlines, all three children --
+        # reached the filer, not the raw escaped stream-json log.
+        assert consumed[0] == final_message
+        assert "\\n" not in consumed[0]
+        assert consumed[0].count("## Child") == 3
+        assert state.list_drive_escalations() == []
+
+
+class TestNeedsDecompositionGateRejectedVerdictIsWhyTheSweepNoOpped:
+    """#4215 item 3, root-caused: the verdict assignment ``47e87b6dae54``
+    actually produced for claude-coordinator#4211 is replayed VERBATIM
+    below (:data:`VERDICT`, copied from that leg's own recorded
+    ``stream-json`` log) through the whole production chain --
+    ``final_message_from_log_text`` -> ``parse_size_triage_response`` ->
+    ``coord.preflight_size.verify_split_proposal`` -- with nothing in that
+    chain faked.
+
+    It decodes and parses cleanly into three children, and
+    ``verify_split_proposal`` then REFUSES it: Child 2's scope prose says
+    "depends on Child 1 landing first" while declaring no ``After: Child
+    1`` line, which is a prose-only dependency (that gate's check 3,
+    #4064). ``consume_split_verdict`` turns the refusal into
+    ``SizeTriageError``, so ``_consume_decomposition_leg`` returns
+    ``False`` and `sweep` records ``action="auto-dispatch-noop"`` -- the
+    exact line the live sweeps logged, for a verdict that is *syntactically*
+    a valid three-child split and semantically not a fileable one. The
+    reason can never change by itself (a terminal leg's log is immutable),
+    which is why two sweeps in a row produced the identical no-op.
+
+    The production behaviour this locks in is that the gate's own reason
+    text -- which names the offending child and the one-line edit that
+    would make the split fileable -- reaches the row's escalation, instead
+    of only the sweep process's stderr.
+    """
+
+    REPO = "widgets"
+    ISSUE = 4211
+
+    #: ``47e87b6dae54``'s verdict, verbatim: a `split` verdict, three
+    #: children, each with a `## Files` scope, and Child 2 naming its
+    #: dependency on Child 1 in prose only.
+    VERDICT = (
+        'SIZE_TRIAGE_VERDICT: split\n'
+        '## Child 1: Intervention record per drive-queue row (`coord drive-queue note`)\n'
+        'Add a persisted, timestamped intervention record (by/did/next/sha) on a '
+        'drive-queue row. New `coord drive-queue note <repo> <N> --by --did --next '
+        "[--sha]` CLI command writes it; the row's displayed reason becomes `held: "
+        "<who> — <did>; next: <next>` in `drive-queue list`, the board API, and "
+        "dependents' reasons (`waiting on #N (held by <who>)` instead of \"will "
+        'never satisfy"). A record goes stale after a configurable window (default '
+        '6h) and renders as stale.\n'
+        '\n'
+        '## Files\n'
+        '- coord/state.py\n'
+        '- coord/commands/drive_queue.py\n'
+        '- coord/drive_queue.py\n'
+        '- coord/serve_app.py\n'
+        '- tests/test_drive_queue_intervention.py\n'
+        '\n'
+        '## Child 2: Detect out-of-band rescue pushes and auto-resume with missing '
+        'gates only\n'
+        "When a blocked/held row's branch head moves to a commit no coord leg "
+        'pushed, automatically record `held: out-of-band push <sha>` (reusing Child '
+        "1's record storage — depends on Child 1 landing first). Separately, when "
+        "such a row's PR goes CI-green on a head newer than the last coord push, "
+        'the tick dispatches only the missing pipeline gates (Test, then review) on '
+        'the existing branch — no new Work leg, no fix-round spend, no remove+add; '
+        'a red result afterward returns to blocked with the record kept. These two '
+        "are combined because the issue's own replay acceptance test (#4202 shape) "
+        'exercises detection and resume together as one flow.\n'
+        '\n'
+        '## Files\n'
+        '- coord/reconcile.py\n'
+        '- coord/drive_queue.py\n'
+        '- coord/state.py\n'
+        '- coord/serve_app.py\n'
+        '- tests/test_drive_queue_rescue_resume.py\n'
+        '\n'
+        '## Child 3: Settle stale `merged-partial` rows when their issue closes\n'
+        'Extend the existing live self-heal recheck loop '
+        "(`drive_queue.py`'s `STATE_PARKED/STATE_BLOCKED/STATE_FAILED` sweep) to "
+        'also cover `STATE_MERGED_PARTIAL`: when such a '
+        "row's issue closes (via follow-through filing the remainder, or by hand), "
+        'move the row to `done` with the closing reason, and have dependents '
+        'resolve it as landed. An open `merged-partial` row whose issue '
+        'follow-through declined to split keeps showing that reason instead of the '
+        "stale merge line. This is independent of Child 1/2's intervention-record "
+        'infrastructure.\n'
+        '\n'
+        '## Files\n'
+        '- coord/drive_queue.py\n'
+        '- coord/reconcile.py\n'
+        '- tests/test_drive_queue_merged_partial_settle.py\n'
+        'END_SIZE_TRIAGE\n'
+    )
+
+    @staticmethod
+    def _config() -> Config:
+        config = Config(
+            repos=[Repo(name="widgets", github="acme/widgets")],
+            machines=[
+                Machine(
+                    name="dell64", host="dell64.tail", repos=["widgets"],
+                    repo_paths={"widgets": "/home/dell64/widgets"},
+                ),
+            ],
+        )
+        config.decomposition.auto_split.enabled = True
+        return config
+
+    def _row(self) -> StuckRow:
+        from coord.models import NEEDS_DECOMPOSITION_MARKER
+
+        return StuckRow(
+            queue="drive-queue",
+            key=f"{self.REPO}#{self.ISSUE}",
+            state="parked",
+            cause=queue_diagnose.CAUSE_NEEDS_DECOMPOSITION,
+            confidence="high",
+            evidence=(f"last_reason: {NEEDS_DECOMPOSITION_MARKER} ...",),
+        )
+
+    def _arrange(self, monkeypatch) -> list[str]:
+        """Wire the live-incident board/log/GitHub reads and return the
+        list every attempted ``create_issue`` call appends to."""
+        import json as _json
+
+        from coord.decomposition_chat import (
+            board_doctor_decomposition_review_target_for,
+        )
+
+        config = self._config()
+        monkeypatch.setattr(common, "resolve_and_load_config", lambda *a, **k: config)
+
+        raw_log = "\n".join(
+            _json.dumps(e)
+            for e in [
+                {
+                    "type": "assistant",
+                    "message": {"content": [{"type": "text", "text": "reading..."}]},
+                },
+                {"type": "result", "result": self.VERDICT},
+            ]
+        )
+        board = Board(
+            active=[],
+            completed=[
+                Assignment(
+                    machine_name="dell64", repo_name=self.REPO, issue_number=self.ISSUE,
+                    issue_title="[size-triage] A giant scheduler issue", status="done",
+                    review_target=board_doctor_decomposition_review_target_for(self.ISSUE),
+                    assignment_id="47e87b6dae54", dispatched_at=1.0,
+                ),
+            ],
+        )
+        monkeypatch.setattr("coord.state.build_board", lambda: board)
+        monkeypatch.setattr(
+            "coord.notify._fetch_raw_log_text_by_id", lambda *a, **k: raw_log
+        )
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue",
+            lambda *a, **k: {
+                "state": "OPEN", "title": "A giant scheduler issue", "body": "...",
+            },
+        )
+        monkeypatch.setattr("coord.github_ops.get_open_issues", lambda *a, **k: [])
+
+        filed: list[str] = []
+
+        def _record_created(repo_github, title, body, **kwargs):
+            filed.append(title)
+            return 9001
+
+        monkeypatch.setattr("coord.github_ops.create_issue", _record_created)
+        return filed
+
+    def test_the_real_verdict_decodes_and_parses_but_the_gate_refuses_it(self) -> None:
+        # The escaped-log hypothesis, falsified at the source: the decode
+        # and the parser both succeed on this exact text, and all three
+        # children survive -- `verify_split_proposal` is the step that
+        # refuses, naming Child 2's prose-only dependency.
+        from coord.decomposition_chat import parse_size_triage_response
+        from coord.preflight_size import verify_split_proposal
+
+        proposal = parse_size_triage_response(
+            self.VERDICT,
+            repo_name=self.REPO,
+            issue_number=self.ISSUE,
+            issue_title="A giant scheduler issue",
+        )
+        assert proposal is not None
+        assert len(proposal.chunks) == 3
+        assert all(chunk.files_likely for chunk in proposal.chunks)
+        assert proposal.chunks[1].after == ()
+
+        verification = verify_split_proposal(proposal)
+        assert verification.ok is False
+        assert "child 2" in verification.reason
+        assert "After: Child 1" in verification.reason
+
+    def test_the_sweep_noops_and_the_escalation_carries_the_gates_reason(
+        self, monkeypatch,
+    ) -> None:
+        filed = self._arrange(monkeypatch)
+
+        result = AUTO_DISPATCHERS[queue_diagnose.CAUSE_NEEDS_DECOMPOSITION](self._row())
+
+        # The `auto-dispatch-noop` the live sweeps recorded, with nothing
+        # filed on GitHub -- the gate refused before any epic was created.
+        assert result is False
+        assert filed == []
+
+        escalation = state.get_drive_escalation(self.REPO, self.ISSUE)
+        assert escalation is not None
+        readings = escalation["gate_readings"]
+        assert "decomposition-followup verdict not filed" in readings
+        assert "verify_split_proposal" in readings
+        # The remediation an operator can act on, verbatim from the gate.
+        assert "child 2" in readings
+        assert "After: Child 1" in readings
+
+
+class TestNeedsDecompositionDeclineReasonsReachTheEscalation:
+    """`sweep` records every ``False`` the decomposition act tier returns
+    as the same bare ``action="auto-dispatch-noop"``, so the tier's own
+    decline reason only reaches an operator through the alert it files.
+    Two of the dozen declines that are NOT a verdict problem — the tier
+    disarmed for this repo, and the followup leg's dispatch refused — must
+    say which one they are in the escalation.
+    """
+
+    REPO = "widgets"
+    ISSUE = 4211
+
+    @staticmethod
+    def _config(*, auto_split: bool = True) -> Config:
+        config = Config(
+            repos=[Repo(name="widgets", github="acme/widgets")],
+            machines=[
+                Machine(
+                    name="dell64", host="dell64.tail", repos=["widgets"],
+                    repo_paths={"widgets": "/home/dell64/widgets"},
+                ),
+            ],
+        )
+        config.decomposition.auto_split.enabled = auto_split
+        return config
+
+    def _row(self) -> StuckRow:
+        from coord.models import NEEDS_DECOMPOSITION_MARKER
+
+        return StuckRow(
+            queue="drive-queue",
+            key=f"{self.REPO}#{self.ISSUE}",
+            state="parked",
+            cause=queue_diagnose.CAUSE_NEEDS_DECOMPOSITION,
+            confidence="high",
+            evidence=(f"last_reason: {NEEDS_DECOMPOSITION_MARKER} ...",),
+        )
+
+    def test_a_disarmed_tier_names_the_switch_in_the_escalation(
+        self, monkeypatch,
+    ) -> None:
+        monkeypatch.setattr(
+            common, "resolve_and_load_config",
+            lambda *a, **k: self._config(auto_split=False),
+        )
+
+        assert (
+            AUTO_DISPATCHERS[queue_diagnose.CAUSE_NEEDS_DECOMPOSITION](self._row())
+            is False
+        )
+
+        escalation = state.get_drive_escalation(self.REPO, self.ISSUE)
+        assert escalation is not None
+        assert "decomposition.auto_split is disarmed" in escalation["gate_readings"]
+
+    def test_a_refused_leg_dispatch_names_the_refusal_in_the_escalation(
+        self, monkeypatch,
+    ) -> None:
+        from coord.decomposition_chat import SizeTriageError
+
+        monkeypatch.setattr(
+            common, "resolve_and_load_config", lambda *a, **k: self._config()
+        )
+        monkeypatch.setattr("coord.state.build_board", lambda: Board(active=[], completed=[]))
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue",
+            lambda *a, **k: {"state": "OPEN", "title": "A giant issue", "body": "..."},
+        )
+        monkeypatch.setattr("coord.github_ops.get_issue_comments", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "coord.decomposition_chat.dispatch_size_triage_review",
+            lambda **k: (_ for _ in ()).throw(
+                SizeTriageError("agent 'dell64' rejected the size-triage dispatch: 503")
+            ),
+        )
+
+        assert (
+            AUTO_DISPATCHERS[queue_diagnose.CAUSE_NEEDS_DECOMPOSITION](self._row())
+            is False
+        )
+
+        escalation = state.get_drive_escalation(self.REPO, self.ISSUE)
+        assert escalation is not None
+        readings = escalation["gate_readings"]
+        assert "decomposition-followup leg not dispatched" in readings
+        assert "rejected the size-triage dispatch: 503" in readings
+
+
+class TestConsumeDecompositionLegClosedOriginalDequeuesStaleRow:
+    """A ``needs-decomposition`` row whose terminal decomposition-followup
+    leg's original issue reads ``CLOSED`` on GitHub, but whose own
+    drive-queue row was never dequeued (an operator closing it by hand; an
+    earlier split whose own ``drive_queue_remove`` lost the race) must not
+    silently no-op forever: ``_consume_decomposition_leg`` best-effort
+    dequeues the stale row itself so a later sweep stops re-presenting it.
+    """
+
+    REPO = "widgets"
+    ISSUE = 4211
+
+    @staticmethod
+    def _config() -> Config:
+        config = Config(
+            repos=[Repo(name="widgets", github="acme/widgets")],
+            machines=[
+                Machine(
+                    name="dell64", host="dell64.tail", repos=["widgets"],
+                    repo_paths={"widgets": "/home/dell64/widgets"},
+                ),
+            ],
+        )
+        config.decomposition.auto_split.enabled = True
+        return config
+
+    def _row(self) -> StuckRow:
+        from coord.models import NEEDS_DECOMPOSITION_MARKER
+
+        return StuckRow(
+            queue="drive-queue",
+            key=f"{self.REPO}#{self.ISSUE}",
+            state="parked",
+            cause=queue_diagnose.CAUSE_NEEDS_DECOMPOSITION,
+            confidence="high",
+            evidence=(f"last_reason: {NEEDS_DECOMPOSITION_MARKER} ...",),
+        )
+
+    def _board(self) -> Board:
+        from coord.decomposition_chat import board_doctor_decomposition_review_target_for
+
+        return Board(
+            active=[],
+            completed=[
+                Assignment(
+                    machine_name="dell64", repo_name=self.REPO, issue_number=self.ISSUE,
+                    issue_title="[size-triage] A giant issue", status="done",
+                    review_target=board_doctor_decomposition_review_target_for(self.ISSUE),
+                    assignment_id="47e87b6dae54", dispatched_at=1.0,
+                ),
+            ],
+        )
+
+    def test_a_stale_row_is_dequeued_and_the_leg_noops_quietly(
+        self, monkeypatch,
+    ) -> None:
+        config = self._config()
+        monkeypatch.setattr(common, "resolve_and_load_config", lambda *a, **k: config)
+        monkeypatch.setattr("coord.state.build_board", lambda: self._board())
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue",
+            lambda *a, **k: {"state": "CLOSED", "title": "A giant issue"},
+        )
+        state.enqueue_drive_queue(self.REPO, self.ISSUE)
+
+        result = AUTO_DISPATCHERS[queue_diagnose.CAUSE_NEEDS_DECOMPOSITION](self._row())
+
+        assert result is False
+        assert state.list_drive_escalations() == []
+        rows = {(e["repo_name"], e["issue_number"]) for e in state.list_drive_queue()}
+        assert (self.REPO, self.ISSUE) not in rows
+
+    def test_a_row_already_gone_still_noops_quietly(self, monkeypatch) -> None:
+        # No drive-queue row to remove at all (the common steady state once
+        # the first stale sweep already cleaned it up) — still a quiet
+        # no-op, not a crash or a spurious alert.
+        config = self._config()
+        monkeypatch.setattr(common, "resolve_and_load_config", lambda *a, **k: config)
+        monkeypatch.setattr("coord.state.build_board", lambda: self._board())
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue",
+            lambda *a, **k: {"state": "CLOSED", "title": "A giant issue"},
+        )
+
+        result = AUTO_DISPATCHERS[queue_diagnose.CAUSE_NEEDS_DECOMPOSITION](self._row())
+
+        assert result is False
+        assert state.list_drive_escalations() == []
+
+
+class TestReclassifyNoPrInFlight:
+    """#4215 item 5 (quadraui-files#59: a false escalation): a `no-pr` row
+    with work already in flight against its own issue is marked
+    ``suppressed=True`` — present (so `sweep`'s own `clear_absent_rows`
+    walk, and any live escalation already filed, are left alone) but
+    withdrawn from THIS sweep's tier/dispatch decision, the same
+    ``suppressed`` carve-out `collect_rows`'s baseline-red block already
+    uses, rather than dropped from the row list outright (#3761's own
+    rationale: dropping it would wipe its convergence counter and dismiss
+    a live escalation for a cause that is not actually resolved).
+
+    "In flight" is decided by `coord.board_doctor_permissions.
+    _in_flight_work_detail` — the one answer `sweep_dispatch_fixit_leg`
+    and the #3881 investigator already share — not a second,
+    independently-derived predicate.
+    """
+
+    def _row(self, key: str = "acme/widgets#59") -> StuckRow:
+        return _row(key, queue_diagnose.CAUSE_NO_PR)
+
+    def test_a_running_assignment_suppresses_the_row(self) -> None:
+        board = Board(
+            active=[
+                Assignment(
+                    machine_name="dell64", repo_name="acme/widgets", issue_number=59,
+                    issue_title="widget", status="running", assignment_id="dfc4dfdf6716",
+                ),
+            ],
+            completed=[],
+        )
+
+        out = _reclassify_no_pr_in_flight([self._row()], board)
+
+        assert [row.key for row in out] == ["acme/widgets#59"]
+        assert out[0].suppressed is True
+
+    def test_a_pending_assignment_also_suppresses_the_row(self) -> None:
+        board = Board(
+            active=[
+                Assignment(
+                    machine_name="dell64", repo_name="acme/widgets", issue_number=59,
+                    issue_title="widget", status="pending",
+                ),
+            ],
+            completed=[],
+        )
+
+        out = _reclassify_no_pr_in_flight([self._row()], board)
+
+        assert out[0].suppressed is True
+
+    def test_a_live_drive_session_with_no_board_assignment_also_suppresses(
+        self, monkeypatch,
+    ) -> None:
+        # The shape the old, re-derived predicate (any non-terminal
+        # assignment) missed entirely: a live `coord drive` tmux session
+        # carries no board assignment at all, so only a check that also
+        # consults `coord.drive.list_drive_sessions` (as
+        # `_in_flight_work_detail` does) catches it.
+        monkeypatch.setattr(
+            "coord.drive.list_drive_sessions",
+            lambda: [{"repo": "acme/widgets", "issue": 59, "session_name": "drive-59"}],
+        )
+
+        out = _reclassify_no_pr_in_flight([self._row()], Board(active=[], completed=[]))
+
+        assert out[0].suppressed is True
+
+    def test_a_running_review_leg_does_not_suppress(self) -> None:
+        # #4215 review: a `review`/`plan`/`size-triage` leg is NOT
+        # work-like — `_in_flight_work_detail` deliberately does not count
+        # it, so this row stays un-suppressed instead of withdrawing for a
+        # leg that was never dispatched to fix anything.
+        board = Board(
+            active=[
+                Assignment(
+                    machine_name="dell64", repo_name="acme/widgets", issue_number=59,
+                    issue_title="widget", status="running", type="review",
+                ),
+            ],
+            completed=[],
+        )
+
+        out = _reclassify_no_pr_in_flight([self._row()], board)
+
+        assert [row.key for row in out] == ["acme/widgets#59"]
+        assert out[0].suppressed is False
+
+    def test_only_a_terminal_assignment_leaves_the_row_unsuppressed(self) -> None:
+        board = Board(
+            active=[],
+            completed=[
+                Assignment(
+                    machine_name="dell64", repo_name="acme/widgets", issue_number=59,
+                    issue_title="widget", status="done",
+                ),
+            ],
+        )
+
+        out = _reclassify_no_pr_in_flight([self._row()], board)
+
+        assert [row.key for row in out] == ["acme/widgets#59"]
+        assert out[0].suppressed is False
+
+    def test_no_assignment_at_all_leaves_the_row_unsuppressed(self) -> None:
+        out = _reclassify_no_pr_in_flight([self._row()], Board(active=[], completed=[]))
+
+        assert [row.key for row in out] == ["acme/widgets#59"]
+        assert out[0].suppressed is False
+
+    def test_a_live_assignment_for_a_different_issue_does_not_suppress(self) -> None:
+        board = Board(
+            active=[
+                Assignment(
+                    machine_name="dell64", repo_name="acme/widgets", issue_number=60,
+                    issue_title="other widget", status="running",
+                ),
+            ],
+            completed=[],
+        )
+
+        out = _reclassify_no_pr_in_flight([self._row()], board)
+
+        assert [row.key for row in out] == ["acme/widgets#59"]
+        assert out[0].suppressed is False
+
+    def test_a_non_no_pr_cause_is_never_touched(self) -> None:
+        board = Board(
+            active=[
+                Assignment(
+                    machine_name="dell64", repo_name="acme/widgets", issue_number=59,
+                    issue_title="widget", status="running",
+                ),
+            ],
+            completed=[],
+        )
+        row = _row("acme/widgets#59", queue_diagnose.CAUSE_CI_RED)
+
+        out = _reclassify_no_pr_in_flight([row], board)
+
+        assert out == [row]
+
+    def test_merge_queue_rows_are_never_touched(self) -> None:
+        board = Board(
+            active=[
+                Assignment(
+                    machine_name="dell64", repo_name="acme/widgets", issue_number=59,
+                    issue_title="widget", status="running",
+                ),
+            ],
+            completed=[],
+        )
+        row = _row(
+            "acme/widgets#59", queue_diagnose.CAUSE_NO_PR, queue="merge-queue",
+        )
+
+        out = _reclassify_no_pr_in_flight([row], board)
+
+        assert out == [row]

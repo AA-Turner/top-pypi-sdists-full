@@ -423,7 +423,7 @@ _MODAL_REGIONS = {entry.id: entry.client.modal_regions for entry in catalog.CATA
 _MODAL_ONLY_MODELS = {
     entry.id: entry.client.modal_only for entry in catalog.CATALOG if entry.client.modal_only
 }
-# Models offering speed="fast" (a dedicated H100 route at its own price): their catalog
+# Models offering speed="fast" (a dedicated route at its own price): their catalog
 # entries' ``client.fast``.
 FAST_MODELS = frozenset(entry.id for entry in catalog.CATALOG if entry.client.fast)
 # What "served from us-west-2" accepts: automatic choice, availability, or US West by name.

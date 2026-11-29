@@ -10,14 +10,20 @@ import shutil
 import tempfile
 import typing
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 
-from wfdb.io import _header, _signal, _url, download, header, util
+from wfdb.io import _header, _signal, _url, download, util
 from wfdb.io._cloud import check_cloud_write, is_cloud_path, staged_cloud_write
 from wfdb.io._coreio import CLOUD_PROTOCOLS, _fsspec_open, _join_path, _split_path
 from wfdb.io.archive import WFDBArchive, archive_for_writing, is_archive_path
+from wfdb.io.headers import (
+    MultiSegmentHeader,
+    SingleSegmentHeader,
+    _from_parsed_header,
+)
 
 # -------------- WFDB Signal Calibration and Classification ---------- #
 
@@ -184,6 +190,15 @@ class SourceSegment(typing.NamedTuple):
     stop: int
 
 
+class _SegmentReadSelection(typing.NamedTuple):
+    """Keep a segment's source range and selected channels together."""
+
+    number: int
+    start: int
+    stop: int
+    channels: tuple[int, ...]
+
+
 class BaseRecord:
     """The base WFDB class extended by the Record and MultiRecord classes.
 
@@ -259,6 +274,20 @@ class BaseRecord:
             self.base_date = base_date
         self.comments = comments
         self.sig_name = sig_name
+
+    def __getstate__(self):
+        """Serialize records without private read provenance."""
+        state = object.__getstate__(self)
+        if isinstance(state, tuple):
+            attributes, slots = state
+            if attributes is not None:
+                attributes = attributes.copy()
+                attributes.pop("_read_source", None)
+            return attributes, slots
+        if state is not None:
+            state = state.copy()
+            state.pop("_read_source", None)
+        return state
 
     @property
     def base_datetime(self):
@@ -892,8 +921,11 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
             Determines if the objects are equal (True) or not equal (False).
 
         """
+        if not isinstance(other, Record):
+            return False
+
         # Read provenance does not affect whether record contents are equal.
-        read_metadata = {"_applied_skew", "source_segments"}
+        read_metadata = {"_applied_skew", "source_segments", "_read_source"}
         att1 = {k: v for k, v in self.__dict__.items() if k not in read_metadata}
         att2 = {k: v for k, v in other.__dict__.items() if k not in read_metadata}
 
@@ -913,14 +945,24 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
 
             if isinstance(v1, np.ndarray):
                 # Necessary for nans
-                np.testing.assert_array_equal(v1, v2)
-            elif (
-                isinstance(v1, list)
-                and len(v1) == len(v2)
-                and all(isinstance(e, np.ndarray) for e in v1)
-            ):
-                for e1, e2 in zip(v1, v2):
-                    np.testing.assert_array_equal(e1, e2)
+                try:
+                    np.testing.assert_array_equal(v1, v2)
+                except AssertionError:
+                    if verbose:
+                        print("Mismatch in attribute: %s" % k, v1, v2)
+                    return False
+            elif isinstance(v1, list) and any(isinstance(e, np.ndarray) for e in v1):
+                if len(v1) != len(v2) or not all(isinstance(e, np.ndarray) for e in v2):
+                    if verbose:
+                        print("Mismatch in attribute: %s" % k, v1, v2)
+                    return False
+                try:
+                    for e1, e2 in zip(v1, v2):
+                        np.testing.assert_array_equal(e1, e2)
+                except AssertionError:
+                    if verbose:
+                        print("Mismatch in attribute: %s" % k, v1, v2)
+                    return False
             else:
                 if v1 != v2:
                     if verbose:
@@ -1756,20 +1798,15 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
 
         return required_channels
 
-    def _arrange_fields(
-        self, seg_numbers, seg_ranges, channels, sampfrom=0, force_channels=True
-    ):
+    def _arrange_fields(self, segment_reads, channels, sampfrom=0, force_channels=True):
         """Arrange the fields to reflect user channel and/or signal range inputs.
 
         Updates layout specification header if necessary.
 
         Parameters
         ----------
-        seg_numbers : list
-            List of integer segment numbers read.
-        seg_ranges: list
-            List of integer pairs, giving the sample ranges for each
-            segment number read.
+        segment_reads : list of _SegmentReadSelection
+            Segment numbers, source sample ranges, and channel selections.
         channels : list
             List of channel numbers specified
         sampfrom : int
@@ -1786,26 +1823,23 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
 
         """
         # Update seg_len values for relevant segments
-        for i in range(len(seg_numbers)):
-            self.seg_len[seg_numbers[i]] = seg_ranges[i][1] - seg_ranges[i][0]
+        for selection in segment_reads:
+            self.seg_len[selection.number] = selection.stop - selection.start
+
+        first_seg = segment_reads[0].number
+        last_seg = segment_reads[-1].number
 
         # Get rid of the segments and segment line parameters
         # outside the desired segment range
         if self.layout == "fixed":
             self.n_sig = len(channels)
-            self.segments = self.segments[seg_numbers[0] : seg_numbers[-1] + 1]
-            self.seg_name = self.seg_name[seg_numbers[0] : seg_numbers[-1] + 1]
-            self.seg_len = self.seg_len[seg_numbers[0] : seg_numbers[-1] + 1]
+            self.segments = self.segments[first_seg : last_seg + 1]
+            self.seg_name = self.seg_name[first_seg : last_seg + 1]
+            self.seg_len = self.seg_len[first_seg : last_seg + 1]
         else:
-            self.segments = [self.segments[0]] + self.segments[
-                seg_numbers[0] : seg_numbers[-1] + 1
-            ]
-            self.seg_name = [self.seg_name[0]] + self.seg_name[
-                seg_numbers[0] : seg_numbers[-1] + 1
-            ]
-            self.seg_len = [self.seg_len[0]] + self.seg_len[
-                seg_numbers[0] : seg_numbers[-1] + 1
-            ]
+            self.segments = [self.segments[0]] + self.segments[first_seg : last_seg + 1]
+            self.seg_name = [self.seg_name[0]] + self.seg_name[first_seg : last_seg + 1]
+            self.seg_len = [self.seg_len[0]] + self.seg_len[first_seg : last_seg + 1]
 
             # Update the layout specification segment. At this point it
             # should match the full original header
@@ -1846,7 +1880,9 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
                 )
 
         # Update record specification parameters
-        self.sig_len = sum([sr[1] - sr[0] for sr in seg_ranges])
+        self.sig_len = sum(
+            selection.stop - selection.start for selection in segment_reads
+        )
         self.n_seg = len(self.segments)
         self._adjust_datetime(sampfrom=sampfrom)
 
@@ -2069,7 +2105,7 @@ class MultiRecord(BaseRecord, _header.MultiHeaderMixin):
         for field in fields:
             setattr(record, field, fields[field])
         record.source_segments = source_segments
-        setattr(record, sig_attr, combined_signal)
+        _LoadedSignalValues(combined_signal, physical, expanded).set_on_record(record)
 
         # Use the signal to set record features
         if physical:
@@ -2257,10 +2293,68 @@ def _resolve_pn_dir(record_name, pn_dir):
     return record_name, pn_dir
 
 
+def read_header(
+    path: str | os.PathLike[str],
+    *,
+    pn_dir: str | None = None,
+    segment: str | None = None,
+) -> SingleSegmentHeader | MultiSegmentHeader:
+    """Read one WFDB header into an immutable, structured description.
+
+    A single-segment header has ``signals``; a multi-segment header has
+    ``segments``. This function reads only the requested header file. It does
+    not load signal samples or follow multi-segment references. Read a
+    referenced segment header separately to obtain its signal metadata. For
+    a local ``.wfdb`` archive, pass the segment name in ``segment``. This
+    function does not replace ``rdheader(..., rd_segments=True)``. Values
+    include WFDB header defaults, but ``n_frames`` stays ``None`` if the
+    header omits the signal length; it is not inferred from a signal file.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Local record path or supported cloud or ``physionet://`` URI, without
+        the ``.hea`` extension. A local ``.wfdb`` archive path is also
+        accepted.
+    pn_dir : str, optional
+        PhysioNet database directory, as for ``rdheader``. An explicit
+        ``physionet://`` URI is preferred for new code.
+    segment : str, optional
+        Name of a segment or layout header inside a local ``.wfdb`` archive,
+        without the ``.hea`` extension. Requires an archive path. If omitted,
+        the archive's main header is read.
+
+    Returns
+    -------
+    SingleSegmentHeader or MultiSegmentHeader
+        Immutable record-line fields and signal or segment entries.
+
+    Examples
+    --------
+    >>> import wfdb
+    >>> header = wfdb.read_header("sample-data/100")
+    >>> header.n_signals
+    2
+    >>> header.signals[0].name
+    'MLII'
+
+    """
+    if segment is not None:
+        if not is_archive_path(path):
+            raise ValueError("segment requires a local .wfdb archive path")
+        _check_archive_read_args(path, pn_dir)
+        with WFDBArchive(path, mode="r") as archive:
+            parsed = _header._parse_header_fields(archive.read_header(segment))
+    else:
+        parsed = _read_header_fields(path, pn_dir)
+    return _from_parsed_header(parsed)
+
+
 def rdheader(record_name, pn_dir=None, rd_segments=False):
     """Read a WFDB header file and return a `Record` or `MultiRecord`.
 
     The record descriptors are the attributes of the returned object.
+    Use ``read_header`` for an immutable, structured header description.
 
     Parameters
     ----------
@@ -2301,17 +2395,40 @@ def rdheader(record_name, pn_dir=None, rd_segments=False):
     >>> ecg_record = wfdb.rdheader('100', pn_dir='mitdb')
 
     """
-    dir_name, base_record_name = _split_path(record_name)
-    file_name = f"{base_record_name}.hea"
+    dir_name, _ = _split_path(record_name)
 
     # Read the header, and any segment headers, from a .wfdb archive
     if is_archive_path(record_name):
         _check_archive_read_args(record_name, pn_dir)
         with WFDBArchive(record_name, mode="r") as archive:
-            record = _parse_header_content(archive.read_header())
+            parsed = _read_header_fields(record_name, pn_dir, archive)
+            record = _record_from_header_fields(parsed)
             if rd_segments:
                 _read_segment_headers(record, dir_name, pn_dir, archive)
         return record
+
+    parsed = _read_header_fields(record_name, pn_dir)
+    record = _record_from_header_fields(parsed)
+
+    # If specified, read the segment headers of a multi-segment record
+    if rd_segments:
+        _read_segment_headers(record, dir_name, pn_dir, None)
+
+    return record
+
+
+def _read_header_fields(record_name, pn_dir, wfdb_archive=None):
+    """Read and parse a source header without creating a public record."""
+    if wfdb_archive is not None:
+        segment_name = None if is_archive_path(record_name) else record_name
+        return _header._parse_header_fields(wfdb_archive.read_header(segment_name))
+    if is_archive_path(record_name):
+        _check_archive_read_args(record_name, pn_dir)
+        with WFDBArchive(record_name, mode="r") as archive:
+            return _header._parse_header_fields(archive.read_header())
+
+    dir_name, base_record_name = _split_path(record_name)
+    file_name = f"{base_record_name}.hea"
 
     # If this is a cloud path, use fsspec to open the file
     if any(dir_name.startswith(proto) for proto in CLOUD_PROTOCOLS):
@@ -2336,39 +2453,133 @@ def rdheader(record_name, pn_dir=None, rd_segments=False):
         ) as f:
             header_content = f.read()
 
-    record = _parse_header_content(header_content)
+    return _header._parse_header_fields(header_content)
 
-    # If specified, read the segment headers of a multi-segment record
-    if rd_segments:
-        _read_segment_headers(record, dir_name, pn_dir, None)
+
+class _SingleSegmentReadResult(typing.NamedTuple):
+    """Keep selected samples and read options together during a read."""
+
+    record: Record
+    values: list[np.ndarray]
+    channels: tuple[int, ...]
+    sampfrom: int
+    physical: bool
+    smooth_frames: bool
+    ignore_skew: bool
+    return_res: int
+
+
+class _LoadedSignalValues(typing.NamedTuple):
+    """Signal values with explicit physical/digital and frame layout modes."""
+
+    values: "np.ndarray | list[np.ndarray]"
+    physical: bool
+    expanded: bool
+
+    def set_on_record(self, record: Record) -> None:
+        """Validate the mode and fill only its matching legacy signal field."""
+        if self.expanded:
+            if not isinstance(self.values, list) or len(self.values) != record.n_sig:
+                raise ValueError("Expanded signals must have one array per channel")
+            arrays = self.values
+            dimensions = 1
+        else:
+            if not isinstance(self.values, np.ndarray):
+                raise ValueError("Uniform signals must be a two-dimensional array")
+            arrays = [self.values]
+            dimensions = 2
+        kind = "f" if self.physical else "iu"
+        if any(
+            not isinstance(array, np.ndarray)
+            or array.ndim != dimensions
+            or array.dtype.kind not in kind
+            for array in arrays
+        ):
+            raise ValueError("Signal values do not match their loaded mode")
+        if self.expanded:
+            spf = record.samps_per_frame
+            if spf is None or len(spf) != record.n_sig:
+                raise ValueError("Expanded signals need samples per frame")
+            for ch, (array, samples_per_frame) in enumerate(zip(arrays, spf)):
+                expected = record.sig_len * (
+                    1 if samples_per_frame is None else samples_per_frame
+                )
+                if len(array) != expected:
+                    raise ValueError(
+                        f"Expanded signal {ch} has {len(array)} samples; "
+                        f"expected {expected}"
+                    )
+        elif self.values.shape != (record.sig_len, record.n_sig):
+            raise ValueError(
+                f"Uniform signal shape {self.values.shape} does not match "
+                f"({record.sig_len}, {record.n_sig})"
+            )
+
+        field = ("e_" if self.expanded else "") + (
+            "p_signal" if self.physical else "d_signal"
+        )
+        for name in ("p_signal", "d_signal", "e_p_signal", "e_d_signal"):
+            setattr(record, name, None)
+        setattr(record, field, self.values)
+
+
+class _ReadSource(typing.NamedTuple):
+    """Preserve the source header and requested source coordinates."""
+
+    header: _header._ParsedSingleSegmentHeader | _header._ParsedMultiSegmentHeader
+    start: int
+    stop: int
+    channels: tuple[int, ...]
+
+
+def _record_from_single_segment_read(read: _SingleSegmentReadResult) -> Record:
+    """Build a selected `Record` from the loaded signal values."""
+    record = read.record
+    record.e_d_signal = read.values
+    record._arrange_fields(
+        channels=read.channels,
+        sampfrom=read.sampfrom,
+        smooth_frames=read.smooth_frames,
+    )
+
+    expanded = not read.smooth_frames
+    if read.physical:
+        record.dac(expanded=expanded, return_res=read.return_res, inplace=True)
+        values = record.e_p_signal if expanded else record.p_signal
+    else:
+        values = record.e_d_signal if expanded else record.d_signal
+    _LoadedSignalValues(values, read.physical, expanded).set_on_record(record)
+
+    if not read.ignore_skew and record.skew is not None and any(record.skew):
+        record._applied_skew = list(record.skew)
 
     return record
 
 
-def _copy_record_header(record):
-    """Copy a parsed header and its mutable metadata lists."""
-    copied = copy.copy(record)
-    for field, value in vars(record).items():
-        if isinstance(value, list):
-            setattr(copied, field, value.copy())
-    return copied
+class _HeaderCacheEntry(typing.NamedTuple):
+    """Keep the parsed source separate from inferred read fields."""
+
+    source: _header._ParsedSingleSegmentHeader | _header._ParsedMultiSegmentHeader
+    effective: _header._ParsedSingleSegmentHeader | _header._ParsedMultiSegmentHeader
+
+
+def _cached_header_fields(record_name, pn_dir, wfdb_archive, header_cache):
+    """Read a source header, or reuse its source and effective cached forms."""
+    key = (os.fspath(record_name), pn_dir)
+    if header_cache is not None and key in header_cache:
+        return header_cache[key]
+
+    parsed = _read_header_fields(record_name, pn_dir, wfdb_archive)
+    entry = _HeaderCacheEntry(parsed, parsed)
+    if header_cache is not None:
+        header_cache[key] = entry
+    return entry
 
 
 def _cached_record_header(record_name, pn_dir, wfdb_archive, header_cache):
-    """Read a header, or copy an iterator's cached header metadata."""
-    key = (os.fspath(record_name), pn_dir)
-    if header_cache is not None and key in header_cache:
-        return _copy_record_header(header_cache[key])
-
-    if wfdb_archive is not None:
-        segment_name = None if is_archive_path(record_name) else record_name
-        record = _parse_header_content(wfdb_archive.read_header(segment_name))
-    else:
-        record = rdheader(record_name, pn_dir=pn_dir, rd_segments=False)
-
-    if header_cache is not None:
-        header_cache[key] = _copy_record_header(record)
-    return record
+    """Build an independent record from source header fields."""
+    entry = _cached_header_fields(record_name, pn_dir, wfdb_archive, header_cache)
+    return _record_from_header_fields(entry.effective)
 
 
 def _read_record_header(record_name, dir_name, pn_dir, wfdb_archive, header_cache=None):
@@ -2440,51 +2651,37 @@ def _parse_header_content(header_content):
         The record described by the header.
 
     """
-    # Separate comment and non-comment lines
-    header_lines, comment_lines = header.parse_header_content(header_content)
+    return _record_from_header_fields(_header._parse_header_fields(header_content))
 
-    # Get fields from record line
-    record_fields = _header._parse_record_line(header_lines[0])
 
-    # Single segment header - Process signal specification lines
-    if record_fields["n_seg"] is None:
-        # Create a single-segment WFDB record object
+def _record_from_header_fields(parsed):
+    """Materialize an independent legacy record from parsed source fields."""
+
+    if isinstance(parsed, _header._ParsedSingleSegmentHeader):
         record = Record()
-
-        # There are signals
-        if len(header_lines) > 1:
-            # Read the fields from the signal lines
-            signal_fields = _header._parse_signal_lines(header_lines[1:])
-            # Set the object's signal fields
-            for field in signal_fields:
-                setattr(record, field, signal_fields[field])
-
-        # Set the object's record line fields
-        for field in record_fields:
+        if parsed.signals is not None:
+            for field in _header.SIGNAL_SPECS.index:
+                setattr(
+                    record, field, [getattr(signal, field) for signal in parsed.signals]
+                )
+        for field, value in vars(parsed.record_fields).items():
             if field == "n_seg":
                 continue
-            setattr(record, field, record_fields[field])
-    # Multi segment header - Process segment specification lines
+            setattr(record, field, value)
     else:
-        # Create a multi-segment WFDB record object
         record = MultiRecord()
-        # Read the fields from the segment lines
-        segment_fields = _header._read_segment_lines(header_lines[1:])
-        # Set the object's segment fields
-        for field in segment_fields:
-            setattr(record, field, segment_fields[field])
-        # Set the objects' record fields
-        for field in record_fields:
-            setattr(record, field, record_fields[field])
-
-        # Determine whether the record is fixed or variable
+        for field in _header.SEGMENT_SPECS.index:
+            setattr(
+                record, field, [getattr(segment, field) for segment in parsed.segments]
+            )
+        for field, value in vars(parsed.record_fields).items():
+            setattr(record, field, value)
         if record.seg_len[0] == 0:
             record.layout = "variable"
         else:
             record.layout = "fixed"
 
-    # Set the comments field
-    record.comments = [line.strip(" \t#") for line in comment_lines]
+    record.comments = list(parsed.comments)
 
     return record
 
@@ -2681,14 +2878,26 @@ def _rdrecord(
     if pn_dir is not None:
         record_name, pn_dir = _resolve_pn_dir(record_name, pn_dir)
 
-    record = _cached_record_header(record_name, pn_dir, wfdb_archive, header_cache)
+    cached_header = _cached_header_fields(
+        record_name, pn_dir, wfdb_archive, header_cache
+    )
+    source_header = cached_header.source
+    record = _record_from_header_fields(cached_header.effective)
 
     # If the header omits the signal length, infer it from the first dat file
     # before validating a requested window. This also permits ranged reads.
     if record.sig_len is None:
         record.sig_len = _record_sig_len(record, dir_name, pn_dir, wfdb_archive)
         if header_cache is not None:
-            header_cache[(os.fspath(record_name), pn_dir)].sig_len = record.sig_len
+            effective_header = replace(
+                cached_header.effective,
+                record_fields=replace(
+                    cached_header.effective.record_fields, sig_len=record.sig_len
+                ),
+            )
+            header_cache[(os.fspath(record_name), pn_dir)] = _HeaderCacheEntry(
+                source_header, effective_header
+            )
 
     # Set defaults for sampto and channels input variables
     if sampto is None:
@@ -2750,10 +2959,7 @@ def _rdrecord(
 
     # A single segment record
     elif isinstance(record, Record):
-        no_file = False
-        sig_data = None
-
-        record.e_d_signal = _signal._rd_segment(
+        values = _signal._rd_segment(
             file_name=record.file_name,
             dir_name=dir_name,
             pn_dir=pn_dir,
@@ -2768,38 +2974,23 @@ def _rdrecord(
             sampto=sampto,
             channels=channels,
             ignore_skew=ignore_skew,
-            no_file=no_file,
-            sig_data=sig_data,
+            no_file=False,
+            sig_data=None,
             return_res=return_res,
             wfdb_archive=wfdb_archive,
         )
-
-        # Only 1 sample/frame, or frames are smoothed. Return uniform numpy array
-        if smooth_frames:
-            # Arrange/edit the object fields to reflect user channel
-            # and/or signal range input
-            record._arrange_fields(
-                channels=channels, sampfrom=sampfrom, smooth_frames=True
+        record = _record_from_single_segment_read(
+            _SingleSegmentReadResult(
+                record=record,
+                values=values,
+                channels=tuple(channels),
+                sampfrom=sampfrom,
+                physical=physical,
+                smooth_frames=smooth_frames,
+                ignore_skew=ignore_skew,
+                return_res=return_res,
             )
-
-            if physical:
-                # Perform inplace dac to get physical signal
-                record.dac(expanded=False, return_res=return_res, inplace=True)
-
-        # Return each sample of the signals with multiple samples per frame
-        else:
-            # Arrange/edit the object fields to reflect user channel
-            # and/or signal range input
-            record._arrange_fields(
-                channels=channels, sampfrom=sampfrom, smooth_frames=False
-            )
-
-            if physical:
-                # Perform dac to get physical signal
-                record.dac(expanded=True, return_res=return_res, inplace=True)
-
-        if not ignore_skew and record.skew is not None and any(record.skew):
-            record._applied_skew = list(record.skew)
+        )
 
     # A multi segment record
     else:
@@ -2830,20 +3021,26 @@ def _rdrecord(
         seg_channels = record._required_channels(
             seg_numbers, channels, dir_name, pn_dir, wfdb_archive, header_cache
         )
+        segment_reads = [
+            _SegmentReadSelection(number, read_range[0], read_range[1], tuple(wanted))
+            for number, read_range, wanted in zip(
+                seg_numbers, seg_ranges, seg_channels, strict=True
+            )
+        ]
 
         # Read the desired samples in the relevant segments
-        for i in range(len(seg_numbers)):
-            seg_num = seg_numbers[i]
+        for selection in segment_reads:
+            seg_num = selection.number
             # Empty segment or segment with no relevant channels
-            if record.seg_name[seg_num] == "~" or len(seg_channels[i]) == 0:
+            if record.seg_name[seg_num] == "~" or not selection.channels:
                 record.segments[seg_num] = None
             elif wfdb_archive is not None:
                 # Read the segment from the same archive
                 record.segments[seg_num] = _rdrecord(
                     record_name=record.seg_name[seg_num],
-                    sampfrom=seg_ranges[i][0],
-                    sampto=seg_ranges[i][1],
-                    channels=seg_channels[i],
+                    sampfrom=selection.start,
+                    sampto=selection.stop,
+                    channels=list(selection.channels),
                     physical=physical,
                     pn_dir=None,
                     m2s=True,
@@ -2863,9 +3060,9 @@ def _rdrecord(
                     segment_name = _join_path(dir_name, segment_name)
                 record.segments[seg_num] = _rdrecord(
                     record_name=segment_name,
-                    sampfrom=seg_ranges[i][0],
-                    sampto=seg_ranges[i][1],
-                    channels=seg_channels[i],
+                    sampfrom=selection.start,
+                    sampto=selection.stop,
+                    channels=list(selection.channels),
                     physical=physical,
                     pn_dir=pn_dir,
                     m2s=True,
@@ -2882,8 +3079,7 @@ def _rdrecord(
         # Arrange the fields of the layout specification segment, and
         # the overall object, to reflect user input.
         record._arrange_fields(
-            seg_numbers=seg_numbers,
-            seg_ranges=seg_ranges,
+            segment_reads=segment_reads,
             channels=channels,
             sampfrom=sampfrom,
             force_channels=force_channels,
@@ -2900,6 +3096,8 @@ def _rdrecord(
     # Perform dtype conversion if necessary
     if isinstance(record, Record) and record.n_sig > 0:
         record.convert_dtype(physical, return_res, smooth_frames)
+
+    record._read_source = _ReadSource(source_header, sampfrom, sampto, tuple(channels))
 
     return record
 
@@ -2997,7 +3195,8 @@ def iter_dataframes(
 
     if pn_dir is not None:
         record_name, pn_dir = _resolve_pn_dir(record_name, pn_dir)
-    header = rdheader(record_name, pn_dir=pn_dir)
+    source_header = _read_header_fields(record_name, pn_dir)
+    header = _record_from_header_fields(source_header)
     dir_name, _ = _split_path(record_name)
     if not any(dir_name.startswith(proto) for proto in CLOUD_PROTOCOLS):
         dir_name = os.path.abspath(dir_name)
@@ -3008,7 +3207,15 @@ def iter_dataframes(
     else:
         sig_len = _record_sig_len(header, dir_name, pn_dir, None)
     header.sig_len = sig_len
-    header_cache = {(os.fspath(record_name), pn_dir): header}
+    effective_header = replace(
+        source_header,
+        record_fields=replace(source_header.record_fields, sig_len=sig_len),
+    )
+    header_cache = {
+        (os.fspath(record_name), pn_dir): _HeaderCacheEntry(
+            source_header, effective_header
+        )
+    }
 
     start = operator.index(sampfrom)
     stop = sig_len if sampto is None else operator.index(sampto)

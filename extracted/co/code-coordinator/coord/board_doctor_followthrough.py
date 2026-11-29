@@ -38,6 +38,7 @@ the whole flow is testable with fakes and no network.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -106,6 +107,22 @@ ACTION_UPSTREAM_ALREADY_PARKED = "followthrough-upstream-already-parked"
 #: a fresh attempt on the next sweep rather than silently stuck "already
 #: parked" behind a gap that was never actually filed.
 ACTION_UPSTREAM_PARK_FAILED = "followthrough-upstream-park-failed"
+#: Minted when `run_followthrough`'s own *already_rejected_unchanged*
+#: argument is ``True`` (seeded by the caller, `coord.board_doctor.
+#: run_followthrough_sweep`, from `_load_rejected_followthrough_signature`'s
+#: durable decision-log read-back compared against
+#: :func:`followthrough_signature` of the CURRENT row): the previous
+#: disposition for this key was :data:`ACTION_REJECTED` and the issue's
+#: title/body/resolution text have not changed since (see
+#: :func:`followthrough_signature`'s own docstring for what it does and
+#: does not cover), so this does not dispatch a fresh plan leg at all
+#: (#4215: every hourly sweep re-running a full
+#: ~20-minute plan leg for a row nothing about has changed, each producing
+#: the identical rejection, is pure waste). Never recorded to the durable
+#: decision log — same reason as :data:`ACTION_UPSTREAM_ALREADY_PARKED`:
+#: doing so would overwrite the :data:`ACTION_REJECTED` entry this check
+#: itself reads back, making the row invisible to it on the next sweep.
+ACTION_REJECTED_UNCHANGED = "followthrough-rejected-unchanged"
 
 _ISSUE_REF_RE = re.compile(r"^#?(\d+)$")
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL)
@@ -128,6 +145,15 @@ _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL)
 #: evidence strings :func:`coord.board_doctor.merged_partial_rows` already
 #: writes into the same field.
 PENDING_FOLLOWTHROUGH_EVIDENCE_PREFIX = "pending-followthrough-json="
+
+#: Marker prefix for the one ``evidence`` string that carries a
+#: ``followthrough-rejected`` disposition's own :func:`followthrough_
+#: signature` (#4215) — piggybacked onto ``evidence`` for the identical
+#: reason :data:`PENDING_FOLLOWTHROUGH_EVIDENCE_PREFIX` is: the real SQL
+#: writer keeps no dedicated column for it. `coord.board_doctor.
+#: _load_rejected_followthrough_signature` reads it back the same way
+#: `_load_pending_followthrough` reads the pending-write payload.
+REJECTED_SIGNATURE_EVIDENCE_PREFIX = "rejected-signature="
 
 
 class PlanError(ValueError):
@@ -169,6 +195,32 @@ class PartialMerge:
         ``github_repo`` is unset, which keeps every existing caller/test
         that already treats the local name as the slug unchanged."""
         return self.github_repo or self.repo_name
+
+
+def followthrough_signature(partial: PartialMerge) -> str:
+    """A content hash of *partial*'s title, body and resolution text —
+    the fields a ``merged-partial`` row's remainder is judged against.
+
+    Two calls, same issue, return the same signature iff none of those
+    fields changed — the "has the issue changed" question
+    :func:`run_followthrough`'s own *already_rejected_unchanged* answers
+    before ever re-dispatching a plan leg a previous sweep already got
+    :data:`ACTION_REJECTED` for. Deliberately excludes ``epic_body``/
+    ``milestone``/``claude_md``/``pr_number``: none of those describe the
+    REMAINDER itself, so none of them re-opening the question is correct —
+    only the issue's own content should.
+
+    Does NOT cover ``merged_diff``/``review_findings``: the only
+    production builder, :func:`coord.board_doctor.build_partial_merge`,
+    leaves both unset (resolving the merging PR needs the merge-queue's
+    heavier machinery, which that entry point does not have cheaply in
+    hand — see its own docstring), so in production both are always the
+    empty string and hashing them would add nothing. A caller that DOES
+    populate either must re-dispatch itself when they change; this
+    function has no way to observe that for them.
+    """
+    payload = "\x00".join((partial.title, partial.body, partial.resolution_text))
+    return hashlib.sha256(payload.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -287,6 +339,12 @@ class Disposition:
     #: ``"branch-merged-guard"`` (`coord.board_doctor.
     #: CAUSE_BRANCH_MERGED_GUARD`'s own string value, same reason).
     cause: str = "merged-partial"
+    #: :func:`followthrough_signature` of the row this disposition
+    #: rejected (``None`` for every other action) — serialized into
+    #: `as_record`'s `evidence` so a later sweep can tell "nothing about
+    #: this row has changed since the rejection" without re-reading
+    #: *partial* itself (#4215).
+    rejected_signature: str | None = None
 
     def as_record(self) -> dict[str, Any]:
         evidence = list(self.reasons)
@@ -298,6 +356,8 @@ class Disposition:
                     "follow_up_keys": {str(k): v for k, v in self.follow_up_keys.items()},
                 })
             )
+        if self.action == ACTION_REJECTED and self.rejected_signature is not None:
+            evidence.append(REJECTED_SIGNATURE_EVIDENCE_PREFIX + self.rejected_signature)
         return {
             "queue": "drive-queue",
             "key": f"{self.repo_name}#{self.issue_number}",
@@ -357,15 +417,18 @@ class GitHubFollowThroughWriter:
     exception from a write as a failure to alert on, so an unconfirmed
     write surfaces exactly the same way a `gh` error would.
 
-    ``add_child``'s read-back retries with a short backoff — a clean
+    ``add_child``'s read-back retries with a backoff — a clean
     ``add_sub_issue`` return whose immediate read-back still sees the
     child's parent unset is more likely read-after-write lag on GitHub's
     own API than a real failure — before concluding the link truly did
-    not take. *sleep*/*readback_attempts* are injectable for tests.
+    not take. #4215: 5 attempts (was 3) — the live incident this guards
+    against still read unlinked after 3 (~3s of backoff) before GitHub's
+    own read-after-write finally caught up. *sleep*/*readback_attempts*
+    are injectable for tests.
     """
 
     sleep: Callable[[float], None] = _time.sleep
-    readback_attempts: int = 3
+    readback_attempts: int = 5
     readback_backoff_seconds: float = 1.0
 
     def create_issue(
@@ -384,7 +447,21 @@ class GitHubFollowThroughWriter:
     ) -> None:
         from coord import github_ops  # noqa: PLC0415
 
-        github_ops.add_sub_issue(repo_name, parent_number=epic, child_number=child)
+        try:
+            github_ops.add_sub_issue(repo_name, parent_number=epic, child_number=child)
+        except Exception:  # noqa: BLE001 — see the read-back check just below
+            # #4215 incident: a RESUMED write (#4007) can retry `add_child`
+            # for a follow-up whose link already landed on an earlier
+            # attempt whose own read-back merely lagged — GitHub then
+            # rejects the repeat POST ("Issue may not contain duplicate
+            # sub-issues and Sub issue may only have one parent"). Read the
+            # link back directly before treating that as a real failure: if
+            # it already names the right epic, the API's complaint
+            # describes a done link, not a broken one.
+            parent = github_ops.get_issue_parent(repo_name, child)
+            if parent and parent.get("number") == epic:
+                return
+            raise
         attempts = max(1, self.readback_attempts)
         linked: int | None = None
         for attempt in range(attempts):
@@ -1277,6 +1354,7 @@ def run_followthrough(
     coordinator_owned_docs: Sequence[str] = (),
     process_upstream_gaps: Callable[..., Sequence[Any]] = _default_process_upstream_gaps,
     already_upstream_parked: bool = False,
+    already_rejected_unchanged: bool = False,
     dry_run: bool = False,
     auto_queue: AutoQueueContext | None = None,
     coverage: FollowThroughCoverage | None = None,
@@ -1326,6 +1404,14 @@ def run_followthrough(
     checked before any of that: once a key has been successfully parked,
     a repeat sweep must not re-comment or re-file for it, forever — see
     :data:`ACTION_UPSTREAM_ALREADY_PARKED`.
+
+    *already_rejected_unchanged* (seeded by the caller from
+    `coord.board_doctor._load_rejected_followthrough_signature` compared
+    against :func:`followthrough_signature` of *partial*, #4215) is
+    checked before even that: a previous sweep's plan for this exact
+    issue was already rejected, and the issue's own content has not
+    changed since, so this never dispatches a fresh plan leg to re-learn
+    the identical verdict — see :data:`ACTION_REJECTED_UNCHANGED`.
     """
     key = f"{partial.repo_name}#{partial.issue_number}"
     disposition = Disposition(
@@ -1337,6 +1423,15 @@ def run_followthrough(
         disposition.action = action
         if not dry_run:
             record(disposition.as_record())
+        return disposition
+
+    if already_rejected_unchanged:
+        disposition.reasons.append(
+            "a previous sweep's follow-through plan for this issue was "
+            "rejected and the issue's content has not changed since; "
+            "not re-planning"
+        )
+        disposition.action = ACTION_REJECTED_UNCHANGED
         return disposition
 
     if is_followthrough_product(partial.body):
@@ -1452,6 +1547,7 @@ def run_followthrough(
     )
     if reasons:
         disposition.reasons.extend(reasons)
+        disposition.rejected_signature = followthrough_signature(partial)
         if not dry_run:
             alert(
                 f"{key}: follow-through plan rejected",

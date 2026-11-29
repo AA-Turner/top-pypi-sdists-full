@@ -8,6 +8,7 @@
 #include <utils/finally.hpp>
 #include <utils/executable_path.hpp>
 #ifdef _WIN32
+#include <backend_selection.hpp>
 #include <whp_x86_64_emulator.hpp>
 #include <utils/win.hpp>
 #elif defined(__ANDROID__) || defined(__APPLE__)
@@ -84,9 +85,10 @@ namespace sogen::sandbox
             configuration += "registry=" + describe_path(settings.registry_directory) + "\n";
             configuration += "network=" + std::string{network::to_string(settings.network)} + "\n";
             configuration += std::string{"spoof-gpu-features="} + (settings.spoof_gpu_features ? "on" : "off") + "\n";
-            // Elevation is not part of the snapshot: the token queries and access checks read it from the current
-            // settings, so a snapshot has to refuse to resume under the other setting.
+            // Elevation and the child process policy are not part of the snapshot: the token queries, access checks and
+            // process creation read them from the current settings, so a snapshot has to refuse to resume under others.
             configuration += std::string{"elevated="} + (settings.elevated ? "on" : "off") + "\n";
+            configuration += std::string{"children="} + (settings.allow_child_processes ? "on" : "off") + "\n";
             configuration +=
                 "max-display-mode=" + (settings.max_display_mode ? to_string(*settings.max_display_mode) : std::string{}) + "\n";
 
@@ -144,9 +146,9 @@ namespace sogen::sandbox
                 const std::vector<document_mount>& document_mounts, const std::filesystem::path& emulation_root,
                 const std::filesystem::path& registry_directory, const std::vector<std::filesystem::path>& registry_files,
                 const std::vector<std::pair<std::string, std::string>>& environment, const network::network_mode network_mode,
-                const bool steam_app_tickets, const bool spoof_gpu_features, const bool elevated,
+                const bool steam_app_tickets, const bool spoof_gpu_features, const bool elevated, const bool enable_children,
                 const std::optional<display_mode>& max_display_mode, const std::filesystem::path& snapshot_directory,
-                const std::filesystem::path& resume_file, managed_process_connection* managed_connection)
+                const std::filesystem::path& resume_file, const std::string& backend_name, managed_process_connection* managed_connection)
         {
             application_settings app_settings{
                 .application = args.empty() ? std::u8string{} : std::u8string(args[0].begin(), args[0].end()),
@@ -182,6 +184,8 @@ namespace sogen::sandbox
             emulator_settings settings{
                 // The sandbox favours speed over exact timing: read the TSC and KUSER_SHARED_DATA natively instead of
                 // trapping every access (the analyzer keeps interception on).
+                // umi can count instructions, but precision would leave its translated code at every one.
+                .use_instruction_precision = backend_name != "umi",
                 .intercept_rdtsc = false,
                 .intercept_kusd = intercept_kusd,
                 .registry_directory = registry_directory.empty() ? get_current_binary_dir() / "registry" : registry_directory,
@@ -189,6 +193,7 @@ namespace sogen::sandbox
                 .steam_app_tickets = steam_app_tickets,
                 .spoof_gpu_features = spoof_gpu_features,
                 .elevated = elevated,
+                .allow_child_processes = enable_children,
                 .max_display_mode = max_display_mode,
             };
 
@@ -216,6 +221,11 @@ namespace sogen::sandbox
                                                        settings.registry_directory.string()};
                     arguments.emplace_back("--network");
                     arguments.emplace_back(network::to_string(network_mode));
+                    if (!backend_name.empty())
+                    {
+                        arguments.emplace_back("--backend");
+                        arguments.push_back(backend_name);
+                    }
                     if (steam_app_tickets)
                     {
                         arguments.emplace_back("--steam-app-tickets");
@@ -227,6 +237,10 @@ namespace sogen::sandbox
                     if (elevated)
                     {
                         arguments.emplace_back("--elevated");
+                    }
+                    if (enable_children)
+                    {
+                        arguments.emplace_back("--enable-children");
                     }
                     if (max_display_mode)
                     {
@@ -286,7 +300,8 @@ namespace sogen::sandbox
             };
 
 #ifdef _WIN32
-            auto emulator = whp::create_x86_64_emulator(vcpu_count);
+            auto emulator =
+                backend_name == "umi" ? create_x86_64_emulator(backend_type::umi, vcpu_count) : whp::create_x86_64_emulator(vcpu_count);
 #elif (defined(__ANDROID__) || defined(__APPLE__)) && defined(__aarch64__)
             auto emulator = create_x86_64_emulator(backend_type::fex);
 #elif defined(__ANDROID__)
@@ -458,6 +473,10 @@ namespace sogen::sandbox
             bool elevated = false;
             app.add_flag("--elevated", elevated,
                          "Run the guest with an elevated administrator token, as an installer or a service expects");
+            bool enable_children = false;
+            app.add_flag("--enable-children", enable_children,
+                         "Let the guest start child processes; without it creating one fails with STATUS_CHILD_PROCESS_BLOCKED, as "
+                         "under Windows' child process policy");
 
             app.add_flag("--spoof-gpu-features", spoof_gpu_features,
                          "Report Vulkan features DXVK requires even if the GPU lacks them (e.g. Mali)");
@@ -474,6 +493,10 @@ namespace sogen::sandbox
                 ->capture_default_str()
                 ->type_name("DIR");
             app.add_option("--resume", resume_file, "Continue a saved process")->type_name("FILE");
+            std::string backend_name{};
+#ifdef _WIN32
+            app.add_option("--backend", backend_name, "CPU backend: whp (default) or umi")->check(CLI::IsMember({"whp", "umi"}));
+#endif
             app.add_option("--managed-process-port", managed_process_port)->group("");
             app.add_option("--managed-process-token", managed_process_token)->group("");
 
@@ -551,8 +574,8 @@ namespace sogen::sandbox
                 const std::vector<std::string_view> views{application.begin(), application.end()};
                 return run(views, parse_root_mode(root_mode).value(), root_layer, std::move(mounts), directory_mounts, document_mounts,
                            emulation_root, registry_directory, registry_files, environment, network_mode, steam_app_tickets,
-                           spoof_gpu_features, elevated, parse_display_mode(max_display_mode_name), snapshot_directory, resume_file,
-                           managed_process ? &*managed_process : nullptr);
+                           spoof_gpu_features, elevated, enable_children, parse_display_mode(max_display_mode_name), snapshot_directory,
+                           resume_file, backend_name, managed_process ? &*managed_process : nullptr);
             }
             catch (const std::exception& e)
             {

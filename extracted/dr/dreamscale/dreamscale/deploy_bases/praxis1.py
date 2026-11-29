@@ -24,11 +24,22 @@ import time
 from dreamscale_core.praxis1_deploy import RTC_TOKEN_ROWS
 
 from dreamscale.control import ControlPlaneClient
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Rtc,
+    Session,
+    Show,
+    cli,
+    cmd,
+    create_flags,
+)
 
 NAME = "praxis-1-base"
 SOURCE_FORMAT = "praxis1"
-ROLES = ("base", "left_wrist", "right_wrist")
 # The custom preset a create names, and its build's steps, as `deployments create --wait` shows
 # them.
 CLI = Base({"custom": "Custom"}, (
@@ -73,8 +84,8 @@ def praxis1_found_lines(found: dict) -> list[str]:
     return lines
 
 
-def praxis1_rtc(checkpoint: dict) -> str:
-    """`trained, experimental (prefix up to 8 of 20 actions)` or `off`."""
+def praxis1_rtc(checkpoint: dict) -> str | None:
+    """`trained, experimental (prefix up to 8 of 20 actions)` or `off` (``prefix_rtc``)."""
     return cmd.prefix_rtc(checkpoint, note="experimental")
 
 
@@ -138,20 +149,6 @@ def runner(embodiment, checkpoint_id, row, model):
     )
 
 
-def parse_role_cameras(values) -> list[dict] | None:
-    """``--camera KEY=ROLE`` (repeatable): the robot's camera key for each role the export
-    trained (base, left_wrist, right_wrist), in the export's order."""
-    if not values:
-        return None
-    out = []
-    for value in values:
-        key, sep, role = str(value).partition("=")
-        if not sep or not key or role not in ROLES:
-            raise ValueError(f"--camera takes KEY=ROLE, the role one of {', '.join(ROLES)}")
-        out.append({"key": key, "role": role})
-    return out
-
-
 def run_add_praxis1(*, repo: str, revision=None, name=None, hf_token=None, path=None,
                     executed=None, joint_unit=None, cameras=None, region="auto", wait=True,
                     keep_warm=None, slug=None, region_fallback=None, rtc_method=None,
@@ -211,26 +208,19 @@ def _create_praxis1(
     revision, name, hf_token, region, wait, keep_warm, slug, region_fallback=None,
 ) -> None:
     """`deployments create --base praxis-1-base`: the export owns the robot and its RTC; the CLI
-    passes only --path, --executed, --joint-unit, --camera KEY=ROLE and --rtc off."""
-    # The CLI's ``given`` carries every robot flag, --rtc included: --rtc is checked on its own.
-    unsupported = {key: value for key, value in given.items()
-                   if key not in ("path", "executed", "rtc")}
-    if preset is not None or hz is not None or steps is not None or rtc_prefix is not None or (
-        rtc not in (None, "off")
-    ) or any(value is not None for value in unsupported.values()):
-        raise cli.typer.BadParameter(
-            "Praxis-1 reads its robot from the export; pass only --path, --executed, "
-            "--camera KEY=ROLE and --rtc off."
-        )
-    try:
-        cameras = parse_role_cameras(camera)
-    except ValueError as exc:
-        raise cli.typer.BadParameter(str(exc), param_hint="'--camera'") from exc
+    passes --path, --rtc off and the robot flags its create fields declare (create_flags)."""
+    if (rtc_prefix is not None or rtc not in (None, "off")
+            or given.get("rtc_max_delay") is not None):
+        raise cli.typer.BadParameter("Praxis-1 reads its RTC from the export; omit --rtc-prefix "
+                                     "and --rtc-max-delay, and pass --rtc off or no --rtc.")
+    robot = create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz,
+                                    executed=executed, steps=steps, joint_unit=joint_unit)
     result = {}
     cli._run(
         lambda **kwargs: result.update(run_add_praxis1(**kwargs)),
         repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
-        executed=executed, joint_unit=joint_unit, cameras=cameras,
+        executed=robot.get("executed_actions"), joint_unit=robot.get("joint_unit"),
+        cameras=robot.get("cameras"),
         region=region or cmd.AUTO_REGION, wait=wait, keep_warm=keep_warm, slug=slug,
         region_fallback=region_fallback, rtc_method=rtc,
     )
@@ -245,12 +235,15 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="praxis1", name=NAME, label="Praxis-1", cli=CLI, listed_as=NAME,
-    exported=EXPORTED,
-    robot_line=praxis1_robot_line, describe_rtc=praxis1_rtc, set_rtc=set_rtc,
-    create=_create_praxis1,
-    detects_as_base=True, found_lines=praxis1_found_lines,
-    runner=runner, run_command=run_command,
-    # Its exports of bimanual xArm 7 recordings (16 joint targets in radians, cameras by role).
-    robots=("xarm7",),
-    robot_observe={"xarm7": "dreamscale.policy.praxis1_deployment:xarm7_deployment_observe"},
+    create=Create(command=_create_praxis1),
+    show=Show(robot_line=praxis1_robot_line, describe_rtc=praxis1_rtc),
+    detect=Detect(as_itself=True, found_lines=praxis1_found_lines),
+    rtc=Rtc(set=set_rtc),
+    session=Session(
+        exported=EXPORTED, runner=runner, run_command=run_command,
+        # Its exports of bimanual xArm 7 recordings (16 joint targets in radians, cameras by
+        # role).
+        robots=("xarm7",),
+        robot_observe={"xarm7": "dreamscale.policy.praxis1_deployment:xarm7_deployment_observe"},
+    ),
 )

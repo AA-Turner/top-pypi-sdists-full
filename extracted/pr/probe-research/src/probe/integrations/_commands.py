@@ -2,13 +2,15 @@
 register checkpoint, config, stop, pause and resume on rank 0's run (so its beat declares them), and at a step every
 rank reaches hand rank 0's claimed commands to every rank (`RankChannel`), so a collective save or an LR change
 happens on every rank at the same step, and a pause holds every rank there (D23). Rank 0 answers. A kind the script registered itself (`run.on(TrainerCommand.EVAL_NOW, fn)`)
-runs on rank 0 at the same point. Why: sdk/run/commands/DESIGN.md "Every rank"."""
+runs on rank 0 at the same point. A config's learning rate is set through the integration's `LrSetter`, on every
+rank or on none (`apply_config`). Why: sdk/run/commands/DESIGN.md "Every rank"."""
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, Protocol
 
 from probe.sdk.run.commands.pause import do_commands, restart_progress, run_commands
 from probe.sdk.run.commands.ranks import RankChannel, get_world
@@ -19,15 +21,85 @@ BUILT_IN = ("checkpoint", "config", "stop", "pause", "resume")
 LR_KEYS = ("lr", "learning_rate")
 
 
+#: How many ranks a refusal names before it says "and N more".
+_NAMED_RANKS = 4
+#: How much of a rank's error a refusal carries.
+_ERROR_CHARS = 300
+
+
 def _refuse_outside_step_end(*_args: Any) -> None:
     raise RuntimeError("the integration takes this command at its step end, on every rank")
 
 
-class TrainerCommands:
-    """One integration's commands, on every rank. `run` is rank 0's handle (None elsewhere)."""
+class LrSetter(Protocol):
+    """How one rank's learning rate is read and set: the integration's optimizers and schedulers (`OptimizerLrSetter`),
+    or Megatron's scheduler (`integrations/miles/training/learning_rate.py`)."""
 
-    def __init__(self) -> None:
-        self.channel = RankChannel()
+    def get_rate(self) -> float | None:
+        """The base rate this rank trains at now (the schedule's peak, not this step's value); None when unknown."""
+
+    def check_rate(self, lr: float) -> str | None:
+        """Why this rank cannot take ``lr``, or None. Changes nothing."""
+
+    def set_rate(self, lr: float) -> None:
+        """Make ``lr`` this rank's base rate, so the schedule goes on from it. Notes what it changes first."""
+
+    def restore_rate(self) -> None:
+        """Put back exactly what the last `set_rate` changed (each group's own rate); nothing when none ran."""
+
+    def read_rate(self) -> float | None:
+        """The base rate every part of this rank trains at now; None when its parts disagree."""
+
+
+class OptimizerLrSetter:
+    """Torch optimizers and LambdaLR-shaped schedulers (HF's, Lightning's usual): `set_learning_rate`."""
+
+    def __init__(self, optimizers: Iterable[Any], schedulers: Iterable[Any]) -> None:
+        self.optimizers, self.schedulers = list(optimizers), list(schedulers)
+        self._saved: list[tuple[Any, str, Any]] | None = None
+
+    def get_rate(self) -> float | None:
+        rates = self._get_rates()
+        return rates[0] if rates else None
+
+    def check_rate(self, lr: float) -> str | None:
+        return None if self._get_rates() else "this rank has no optimizer learning rate to set"
+
+    def set_rate(self, lr: float) -> None:
+        groups = [group for optimizer in self.optimizers for group in getattr(optimizer, "param_groups", [])]
+        saved: list[tuple[Any, str, Any]] = [(group, key, group[key]) for group in groups
+                                             for key in ("lr", "initial_lr") if key in group]  # fmt: skip
+        saved += [(scheduler, "base_lrs", list(scheduler.base_lrs)) for scheduler in self.schedulers
+                  if hasattr(scheduler, "base_lrs")]  # fmt: skip
+        self._saved = saved
+        set_learning_rate(lr, self.optimizers, self.schedulers)
+
+    def restore_rate(self) -> None:
+        for owner, key, value in self._saved or []:
+            if isinstance(owner, dict):
+                owner[key] = value
+            else:
+                setattr(owner, key, value)
+
+    def read_rate(self) -> float | None:
+        rates = set(self._get_rates())
+        return rates.pop() if len(rates) == 1 else None
+
+    def _get_rates(self) -> list[float]:
+        """Each scheduler's bases when there is one (a group's `lr` is this step's value), else each group's `lr`."""
+        bases = [float(lr) for scheduler in self.schedulers for lr in getattr(scheduler, "base_lrs", None) or []]
+        if bases:
+            return bases
+        return [float(group["lr"]) for optimizer in self.optimizers for group in getattr(optimizer, "param_groups", [])
+                if "lr" in group]  # fmt: skip
+
+
+class TrainerCommands:
+    """One integration's commands, on every rank. `run` is rank 0's handle (None elsewhere). ``channel`` sets how
+    often the ranks meet (`RankChannel`: every 20 steps by default)."""
+
+    def __init__(self, channel: RankChannel | None = None) -> None:
+        self.channel = channel or RankChannel()
         #: Checkpoints asked for, answered once the framework saved (rank 0).
         self.pending_saves: list[dict] = []
         #: A pause was answered at a step end and holds at `hold`, once the step's metrics were sent.
@@ -35,17 +107,22 @@ class TrainerCommands:
         #: The run that pause was answered on (rank 0): the run reads paused until the job holds and resumes.
         self._paused_run_id: str | None = None
 
-    def begin(self, run: Any) -> None:
-        """At train begin, on every rank: say this rank takes commands; on rank 0, declare the built-in kinds, all
-        three on one beat (one at a time put a beat saying only `checkpoint` on the wire, and it could land last)."""
+    def begin(self, run: Any, kinds: Iterable[str] | None = None) -> None:
+        """At train begin, on every rank: say this rank takes commands; on rank 0, declare ``kinds`` (`register_kinds`)."""
         self.channel.announce()
         if self.is_hold_due:
             self.is_hold_due = self._should_keep_hold(run)
+        self.register_kinds(run, kinds)
+
+    def register_kinds(self, run: Any, kinds: Iterable[str] | None = None) -> None:
+        """On rank 0: declare ``kinds`` (every built-in run kind when None), all on one beat (one at a time put a beat
+        saying only `checkpoint` on the wire, and it could land last)."""
         if run is None or not hasattr(run, "_add_handlers"):
             return
         from probe.sdk.run.commands.commands import RUN_KINDS
 
-        run._add_handlers({kind.value: _refuse_outside_step_end for kind in RUN_KINDS}, should_replace=False)
+        chosen = [kind.value for kind in RUN_KINDS] if kinds is None else list(kinds)
+        run._add_handlers(dict.fromkeys(chosen, _refuse_outside_step_end), should_replace=False)
         run._commands.is_shared = True
 
     def take(self, run: Any, step: int) -> list[dict]:
@@ -109,22 +186,47 @@ class TrainerCommands:
         if run is not None:
             run._answer_command(command)
 
-    def apply_config(self, run: Any, command: dict, optimizers: Iterable[Any], schedulers: Iterable[Any]) -> None:
-        """Set the asked learning rate on every optimizer and scheduler of this rank, so the schedule's shape
-        continues from the new base; rank 0 answers and records what was applied on `run.config`."""
+    def apply_config(self, run: Any, command: dict, setter: LrSetter) -> float | None:
+        """Every rank, with the same command: set the asked learning rate through ``setter``, on every rank or on none
+        (Codex O1). Every rank checks it first; after setting, every rank's rate is read back, and when one differs
+        every rank puts its old rate back. Rank 0 answers (`previous` is its old rate) and records the rate on
+        `run.config`. The rate applied, or None. Every local step is guarded, so every rank reaches each gather."""
         values = dict((command.get("args") or {}).get("values") or {})
         lr_key = next((key for key in LR_KEYS if key in values), None)
-        if lr_key is not None:
-            set_learning_rate(float(values[lr_key]), optimizers, schedulers)
-        if run is None:
-            return
         if lr_key is None:
             self.answer(run, command, reason=f"this integration applies {' or '.join(LR_KEYS)}; register "
                                              "run.on(CommandKind.CONFIG, ...) for the others")  # fmt: skip
-            return
-        # Asked for by a person: a change, never a surprise to warn about.
-        run.update_config({lr_key: values[lr_key]}, allow_val_change=True)
-        self.answer(run, command, result={"applied": [lr_key], "not_applied": sorted(set(values) - {lr_key})})
+            return None
+        lr = _to_rate(values[lr_key])
+        if lr is None:
+            self.answer(run, command, reason=f"{lr_key} must be a number 0 or above, not {values[lr_key]!r}")
+            return None
+        refusals = self.channel.gather(_call(lambda: setter.check_rate(lr)))
+        if any(refusals):
+            self.answer(run, command, reason=_describe_refusals(refusals))
+            return None
+        previous = _call(setter.get_rate, should_return_error=False)
+        failed = _call(lambda: setter.set_rate(lr))
+        try:
+            rates = self.channel.gather(None if failed else _call(setter.read_rate, should_return_error=False))
+        except BaseException:
+            _call(lambda: setter.restore_rate())  # the ranks cannot agree any more: this one at least trains as before
+            raise
+        off = [rank for rank, rate in enumerate(rates) if rate != lr]
+        if off:
+            _call(lambda: setter.restore_rate())
+            self.answer(run, command, reason=f"{_list_ranks(off)} did not take {lr_key} {lr!r} (read back "
+                                             f"{[rates[rank] for rank in off[:_NAMED_RANKS]]}), so every rank went "
+                                             "back to its old rate")  # fmt: skip
+            return None
+        if run is not None:
+            # Asked for by a person: a change, never a surprise to warn about. The rate as applied, not as typed.
+            _call(lambda: run.update_config({lr_key: lr}, allow_val_change=True))
+        result: dict[str, Any] = {"applied": [lr_key], "not_applied": sorted(set(values) - {lr_key})}
+        if previous is not None:
+            result["previous"] = {lr_key: previous}
+        self.answer(run, command, result=result)
+        return lr
 
     @property
     def save_command_id(self) -> str | None:
@@ -167,6 +269,43 @@ def apply_resume_overrides(run: Any, optimizers: Iterable[Any], schedulers: Iter
     return applied
 
 
+def _to_rate(value: Any) -> float | None:
+    """A config value as a learning rate: a finite number 0 or above (a bool is not one), else None."""
+    if isinstance(value, bool):
+        return None
+    try:
+        rate = float(value)
+    except (TypeError, ValueError, OverflowError):  # OverflowError: a JSON integer past a float's range
+        return None
+    return rate if math.isfinite(rate) and rate >= 0 else None
+
+
+def _call(function: Callable[[], Any], *, should_return_error: bool = True) -> Any:
+    """``function()``; an error comes back as its text (cut to `_ERROR_CHARS`, it goes into a refusal) or None, never
+    raised: a rank that raised before a gather would leave every other rank waiting in it."""
+    try:
+        return function()
+    except Exception as exc:  # noqa: BLE001 -- see the docstring
+        return f"{type(exc).__name__}: {exc}"[:_ERROR_CHARS] if should_return_error else None
+
+
+def _list_ranks(ranks: list[int]) -> str:
+    named = ", ".join(str(rank) for rank in ranks[:_NAMED_RANKS])
+    more = f" and {len(ranks) - _NAMED_RANKS} more" if len(ranks) > _NAMED_RANKS else ""
+    return f"rank{'s' if len(ranks) > 1 else ''} {named}{more}"
+
+
+def _describe_refusals(refusals: list[str | None]) -> str:
+    """Why some ranks cannot take a rate, each reason once with the ranks that gave it."""
+    by_reason: dict[str, list[int]] = {}
+    for rank, reason in enumerate(refusals):
+        if reason:
+            by_reason.setdefault(str(reason), []).append(rank)
+    if len(refusals) == 1:
+        return next(iter(by_reason))
+    return "; ".join(f"{_list_ranks(ranks)}: {reason}" for reason, ranks in by_reason.items())
+
+
 def set_learning_rate(lr: float, optimizers: Iterable[Any], schedulers: Iterable[Any]) -> None:
     """Every param group's `lr` (and `initial_lr`), and each scheduler's `base_lrs`: a LambdaLR-shaped schedule
     (HF's, Lightning's usual) then multiplies the new base."""
@@ -180,4 +319,5 @@ def set_learning_rate(lr: float, optimizers: Iterable[Any], schedulers: Iterable
             scheduler.base_lrs = [lr for _ in scheduler.base_lrs]
 
 
-__all__ = ["BUILT_IN", "LR_KEYS", "TrainerCommands", "apply_resume_overrides", "get_save_result", "set_learning_rate"]
+__all__ = ["BUILT_IN", "LR_KEYS", "LrSetter", "OptimizerLrSetter", "TrainerCommands", "apply_resume_overrides",
+           "get_save_result", "set_learning_rate"]

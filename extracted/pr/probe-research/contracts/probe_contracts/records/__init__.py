@@ -54,14 +54,14 @@ from .metric_point import MetricNonFinite, MetricPoint
 from .plan import PLAN_STAGE_KEY_PATTERN, PlanStageStatus
 from .project import Project, ProjectKind
 from .records import Record
-from .run import LIVE_RUN_STATUSES, ParentRelation, Run, RunCounts, RunStatus, RunType
+from .run import OPEN_RUN_STATUSES, ParentRelation, Run, RunCounts, RunStatus, RunType
 from .span import Span
 
 __all__ = [
     "CLAIM_WITHIN_SECONDS",
     "COMMAND_ARGS",
     "EDIT_OP_ARGS",
-    "LIVE_RUN_STATUSES",
+    "OPEN_RUN_STATUSES",
     "PLAN_STAGE_KEY_PATTERN",
     "RUN_KINDS",
     "SAMPLE_KINDS",

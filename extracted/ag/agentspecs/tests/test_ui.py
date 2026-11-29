@@ -48,7 +48,7 @@ def test_a_renderer_is_not_a_ui():
 
 def test_a_ui_spec_is_a_reactor_plugin_named_for_its_file():
     catalogue = ui.UI_CATALOGUE
-    assert {"chat", "notebook", "document", "a2ui-surface", "app-page", "app-rules", "pap-sign-in", "page-layout"} <= set(
+    assert {"chat", "notebook", "document", "a2ui-surface", "app-page", "app-rules", "poppy-sign-in", "page-layout"} <= set(
         catalogue
     )
     folders = [spec.folder for spec in catalogue.values()]
@@ -256,7 +256,7 @@ def test_every_application_of_the_catalogue_names_ui_plugins_its_renderers_allow
 
 
 def test_an_application_of_the_catalogue_lists_the_ui_plugins_it_is_drawn_with():
-    """What each catalogue application lists in `ui` is what its kind, layout, outputs, PAP and components mount.
+    """What each catalogue application lists in `ui` is what its kind, layout, outputs, Poppy and components mount.
 
     The mapping is `ui_of` (`ui_for` on the spec's facts): agent-runtimes' `uiFor` is held to the same
     cases (`agent_runtimes/tests/fixtures/app_ui.json`), and seeds a new blank application with it.
@@ -349,7 +349,7 @@ def test_a_ui_says_where_it_goes_in_the_chat():
 
 #: The seed agents that bring cards to the chat. The seventh, the Data Analyst
 #: (18 November 2026), brings none yet: what it does lands in the notebook's cells.
-SEED_AGENTS = ["worker-marketer", "worker-shopper", "worker-accountant", "worker-traveller", "worker-terra", "worker-steward-aws"]
+SEED_AGENTS = ["marketer", "shopper", "accountant", "traveller", "terra", "steward-aws"]
 
 
 def _brought(agent_id):
@@ -380,14 +380,14 @@ def test_each_seed_agent_has_ui_in_the_chat_and_an_a2ui_message(agent_id):
 
 
 SEED_AGENTS_WITH_COMPOSER = {
-    "worker-marketer": "marketer-tryout",
-    "worker-shopper": "shopper-tryout",
-    "worker-accountant": "accountant-tryout",
-    "worker-traveller": "traveller-tryout",
-    "worker-terra": "terra-tryout",
-    "worker-steward-aws": "aws-steward-tryout",
-    "worker-data-analyst": "data-analyst-tryout",
-    "worker-functional-analyst": "functional-analyst-tryout",
+    "marketer": "marketer-tryout",
+    "shopper": "shopper-tryout",
+    "accountant": "accountant-tryout",
+    "traveller": "traveller-tryout",
+    "terra": "terra-tryout",
+    "steward-aws": "aws-steward-tryout",
+    "data-analyst": "data-analyst-tryout",
+    "functional-analyst": "functional-analyst-tryout",
 }
 
 

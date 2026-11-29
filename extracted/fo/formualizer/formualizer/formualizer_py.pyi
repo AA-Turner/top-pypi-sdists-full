@@ -70,6 +70,7 @@ __all__ = [
     "Workbook",
     "WorkbookConfig",
     "WorkbookMode",
+    "WriteRangeReport",
     "XlsxPathSource",
     "load_workbook",
     "load_workbook_bytes",
@@ -1172,9 +1173,39 @@ class Sheet:
         r"""
         Get a single cell's stored data (no evaluation)
         """
-    def set_values_batch(self, start_row: builtins.int, start_col: builtins.int, rows: builtins.int, _cols: builtins.int, data: list) -> None:
+    def set_values(self, start_row: builtins.int, start_col: builtins.int, rows: typing.Any) -> WriteRangeReport:
         r"""
-        Batch set values into a rectangle
+        Write a dense, row-major 2D sequence of values starting at 1-based `(start_row, start_col)`.
+        
+        Ragged rows are supported without overwriting trailing cells past each row's length.
+        Returns a [`WriteRangeReport`] describing the written bounds and whether undo history
+        was cleared.
+        """
+    def set_columns(self, start_row: builtins.int, start_col: builtins.int, data: typing.Any, *, headers: builtins.bool = False) -> WriteRangeReport:
+        r"""
+        Write dense, column-major data starting at 1-based `(start_row, start_col)`.
+        
+        Accepts:
+        - Any Arrow PyCapsule producer implementing `__arrow_c_stream__` or `__arrow_c_array__`
+          (Polars, PyArrow, DuckDB, Nanoarrow, pandas when `pyarrow` is installed).
+        - A mapping of column names to columns (`dict[str, column]`).
+        - A sequence of columns, where each column is a 1D buffer-protocol array (`array.array`,
+          `memoryview`, NumPy `ndarray`), an Arrow array, or a Python sequence.
+        
+        When `headers=True`, schema or mapping column names are written into `start_row`
+        and data starts on `start_row + 1`.
+        """
+    def set_cells(self, cells: typing.Any) -> WriteRangeReport:
+        r"""
+        Write sparse cell patches on this sheet.
+        
+        Accepts either an iterable of 1-based `(row, col, value)` triples or a mapping
+        `{(row, col): value}`. Duplicate coordinates resolve deterministically in
+        last-write-wins order.
+        """
+    def set_values_batch(self, start_row: builtins.int, start_col: builtins.int, rows: builtins.int, _cols: builtins.int, data: list) -> WriteRangeReport:
+        r"""
+        Deprecated alias for [`Sheet.set_values`].
         """
     def set_formulas_batch(self, start_row: builtins.int, start_col: builtins.int, rows: builtins.int, _cols: builtins.int, formulas: list) -> None:
         r"""
@@ -1682,6 +1713,21 @@ class Workbook:
         Engine or workbook-lock poison state. True means discard this workbook.
         This health query reports a poisoned lock without recovering its contents.
         """
+    @property
+    def changelog_enabled(self) -> builtins.bool:
+        r"""
+        Whether changelog recording for undo/redo is currently enabled.
+        """
+    @property
+    def can_undo(self) -> builtins.bool:
+        r"""
+        Whether `undo()` currently has an action/change to revert.
+        """
+    @property
+    def can_redo(self) -> builtins.bool:
+        r"""
+        Whether `redo()` currently has an undone action/change to replay.
+        """
     def inspect_cell(self, address: builtins.str, *, include_values: builtins.bool = True) -> CellSnapshotReport:
         r"""
         Inspect one cell without evaluating it. Raises `InspectionError`; inspect its `code` attribute for a stable category.
@@ -1702,9 +1748,9 @@ class Workbook:
         r"""
         Page row-major through a finite or open A1 range without evaluating it.
         """
-    def __new__(cls, *, mode: typing.Optional[WorkbookMode] = None, config: typing.Optional[WorkbookConfig] = None, span_evaluation: typing.Optional[builtins.bool] = None) -> Workbook: ...
+    def __new__(cls, *, mode: typing.Optional[WorkbookMode] = None, config: typing.Optional[WorkbookConfig] = None, enable_changelog: typing.Optional[builtins.bool] = None, span_evaluation: typing.Optional[builtins.bool] = None) -> Workbook: ...
     @classmethod
-    def load_path(cls, path: builtins.str, strategy: typing.Optional[builtins.str] = None, backend: typing.Optional[builtins.str] = None, *, path_source: typing.Optional[XlsxPathSource] = None, mode: typing.Optional[WorkbookMode] = None, config: typing.Optional[WorkbookConfig] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook:
+    def load_path(cls, path: builtins.str, strategy: typing.Optional[builtins.str] = None, backend: typing.Optional[builtins.str] = None, *, path_source: typing.Optional[XlsxPathSource] = None, mode: typing.Optional[WorkbookMode] = None, config: typing.Optional[WorkbookConfig] = None, enable_changelog: typing.Optional[builtins.bool] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook:
         r"""
         Class method: load an XLSX workbook from a file path.
         
@@ -1712,7 +1758,7 @@ class Workbook:
         
         Args:
             path: Path to the `.xlsx` file.
-            backend: `native` (default), `calamine` (native alias), or `umya`.
+            backend: `native` (default) or `calamine` (native compatibility alias).
             path_source: `XlsxPathSource.SHARED_FILE` (the safe default) or
                 `XlsxPathSource.DIRECT_MMAP`. Direct mmap requires a native
                 Calamine `.xlsx` path whose underlying file is not destructively
@@ -1750,9 +1796,9 @@ class Workbook:
         ```
         """
     @classmethod
-    def from_path(cls, path: builtins.str, backend: typing.Optional[builtins.str] = None, *, path_source: typing.Optional[XlsxPathSource] = None, mode: typing.Optional[WorkbookMode] = None, config: typing.Optional[WorkbookConfig] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook: ...
+    def from_path(cls, path: builtins.str, backend: typing.Optional[builtins.str] = None, *, path_source: typing.Optional[XlsxPathSource] = None, mode: typing.Optional[WorkbookMode] = None, config: typing.Optional[WorkbookConfig] = None, enable_changelog: typing.Optional[builtins.bool] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook: ...
     @classmethod
-    def from_bytes(cls, data: bytes, backend: typing.Optional[builtins.str] = None, *, mode: typing.Optional[WorkbookMode] = None, config: typing.Optional[WorkbookConfig] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook:
+    def from_bytes(cls, data: bytes, backend: typing.Optional[builtins.str] = None, *, mode: typing.Optional[WorkbookMode] = None, config: typing.Optional[WorkbookConfig] = None, enable_changelog: typing.Optional[builtins.bool] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook:
         r"""
         Class method: load an XLSX workbook from in-memory bytes.
         
@@ -1769,9 +1815,9 @@ class Workbook:
         Serialize the current workbook contents into XLSX bytes.
         
         Notes:
-        - This currently uses the `umya` backend.
+        - Uses Formualizer's built-in native OOXML serializer (`backend="native"`).
         - Output is generated from the in-memory workbook model; original XLSX styling
-          and package metadata are not preserved by the Python binding.
+          and unrelated package metadata are not preserved.
         """
     def add_sheet(self, name: builtins.str) -> None:
         r"""
@@ -1833,11 +1879,8 @@ class Workbook:
         flag and never take the lock.
         
         Every other method (`get_value`, `set_value`, `sheet_names`,
-        `evaluate_cell`, `to_xlsx_bytes`, `Sheet.get_cell`, ...) now raises
+        `evaluate_cell`, `to_xlsx_bytes`, `Sheet.get_cell`, ...) raises
         `RuntimeError` when called from a callback rather than hanging forever.
-        `get_value` may still return from the compatibility cache without
-        raising, but that is a cache hit, not a supported operation — do not
-        rely on it.
         
         A callback *may* use a different `Workbook` instance, and may of course
         use any non-formualizer Python state.
@@ -2010,8 +2053,56 @@ class Workbook:
         """
     def evaluate_cells(self, targets: list) -> typing.Any: ...
     def get_eval_plan(self, targets: list, *, build_graph_if_needed: builtins.bool = True) -> EvaluationPlan: ...
-    def cancel(self) -> None: ...
-    def reset_cancel(self) -> None: ...
+    def cancel(self) -> None:
+        r"""
+        Request cancellation of an evaluation on this workbook.
+        
+        Safe to call from any thread and from inside a custom-function
+        callback (it only sets a flag; it never takes the workbook lock).
+        
+        Contract
+        --------
+        A cancel request stops exactly one blocking evaluation
+        (`evaluate_all`, `evaluate_cell`, `evaluate_cells`):
+        
+        - If one is running, it stops at its next checkpoint (between formula
+          cells, and inside long-running functions) and raises
+          `ExcelEvaluationError` with `kind == "Cancelled"`. Cells that had not
+          finished are left dirty: they keep their previous values and are
+          recomputed by the next evaluation.
+        - If none is running, the request stays pending and the *next* blocking
+          evaluation raises the same error without computing anything. A
+          request is therefore never lost to a race with the start of an
+          evaluation. `reset_cancel()` withdraws a pending request.
+        
+        Either way the request is consumed when that evaluation returns, so
+        the evaluation after it runs normally. An evaluation that finishes
+        before it observes a late request returns normally and still consumes
+        it.
+        
+        Cooperative recalculation (`begin_recalc`, `recalc`, `evaluate_async`)
+        has its own handle: `cancel()` also stops the step that is running,
+        but starting a job discards a pending request; use `RecalcJob.cancel()`
+        or the step's `CancelToken` there.
+        
+        Example:
+        ```python
+            wb.cancel()
+            try:
+                wb.evaluate_all()
+            except fz.ExcelEvaluationError as e:
+                assert e.kind == "Cancelled"
+            wb.evaluate_all()  # the request was consumed; this one runs
+        ```
+        """
+    def reset_cancel(self) -> None:
+        r"""
+        Withdraw a pending `cancel()` request, so the next evaluation runs.
+        
+        This is for a request no evaluation has started on. Calling it from
+        another thread while an evaluation is running races with that
+        evaluation: it may or may not still be stopped.
+        """
     def set_temporal_egress(self, policy: builtins.str) -> None:
         r"""
         Choose temporal output as native Python datetime values (default) or floats.
@@ -2051,12 +2142,51 @@ class Workbook:
     def undo(self) -> None:
         r"""
         Undo the most recent workbook edit.
+        
+        Raises `RuntimeError` if changelog recording is disabled and no explicit
+        action journal is present.
         """
     def redo(self) -> None:
         r"""
         Redo the most recently undone edit.
+        
+        Raises `RuntimeError` if changelog recording is disabled and no explicit
+        action journal is present.
         """
-    def set_values_batch(self, sheet: builtins.str, start_row: builtins.int, start_col: builtins.int, data: list) -> None: ...
+    def set_values(self, sheet: builtins.str, start_row: builtins.int, start_col: builtins.int, rows: typing.Any) -> WriteRangeReport:
+        r"""
+        Write a dense, row-major 2D sequence of values starting at 1-based `(start_row, start_col)`.
+        
+        Ragged rows are supported without overwriting trailing cells past each row's length.
+        Returns a [`WriteRangeReport`] with the written bounds and whether undo history was cleared.
+        """
+    def set_columns(self, sheet: builtins.str, start_row: builtins.int, start_col: builtins.int, data: typing.Any, *, headers: builtins.bool = False) -> WriteRangeReport:
+        r"""
+        Write dense, column-major data starting at 1-based `(start_row, start_col)`.
+        
+        Accepts:
+        - Any Arrow PyCapsule producer implementing `__arrow_c_stream__` or `__arrow_c_array__`
+          (Polars, PyArrow, DuckDB, Nanoarrow, pandas when `pyarrow` is installed).
+        - A mapping of column names to columns (`dict[str, column]`).
+        - A sequence of columns, where each column is a 1D buffer-protocol array (`array.array`,
+          `memoryview`, NumPy `ndarray`), an Arrow array, or a Python sequence.
+        
+        Arrow streams are drained and converted into engine-owned column buffers before the
+        workbook write lock is acquired. When `headers=True`, schema or mapping column names
+        are written into `start_row` and data starts on `start_row + 1`.
+        """
+    def set_cells(self, sheet: builtins.str, cells: typing.Any) -> WriteRangeReport:
+        r"""
+        Write sparse cell patches onto `sheet`.
+        
+        Accepts either an iterable of 1-based `(row, col, value)` triples or a mapping
+        `{(row, col): value}`. Duplicate coordinates resolve deterministically in
+        last-write-wins order.
+        """
+    def set_values_batch(self, sheet: builtins.str, start_row: builtins.int, start_col: builtins.int, data: list) -> WriteRangeReport:
+        r"""
+        Deprecated alias for [`Workbook.set_values`].
+        """
     def set_formulas_batch(self, sheet: builtins.str, start_row: builtins.int, start_col: builtins.int, formulas: list) -> None: ...
     def __getitem__(self, name: builtins.str, /) -> Sheet:
         r"""
@@ -2084,6 +2214,27 @@ class WorkbookConfig:
     """
     def __new__(cls, *, mode: WorkbookMode = ..., eval_config: typing.Optional[EvaluationConfig] = None, enable_changelog: typing.Optional[builtins.bool] = None, span_evaluation: typing.Optional[builtins.bool] = None) -> WorkbookConfig: ...
     def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class WriteRangeReport:
+    r"""
+    Summary returned by bulk cell-write operations (`set_values`, `set_columns`, `set_cells`).
+    
+    Coordinates are 1-based inclusive bounds of the written cells. When an
+    operation writes zero cells, all four coordinate fields are `0`.
+    """
+    @property
+    def start_row(self) -> builtins.int: ...
+    @property
+    def start_col(self) -> builtins.int: ...
+    @property
+    def end_row(self) -> builtins.int: ...
+    @property
+    def end_col(self) -> builtins.int: ...
+    @property
+    def history_cleared(self) -> builtins.bool: ...
+    def __repr__(self) -> builtins.str: ...
+    def __eq__(self, other: typing.Any, /) -> builtins.bool: ...
 
 @typing.final
 class FormulaDialect(enum.Enum):
@@ -2253,7 +2404,7 @@ class XlsxPathSource(enum.Enum):
     def __str__(self) -> builtins.str: ...
     def __repr__(self) -> builtins.str: ...
 
-def load_workbook(path: builtins.str, strategy: typing.Optional[builtins.str] = None, *, backend: typing.Optional[builtins.str] = None, path_source: typing.Optional[XlsxPathSource] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook:
+def load_workbook(path: builtins.str, strategy: typing.Optional[builtins.str] = None, *, backend: typing.Optional[builtins.str] = None, path_source: typing.Optional[XlsxPathSource] = None, enable_changelog: typing.Optional[builtins.bool] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook:
     r"""
     Load an XLSX workbook from a filesystem path.
     
@@ -2262,7 +2413,7 @@ def load_workbook(path: builtins.str, strategy: typing.Optional[builtins.str] = 
     Args:
         path: Path to an `.xlsx` file.
         strategy: Currently accepted for backward compatibility; loading is eager.
-        backend: `native` (default), `calamine` (native alias), or `umya`.
+        backend: `native` (default) or `calamine` (native compatibility alias).
         path_source: `XlsxPathSource.SHARED_FILE` (the safe default) or
             `XlsxPathSource.DIRECT_MMAP`. Direct mmap retains an actual read-only
             mapping; the underlying file must not be destructively modified or
@@ -2285,14 +2436,14 @@ def load_workbook(path: builtins.str, strategy: typing.Optional[builtins.str] = 
     ```
     """
 
-def load_workbook_bytes(data: bytes, strategy: typing.Optional[builtins.str] = None, backend: typing.Optional[builtins.str] = None, *, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook:
+def load_workbook_bytes(data: bytes, strategy: typing.Optional[builtins.str] = None, backend: typing.Optional[builtins.str] = None, *, enable_changelog: typing.Optional[builtins.bool] = None, span_evaluation: typing.Optional[builtins.bool] = None, load_limits: typing.Optional[dict] = None) -> Workbook:
     r"""
     Load an XLSX workbook from in-memory bytes.
     
     This is the byte-oriented counterpart to `load_workbook(...)`. All hosts,
-    including Pyodide, default to `native`. `backend="calamine"` is a native
-    compatibility alias; explicit `umya` rich reading remains available.
-    `load_limits` has the same native-only dictionary semantics as `load_workbook`.
+    including Pyodide, default to `native`; `backend="calamine"` is a native
+    compatibility alias. `load_limits` has the same native-only dictionary
+    semantics as `load_workbook`.
     """
 
 def parse(formula: builtins.str, dialect: typing.Optional[FormulaDialect] = None) -> ASTNode:
@@ -2324,20 +2475,35 @@ def parse_formula(formula: builtins.str, dialect: typing.Optional[FormulaDialect
     Convenience function to parse a formula string directly
     """
 
-def recalculate_file(path: builtins.str, output: typing.Optional[builtins.str] = None) -> typing.Any:
+def recalculate_file(path: builtins.str, output: typing.Optional[builtins.str] = None, *, limits: SourceRecalculateLimits | None = None) -> typing.Any:
     r"""
     Recalculate an XLSX workbook and write formula cached values back to file.
     
     Args:
         path: Input `.xlsx` path.
         output: Optional output path. If omitted, updates `path` in-place.
+        limits: Optional source-recalculation bounds dictionary (same schema as
+            `recalculate_xlsx_file(..., limits=...)`, e.g. `{"maxFormulaCells": 500_000}`).
+            Omitted fields use `XlsxRecalculateOptions::workbook()` defaults
+            (100,000 formula cells, 64 MiB input/output, 8,000,000 cells, 16,384 columns).
     
     Returns:
-        A summary dictionary containing total/per-sheet evaluated counts and errors.
+        A summary dictionary with `status` (`"success"` or `"errors_found"`),
+        `coverage` (`"complete"` or `"partial"`), `evaluated`, `errors`,
+        `total_formulas`, `total_errors`, `sheets`, `unknown_functions`, and
+        `error_summary` (when non-empty).
     
     Note:
-        Formula text is preserved. Cached-value typing follows the active
-        `umya-spreadsheet` implementation.
+        Uses Formualizer's native source-preserving `xlsx-recalc` engine
+        (`XlsxRecalculateOptions::workbook()`), which honours the workbook's
+        `<calcPr>` and date system while retaining formula text, formatting,
+        and unrelated package parts. Atomic file replacement refuses symlink
+        destinations for safety; pass the resolved target path or use
+        `recalculate_xlsx_file` with an explicit non-symlink output path.
+        When calculation coverage is `"partial"` (for example due to circular
+        references or unknown functions), affected caches are invalidated,
+        incomplete cells are folded into `errors` / `total_errors` / `error_summary`,
+        and `status` is `"errors_found"` rather than `"success"`.
     """
 
 def recalculate_xlsx_bytes(data: bytes, *, error_location_limit: typing.Optional[builtins.int] = None, rng_seed: typing.Optional[builtins.int] = None, deterministic_timestamp_utc: typing.Optional[datetime.datetime] = None, deterministic_timezone: typing.Optional[typing.Any] = None, external_links: builtins.str = 'cached', profile: builtins.str = 'strict', calculation: SourceCalculationPolicy | None = None, require_complete: builtins.bool = False, limits: SourceRecalculateLimits | None = None, physical_telemetry: builtins.bool = False) -> SourceRecalculateResult:

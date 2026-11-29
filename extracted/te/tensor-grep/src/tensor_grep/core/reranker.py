@@ -137,6 +137,7 @@ def _chunk_corpus_with_total_cap(
     *,
     chunk_size: int,
     overlap: int,
+    chunk_mode: str | None = None,
 ) -> tuple[list[Chunk], str | None]:
     """Chunk every file in ``file_paths`` in order, STOPPING before the accumulated chunk count
     would exceed :func:`_rank_corpus_chunk_cap` -- the chokepoint fix for #128d (MED-1): plain
@@ -164,7 +165,12 @@ def _chunk_corpus_with_total_cap(
     fallback_reason: str | None = None
     chunked_file_count = 0
     for path in file_paths:
-        chunks.extend(chunk_file(path, chunk_size=chunk_size, overlap=overlap))
+        if chunk_mode is not None:
+            chunks.extend(
+                chunk_file(path, chunk_size=chunk_size, overlap=overlap, chunk_mode=chunk_mode)
+            )
+        else:
+            chunks.extend(chunk_file(path, chunk_size=chunk_size, overlap=overlap))
         chunked_file_count += 1
         if len(chunks) > cap:
             fallback_reason = (
@@ -184,6 +190,7 @@ def rerank_by_bm25(
     *,
     chunk_size: int = 30,
     overlap: int = 5,
+    chunk_mode: str | None = None,
     index: Bm25Index | None = None,
 ) -> SearchResult:
     """Return a copy of ``result`` with matches re-sorted by best BM25 chunk score (desc).
@@ -199,7 +206,7 @@ def rerank_by_bm25(
     corpus_cap_reason: str | None = None
     if index is None:
         chunks, corpus_cap_reason = _chunk_corpus_with_total_cap(
-            file_paths, chunk_size=chunk_size, overlap=overlap
+            file_paths, chunk_size=chunk_size, overlap=overlap, chunk_mode=chunk_mode
         )
         index = Bm25Index(chunks)
 
@@ -374,6 +381,27 @@ def _validate_hybrid_sqlite_schema(work_db: Path) -> str | None:
         conn.close()
 
 
+_HYBRID_VIEW_MANIFEST_SYNC_HOOK: Callable[[Path, int], None] | None = None
+
+
+def register_hybrid_view_manifest_sync(hook: Callable[[Path, int], None] | None) -> None:
+    """Register a CLI-layer callback to sync ``hybrid_v1`` into the unified manifest."""
+    global _HYBRID_VIEW_MANIFEST_SYNC_HOOK
+    _HYBRID_VIEW_MANIFEST_SYNC_HOOK = hook
+
+
+def _sync_hybrid_view_manifest(resolved_root: Path, *, committed_write: bool) -> None:
+    if not committed_write:
+        return
+    hook = _HYBRID_VIEW_MANIFEST_SYNC_HOOK
+    if hook is None:
+        return
+    try:
+        hook(resolved_root, HYBRID_SCHEMA_VERSION)
+    except (OSError, ValueError):
+        return
+
+
 def _run_cache_fts_query(
     index: HybridSQLiteIndex,
     query: str,
@@ -384,7 +412,7 @@ def _run_cache_fts_query(
     db_path: Path | None,
     needs_publish: bool,
     telemetry: dict[str, Any] | None,
-) -> dict[str, int]:
+) -> tuple[dict[str, int], bool]:
     doc_rows = [
         {
             "doc_id": str(i),
@@ -400,6 +428,7 @@ def _run_cache_fts_query(
     if cache_root is not None:
         index.remove_missing([str(doc["doc_id"]) for doc in doc_rows])
     fts_ranks = index._fts_rankings(query, limit=len(chunks))
+    committed_write = False
     if (
         cache_root is not None
         and resolved_root is not None
@@ -417,12 +446,13 @@ def _run_cache_fts_query(
             from tensor_grep.io.confined import publish_confined
 
             payload = index.db_path.read_bytes()
-            _with_hybrid_cache_lock(
+            published_identity = _with_hybrid_cache_lock(
                 resolved_root,
                 db_path,
                 lambda: publish_confined(resolved_root, db_path, payload),
             )
-    return fts_ranks
+            committed_write = isinstance(published_identity, tuple)
+    return fts_ranks, committed_write
 
 
 def hybrid_rerank(
@@ -445,7 +475,7 @@ def hybrid_rerank(
 
     if cache_root is None:
         with HybridSQLiteIndex(":memory:") as index:
-            fts_ranks = _run_cache_fts_query(
+            fts_ranks, _committed = _run_cache_fts_query(
                 index,
                 query,
                 chunks,
@@ -479,6 +509,7 @@ def hybrid_rerank(
                 raise
 
         raw_bytes, rebuilt_reason = _with_hybrid_cache_lock(resolved_root, db_path, _read_existing)
+        committed_write = False
         with tempfile.TemporaryDirectory(prefix="tg_hybrid_") as tmpdir:
             work_db = Path(tmpdir) / "hybrid.sqlite3"
             needs_publish = raw_bytes is None
@@ -496,7 +527,7 @@ def hybrid_rerank(
                 telemetry["hybrid_index_rebuilt_reason"] = rebuilt_reason
             try:
                 with HybridSQLiteIndex(work_db) as index:
-                    fts_ranks = _run_cache_fts_query(
+                    fts_ranks, committed_write = _run_cache_fts_query(
                         index,
                         query,
                         chunks,
@@ -512,7 +543,7 @@ def hybrid_rerank(
                 for suffix in ("", "-wal", "-shm"):
                     Path(f"{work_db}{suffix}").unlink(missing_ok=True)
                 with HybridSQLiteIndex(work_db) as fresh_index:
-                    fts_ranks = _run_cache_fts_query(
+                    fts_ranks, committed_write = _run_cache_fts_query(
                         fresh_index,
                         query,
                         chunks,
@@ -522,6 +553,8 @@ def hybrid_rerank(
                         needs_publish=True,
                         telemetry=telemetry,
                     )
+        if committed_write and db_path.is_file():
+            _sync_hybrid_view_manifest(resolved_root, committed_write=committed_write)
     dense_ranks = (
         {
             chunk_idx: rank
@@ -765,6 +798,7 @@ def rerank_hybrid(
     *,
     chunk_size: int = 30,
     overlap: int = 5,
+    chunk_mode: str | None = None,
     k: int = DEFAULT_K,
     bm25_index: Bm25Index | None = None,
     dense_index: DenseIndex | None = None,
@@ -810,7 +844,7 @@ def rerank_hybrid(
     corpus_cap_reason: str | None = None
     if bm25_index is None:
         chunks, corpus_cap_reason = _chunk_corpus_with_total_cap(
-            file_paths, chunk_size=chunk_size, overlap=overlap
+            file_paths, chunk_size=chunk_size, overlap=overlap, chunk_mode=chunk_mode
         )
         bm25_index = Bm25Index(chunks)
     chunks = bm25_index.chunks

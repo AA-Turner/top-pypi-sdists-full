@@ -94,7 +94,7 @@ def session_base(model: str | None) -> Any:
     from dreamscale import deploy_bases
 
     base = deploy_bases.of_model(model)
-    return base.session if base is not None else None
+    return base.session.hooks if base is not None else None
 
 
 def runs_robot_deployments(model: str | None) -> bool:
@@ -114,7 +114,8 @@ def waits_for_each_chunk(model: str | None) -> bool:
     (``hold_behavior: "wait"``; ``deploy_bases``). `dreamscale run` drives them in sync mode."""
     from dreamscale import deploy_bases
 
-    return any(base.waits_for_each_chunk and model == base.name for base in deploy_bases.bases())
+    return any(base.session.waits_for_each_chunk and model == base.name
+               for base in deploy_bases.bases())
 
 
 def deployment_only_base(model: str | None) -> tuple[str, str] | None:

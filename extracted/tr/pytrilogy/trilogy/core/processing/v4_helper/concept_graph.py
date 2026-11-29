@@ -56,7 +56,7 @@ from trilogy.core.processing.node_generators.presence_probe import (
     probe_member_address,
 )
 from trilogy.core.processing.node_generators.select_node import root_is_unsourced
-from trilogy.utility import unique
+from trilogy.utility import UniqueList, unique
 
 from .constants import (
     IN_SET_PLAN,
@@ -136,12 +136,12 @@ def _rowset_of(concept: BuildConcept) -> str | None:
 
 def _union_key_siblings(
     concept: BuildConcept, environment: BuildEnvironment
-) -> list[BuildConcept]:
+) -> UniqueList[BuildConcept]:
     """Sibling `union(...)` concepts that stack a key for every arm of this
     union, e.g. `all_k <- union(k1, k2)` beside `all_amt <- union(amt, pad)`.
     Such a sibling is the stacked row identity of this union's output."""
     if not isinstance(concept.lineage, BuildFunction):
-        return []
+        return UniqueList()
     arms = concept.lineage.concept_arguments
     out: list[BuildConcept] = []
     for other in environment.concepts.values():
@@ -2920,7 +2920,7 @@ def build_concept_graph(
         for atom in decompose_condition(clause.conditional):
             atom_row_addrs = [c.address for c in atom.row_arguments]
             row_arg_addresses.update(atom_row_addrs)
-            if not atom.existence_arguments:
+            if not any(atom.existence_arguments):
                 atom_grain = frozenset(
                     k
                     for c in atom.row_arguments
@@ -2930,7 +2930,7 @@ def build_concept_graph(
                 for address in atom_row_addrs:
                     gate_grains[address] |= atom_grain
                     gate_peers[address] |= set(atom_row_addrs) - {address}
-            if atom.existence_arguments:
+            if any(atom.existence_arguments):
                 beside_sets.update(atom_row_addrs)
             for arg_group in atom.existence_arguments or ():
                 existence_arg_addresses.update(ec.address for ec in arg_group)

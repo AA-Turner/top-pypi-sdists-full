@@ -15,6 +15,7 @@ from collections import abc
 from pathlib import Path
 
 from ..config import PlaceRoot
+from ..doc_plugins import configured
 from . import display, identity, linked_asks, now, pr, project, questions, status, store, target
 
 _GENERIC_TITLE_PREFIX = re.compile(r"^brief:\s*", re.IGNORECASE)
@@ -89,7 +90,7 @@ class Section:
     needs_text: str = ""  # Markdown: what Now says the lemon needs, as written
     questions: tuple["questions.Item", ...] = ()  # Needs as items, when an entry explains one
     unmatched_questions: tuple[str, ...] = ()
-    project: str = ""  # `ds-monorepo: apps/unified-asset`, or "" without a lemon or Area line
+    project: str = ""  # `my-monorepo: apps/checkout-flow`, or "" without a lemon or Area line
     held: str = ""  # the brief's own state, while its lemon is mid-turn and shows `state` instead
     lemon_id: str = ""
     compact: bool = False  # one of a session's later lemons, drawn in fewer lines
@@ -183,7 +184,7 @@ def _section(
         tail,
         parsed.needs_label,
         parsed.needs,
-        questions.items(parsed.needs, explained, linked_asks.reader(vaults)),
+        questions.items(parsed.needs, explained, linked_asks.reader(vaults, configured.plugins())),
         questions.unmatched(parsed.needs, explained),
         project.label(roots, lemon.place, lemon.cwd, parts.area) if lemon else parts.area,
         lemon_id=_lemon_id(brief.text),

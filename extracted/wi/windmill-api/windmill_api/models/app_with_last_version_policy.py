@@ -36,8 +36,8 @@ class AppWithLastVersionPolicy:
             returned as stored. Optional; when absent it is derived from `on_behalf_of`. Sending it is optional too; it must
             name the same account as `on_behalf_of`, and a pair that disagrees is rejected.
         sandbox (Union[Unset, bool]): Publisher opt-in to app sandbox isolation (alpha). When true the app is isolated
-            from each viewer's Windmill session. When false/absent the app runs same-origin with the viewer's full session
-            (the default, pre-isolation behavior).
+            from each viewer's Windmill session. When false/absent the app runs same-origin with the session of viewers who
+            are members of the app's workspace; anonymous viewers and everyone else always get the isolated render.
         frontend_sdk_scopes (Union[Unset, List[str]]): Raw apps: author-declared scopes for the frontend SDK token.
             Takes effect only when `sandbox` is also true — an unsandboxed bundle runs with the viewer's own session, so no
             token is advertised or minted for it and this list stays inert. On a sandboxed app a non-empty list lets viewers

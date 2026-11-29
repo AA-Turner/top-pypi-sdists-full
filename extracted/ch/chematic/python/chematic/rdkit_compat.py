@@ -48,7 +48,8 @@ __all__ = [
     "PatternFingerprint", "PatternAtomCounts", "PatternBitMask",
     "MolFromSmiles", "MolToSmiles", "MolFromMolBlock", "MolFromMolFile",
     "MolToMolBlock", "SanitizeMol", "Kekulize", "AddHs", "RemoveHs",
-    "MolFromSmarts", "RenumberAtoms", "GetAdjacencyMatrix", "GetDistanceMatrix",
+    "MolFromSmarts", "DeleteSubstructs", "ReplaceSubstructs", "ReplaceSidechains",
+    "RenumberAtoms", "GetAdjacencyMatrix", "GetDistanceMatrix",
     "CanonSmiles", "AllChem", "rdFingerprintGenerator",
     "MolFromMrvBlock", "MolFromMrvFile", "MolToMrvBlock", "MolToMrvFile",
     "SDMolSupplier", "SDWriter", "SmilesMolSupplier", "SmilesWriter",
@@ -484,34 +485,43 @@ class Mol:
 
     # -- Substructure --------------------------------------------------------
 
-    def HasSubstructMatch(self, query) -> bool:
-        """SMARTS string or another Mol (matched by SMILES as query)."""
-        if isinstance(query, _SmartsQuery):
-            return _ch.smarts_match(query._pattern, self._mol)
+    def HasSubstructMatch(self, query, useChirality: bool = False) -> bool:
+        """SMARTS query/string, or another Mol matched with RDKit mol-query
+        semantics (atomic number, nonzero charge/isotope, bond type). With
+        ``useChirality=True`` tetrahedral and E/Z stereo must also agree."""
         if isinstance(query, Mol):
-            return _ch.smarts_match(query._mol.smiles, self._mol)
-        if isinstance(query, str):
-            return _ch.smarts_match(query, self._mol)
+            return _ch.has_mol_substruct(self._mol, query._mol, useChirality)
+        pattern = query._pattern if isinstance(query, _SmartsQuery) else query
+        if isinstance(pattern, str):
+            if useChirality:
+                return self._mol.has_substructure(pattern, use_chirality=True)
+            return _ch.smarts_match(pattern, self._mol)
         return False
 
-    def _smarts_find(self, query) -> list:
-        if isinstance(query, _SmartsQuery):
-            return _ch.smarts_find(query._pattern, self._mol)
+    def _smarts_find(self, query, uniquify: bool = True, maxMatches: int = 1000,
+                     useChirality: bool = False) -> list:
         if isinstance(query, Mol):
-            return _ch.smarts_find(query._mol.smiles, self._mol)
-        if isinstance(query, str):
-            return _ch.smarts_find(query, self._mol)
+            return _ch.mol_substruct_matches(
+                self._mol, query._mol, uniquify, maxMatches, useChirality)
+        pattern = query._pattern if isinstance(query, _SmartsQuery) else query
+        if isinstance(pattern, str):
+            if useChirality:
+                return self._mol.find_matches(pattern, use_chirality=True)
+            return _ch.smarts_find(pattern, self._mol)
         return []
 
-    def GetSubstructMatch(self, query) -> tuple:
+    def GetSubstructMatch(self, query, useChirality: bool = False) -> tuple:
         """First substructure match as a tuple of atom indices (``()`` if none)."""
-        matches = self._smarts_find(query)
+        matches = self._smarts_find(query, True, 1, useChirality)
         return tuple(matches[0]) if matches else ()
 
-    def GetSubstructMatches(self, query, uniquify: bool = True) -> tuple:
-        """All substructure matches as a tuple of atom-index tuples."""
-        matches = self._smarts_find(query)
-        if uniquify:
+    def GetSubstructMatches(self, query, uniquify: bool = True, useChirality: bool = False,
+                            maxMatches: int = 1000) -> tuple:
+        """All substructure matches as a tuple of atom-index tuples, in
+        query-atom order (RDKit's keyword order: ``uniquify``,
+        ``useChirality``, ``useQueryQueryMatches``, ``maxMatches``)."""
+        matches = self._smarts_find(query, uniquify, maxMatches, useChirality)
+        if uniquify and not isinstance(query, Mol):
             seen = set()
             unique = []
             for m in matches:
@@ -519,8 +529,8 @@ class Mol:
                 if key not in seen:
                     seen.add(key)
                     unique.append(tuple(m))
-            return tuple(unique)
-        return tuple(tuple(m) for m in matches)
+            return tuple(unique[:maxMatches])
+        return tuple(tuple(m) for m in matches[:maxMatches])
 
     # -- MOL block -----------------------------------------------------------
 
@@ -817,6 +827,38 @@ def MolToMrvFile(
 def MolFromSmarts(pattern: str) -> _SmartsQuery:
     """Parse a SMARTS pattern for use with ``HasSubstructMatch``."""
     return _SmartsQuery(pattern)
+
+
+def _edit_query(query):
+    if isinstance(query, _SmartsQuery):
+        return query._pattern
+    if isinstance(query, Mol):
+        return query._mol
+    if isinstance(query, str):
+        return query
+    raise TypeError("query must be a Mol, a MolFromSmarts query or SMARTS text")
+
+
+def DeleteSubstructs(mol: Mol, query, onlyFrags: bool = False, useChirality: bool = False) -> Mol:
+    """``Chem.DeleteSubstructs``: remove the atoms of every unique match."""
+    return Mol(_ch.delete_substructs(mol._mol, _edit_query(query), onlyFrags, useChirality))
+
+
+def ReplaceSubstructs(mol: Mol, query, replacement: Mol, replaceAll: bool = False,
+                      replacementConnectionPoint: int = 0,
+                      useChirality: bool = False) -> tuple:
+    """``Chem.ReplaceSubstructs``: tuple of products, one per unique match
+    (one product when ``replaceAll``). Unlike RDKit, a stereocentre next to a
+    replaced atom keeps its configuration."""
+    return tuple(Mol(m) for m in _ch.replace_substructs(
+        mol._mol, _edit_query(query), replacement._mol, replaceAll,
+        replacementConnectionPoint, useChirality))
+
+
+def ReplaceSidechains(mol: Mol, coreQuery, useChirality: bool = False) -> Mol | None:
+    """``Chem.ReplaceSidechains``: core with ``[n*]`` attachment dummies, or ``None``."""
+    out = _ch.replace_sidechains(mol._mol, _edit_query(coreQuery), useChirality)
+    return Mol(out) if out is not None else None
 
 
 def SanitizeMol(mol: Mol) -> None:
@@ -1444,6 +1486,10 @@ class AllChem:
     chematic implementation.  3D embedding and force-field routines are not
     silently approximated here; callers should use chematic's explicit 3D API.
     """
+
+    DeleteSubstructs = staticmethod(DeleteSubstructs)
+    ReplaceSubstructs = staticmethod(ReplaceSubstructs)
+    ReplaceSidechains = staticmethod(ReplaceSidechains)
 
     @staticmethod
     def GetMorganFingerprintAsBitVect(mol: Mol, radius: int, nBits: int = 2048,

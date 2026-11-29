@@ -21,7 +21,7 @@ Trained RTC: the run loop commits the server's own absolute rows (its chunk's
 ``reference_actions``), which the server re-expresses against the next request's pose.
 
 ``dreamscale.deploy_bases.xr1`` declares this module as XR-1's YAM adapter
-(``DeployBase.robot_adapters``), which ``yam_runner`` reads.
+(``DeployBase.session.robot_adapters``), which ``yam_runner`` reads.
 """
 
 from __future__ import annotations
@@ -263,5 +263,5 @@ class Xr1YamAdapter:
 
 
 # The end-effector adapter `dreamscale run yam` runs XR-1 deployments through
-# (deploy_bases: DeployBase.robot_adapters); yam_runner constructs it with the rig's config.
+# (deploy_bases: DeployBase.session.robot_adapters); yam_runner constructs it with the rig's config.
 ADAPTER = Xr1YamAdapter

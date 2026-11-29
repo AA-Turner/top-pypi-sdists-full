@@ -547,9 +547,10 @@ class EpisodeTicks:
         return tuple(out)
 
     def predict_window(self, observation: Any) -> EpisodeObservation:
-        """A raw ``predict()`` call: the robot ran every executed action of each earlier chunk
-        (the step advances by them), unless a loop counted its steps itself."""
-        self._step = max(self._step, self._chunks * self.executed_per_chunk)
+        """A raw ``predict()`` call: the robot ran every executed action of the previous chunk
+        (advancing from the last request's step), unless a loop counted its steps itself."""
+        if self._request_step is not None:
+            self._step = max(self._step, self._request_step + self.executed_per_chunk)
         return self.window(observation)
 
     @property

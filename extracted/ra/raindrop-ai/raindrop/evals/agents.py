@@ -6,7 +6,8 @@ import json
 import re
 from typing import Any, Callable
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from opentelemetry import context, trace
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from .models import ReplayRow
 
@@ -26,6 +27,24 @@ async def invoke(
             await asyncio.gather(worker, return_exceptions=True)
         raise
     return await result if inspect.isawaitable(result) else result
+
+
+def _default_input(row: ReplayRow) -> JsonValue:
+    return row.input
+
+
+async def prepare_agent_input(
+    row: ReplayRow, to_input: Callable[[ReplayRow], Any] | None
+) -> Any:
+    token = context.attach(trace.set_span_in_context(trace.INVALID_SPAN))
+    try:
+        return (
+            _default_input(row)
+            if to_input is None
+            else await invoke(to_input, row, wait_on_cancel=True)
+        )
+    finally:
+        context.detach(token)
 
 
 class EvalParameterError(ValueError):
@@ -48,6 +67,7 @@ class DefinedEvalAgent:
         *,
         slug: str,
         run: Callable[..., Any],
+        to_input: Callable[[ReplayRow], Any] | None = None,
         name: str | None = None,
         description: str | None = None,
         parameters: type[BaseModel] = EmptyParameters,
@@ -62,6 +82,9 @@ class DefinedEvalAgent:
             or (cleanup is not None and not callable(cleanup))
         ):
             raise ValueError("Agent lifecycle callbacks must be callable")
+        if to_input is not None and not callable(to_input):
+            raise ValueError("Agent to_input must be callable")
+        self.to_input = to_input
         self.slug, self.name, self.description = slug, name or slug, description
         class InvocationParameters(parameters):
             model_config = ConfigDict(**{**parameters.model_config, "extra": "allow"})
@@ -103,7 +126,7 @@ class AgentExecution:
         self.active: set[asyncio.Future[None]] = set()
         self.finishing: asyncio.Task[None] | None = None
 
-    async def run(self, row: ReplayRow) -> Any:
+    async def run(self, agent_input: Any) -> Any:
         if self.finishing is not None:
             raise RuntimeError(f"Agent {self.agent.slug} has already finished")
         completion = asyncio.get_running_loop().create_future()
@@ -119,7 +142,7 @@ class AgentExecution:
                 environment = None
             return await invoke(
                 self.agent.run_callback,
-                row,
+                agent_input,
                 AgentContext(self.parameters, environment),
                 wait_on_cancel=True,
             )

@@ -276,12 +276,23 @@ class AsyncRemotePolicy:
             deployment=self.deployment,
         )
         # A deployment says what its server consumes; a bad spec fails the session here.
-        declared = getattr(connection.session, "deployment", None)
-        declared = declared.get("wire_image") if isinstance(declared, Mapping) else None
+        declared_block = getattr(connection.session, "deployment", None)
+        declared = declared_block.get("wire_image") if isinstance(declared_block, Mapping) else None
+        declared_images = (
+            declared_block.get("wire_images") if isinstance(declared_block, Mapping) else None
+        )
         if declared is not None:
             self._runtime_contract = replace(
                 self._runtime_contract, wire_image=WireImage.from_json(declared)
             )
+        wire_images: dict[str, WireImage] | None = None
+        if declared_images is not None:
+            if not isinstance(declared_images, Mapping) or not all(
+                isinstance(key, str) and key for key in declared_images
+            ):
+                raise ValueError("wire_images must map camera ids to WireImage specs")
+            wire_images = {key: WireImage.from_json(spec)
+                           for key, spec in declared_images.items()}
         self.action_hz = self._runtime_contract.action_hz
         self.native_action_hz = self._runtime_contract.native_hz
         self.chunk_size = self._runtime_contract.chunk_size
@@ -292,6 +303,7 @@ class AsyncRemotePolicy:
             if contract.legacy_wire_image is not None and CONTEXT_CAPABILITY not in capabilities
             else contract.wire_image
         )
+        self.wire_images = wire_images
         # Older frames at fixed offsets (FLUX 3 Action SO-101's t-7 snapshot), where the server
         # takes them; otherwise each request carries its current frames only.
         if contract.episode_tick_steps:
@@ -529,7 +541,7 @@ class AsyncRemotePolicy:
             return
 
         def encode(snapshot: Any) -> dict[str, bytes]:
-            with wire.wire_image(self.wire_image):
+            with wire.wire_image(self.wire_image, per_camera=self.wire_images):
                 return wire.encoded_frames(snapshot)
 
         try:
@@ -563,15 +575,15 @@ class AsyncRemotePolicy:
         history.push(observation, key=key)
 
     async def episode_window(self, observation: Any, executed: Sequence[Any]) -> Any:
-        """``predict(observation, past_observations=executed)`` on an episode the server keeps
-        with measured states (Praxis-1): ``executed`` holds the observation each action was
-        executed from since the previous ``predict()``, oldest first (its first is that call's
-        own observation). Each later one's frames go ahead keyed by its step, as a run loop sends
-        them; every one's state rides the request. ``[]`` starts a new episode here and on the
-        server."""
+        """``predict(observation, past_observations=executed)`` on an episode the server keeps:
+        ``executed`` holds the observation each action was executed from since the previous
+        ``predict()``, oldest first (its first is that call's own observation). Each later
+        tick's frames go ahead keyed by its step, as a run loop sends them; the server's
+        previous/measured states are built from them. ``[]`` starts a new episode here and on
+        the server."""
         history = self.observation_history
-        if not isinstance(history, EpisodeTicks) or not history.measured_steps:
-            raise ValueError("episode_window serves an episode the server keeps with states")
+        if not isinstance(history, EpisodeTicks):
+            raise ValueError("episode_window serves an episode the server keeps")
         if not executed:
             history.clear()
             return history.window(observation)
@@ -882,7 +894,10 @@ class AsyncRemotePolicy:
             # A camera-codec transport (hidden robot-test mode) codes the raw frames itself.
             codec_frames = getattr(self._connection.transport, "wants_raw_frames", False) is True
             def encode(snapshot: Any) -> Observation:
-                with wire.wire_image(self.wire_image), wire.raw_frames(codec_frames):
+                with (
+                    wire.wire_image(self.wire_image, per_camera=self.wire_images),
+                    wire.raw_frames(codec_frames),
+                ):
                     return snapshot.to_wire(
                         session_id=self.session_id,
                         observation_id=observation_id,
@@ -1555,12 +1570,20 @@ def _run_sync_policy_loop(
     # Praxis-1), as AsyncPolicy.run does.
     strategy = strategy or RunStrategy(mode=getattr(policy, "mode", None) or "async")
     hooks = hooks or RunHooks()
+    # The session this run drives. The public policy's own session can go (released, or
+    # lost and reopened) before the run ends; the result is still this session's. Reading
+    # the session's model and deployment keeps slug-connected deployments on their resolved
+    # base contract (measured bootstrap, joint layout, observation window).
+    session = policy._async_policy
     contract = resolve_runtime_contract(
-        model=policy.model,
-        resolved_config=policy.resolved_optimization_config,
+        model=getattr(session, "model", None) or policy.model,
+        resolved_config=(
+            getattr(session, "resolved_optimization_config", None)
+            or policy.resolved_optimization_config
+        ),
         action_hz_override=strategy.action_hz,
         chunk_size_override=strategy.chunk_size,
-        deployment=getattr(policy, "deployment", None),
+        deployment=getattr(session, "deployment", None) or getattr(policy, "deployment", None),
     )
     require_run_hold(contract)
     period_s = 1.0 / contract.action_hz
@@ -1576,9 +1599,6 @@ def _run_sync_policy_loop(
     failure = None
     measured_bootstrap = contract.measured_bootstrap
     startup_wait_ms = 0.0
-    # The session this run drives. The public policy's own session can go (released, or
-    # lost and reopened) before the run ends; the result is still this session's.
-    session = policy._async_policy
     controller = AsyncActionController(
         policy=session,
         strategy=strategy,

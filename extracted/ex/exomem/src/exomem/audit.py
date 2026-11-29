@@ -115,7 +115,7 @@ import threading
 import unicodedata
 import weakref
 from collections import deque
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache, wraps
@@ -171,6 +171,7 @@ from .vault import (
 log = logging.getLogger(__name__)
 
 RELATION_GENERIC_SHARE_CATEGORY = "relation_generic_share"
+RELATIONSHIP_ORPHAN = "relationship_orphan"
 #: A Source kept on purpose with no note expected (`custody_only: true`); the unprocessed pass emits it.
 CUSTODY_SOURCE = "custody_source"
 
@@ -193,6 +194,7 @@ ALL_CATEGORIES: tuple[str, ...] = (
     "stale_review",
     "corpus_contradictions",
     "relation_debt",
+    RELATIONSHIP_ORPHAN,
     RELATION_GENERIC_SHARE_CATEGORY,
     "governance_receipts",
     "bridge_review",
@@ -600,7 +602,9 @@ def audit(
 
     kb = kb_root(vault_root)
     # These read the catalogue's columns and re-read their own members, so none parses the corpus first.
-    projection_checks = _SEMANTIC_AUDIT_CATEGORIES | {RELATION_GENERIC_SHARE_CATEGORY} | set(DUPLICATE_CATEGORIES)
+    projection_checks = _SEMANTIC_AUDIT_CATEGORIES | {
+        RELATION_GENERIC_SHARE_CATEGORY, RELATIONSHIP_ORPHAN,
+    } | set(DUPLICATE_CATEGORIES)
     sense_scope = None
     release = _AUDIT_RELEASE_DEFAULT
     # An explicit entity-recurrence sweep reads only the pages that changed since the last one.
@@ -821,6 +825,9 @@ def audit(
     with stage('relation_debt') as run:
         if run:
             findings.extend(_check_relation_debt(vault_root, pages, status_basis=status_basis))
+    with stage(RELATIONSHIP_ORPHAN) as run:
+        if run:
+            findings.extend(_check_relationship_orphans(vault_root))
     with stage(RELATION_GENERIC_SHARE_CATEGORY) as run:
         if run:
             from . import relation_census
@@ -4512,6 +4519,107 @@ def _check_relation_debt(
         )
 
     return sorted(findings, key=lambda finding: finding.path)
+
+
+def _unit_referrer_findings(vault_root: Path, *, owner: bool) -> Iterator[AuditFinding]:
+    from .vault_store import mode, read, referrer_review
+
+    if not mode.store_mode_for_reads(vault_root):
+        return
+    with read.snapshot(vault_root) as snapshot:
+        if not referrer_review.ready(snapshot.connection):
+            return
+        for page in referrer_review.pages(vault_root, snapshot.connection, owner=owner):
+            subject = page.subject
+            partition = subject.partition
+            # The referrer witness schema defines these outcomes.
+            action = {
+                "alias": ("still name the unit through its prior reference", "Update the referring pages to the new unit reference."),
+                "alias-conflict": ("use a prior unit name that the old page has reused", "Rename the newer block, then update the referring pages to the moved unit."),
+                "detached": ("name a unit or block name that no longer resolves", "Restore the anchor, attach it to another unit, or retire the references."),
+            }[subject.kind]
+            referrers = page.as_dict()
+            yield AuditFinding(
+                category=RELATIONSHIP_ORPHAN, path=subject.path, severity="warn",
+                detail=f"{page.total} referring pages {action[0]} {subject.fragment}.",
+                proposed_fix=action[1], paths=referrers["paths"],
+                meta={
+                    "review_partition": partition, "signal_version": partition,
+                    "referrer_kind": subject.kind, "unit_fragment": subject.fragment,
+                    "referring_pages": referrers,
+                },
+            )
+
+
+def _check_relationship_orphans(vault_root: Path) -> Iterator[AuditFinding]:
+    from . import unit_edges
+    from .governance import egress
+    from .governance.principal import effective_principal
+    from .vault_store import block_names, mode, read, relationships
+
+    if not mode.store_mode_for_reads(vault_root):
+        return
+    owner = egress.unrestricted_content_access(vault_root, effective_principal())
+    detached = set()
+    for finding in _unit_referrer_findings(vault_root, owner=owner):
+        if finding.meta["referrer_kind"] == "detached":
+            detached.add((finding.path, finding.meta["unit_fragment"].removeprefix("^")))
+        yield finding
+    if not owner:
+        return
+
+    @lru_cache(maxsize=read.KEYS_PER_QUERY)
+    def external_parent(path: str) -> unit_edges._RelationshipEndpoint | None:
+        if read.owned_as_page(vault_root, path):
+            return None
+        try:
+            return unit_edges._external_endpoint(vault_root, path)
+        except unit_edges._RelationshipReadUnavailable:
+            return None
+
+    with read.snapshot(vault_root) as view:
+        if not view.connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name='store_unit_ids'",
+        ).fetchone():
+            return
+        if block_names.review_current(view.connection):
+            for conflict in block_names.review_conflicts(view.connection):
+                request_budget.checkpoint()
+                partition = f"unit-block-name:{conflict.name}"
+                yield AuditFinding(
+                    category=RELATIONSHIP_ORPHAN, severity="warn", path=conflict.path,
+                    detail=f"{conflict.units} units share the block name ^{conflict.name}.",
+                    proposed_fix="Give each unit a distinct block name and update its referring links.",
+                    meta={
+                        "review_partition": partition, "signal_version": partition,
+                        "block_name": conflict.name, "referring_links": conflict.link_page(),
+                    },
+                )
+        for unit in relationships.orphaned_units(view.connection):
+            request_budget.checkpoint()
+            if (unit.parent_path, unit.anchor) in detached:
+                continue
+            external = external_parent(unit.parent_path)
+            if (external is not None and (unit.parent_ref is None or external.parent_ref == unit.parent_ref)
+                    and unit.anchor in external.anchors):
+                continue
+            yield AuditFinding(
+                category=RELATIONSHIP_ORPHAN, severity="warn", path=unit.parent_path,
+                detail=f"Stored relationships still name the missing unit #{unit.anchor}.",
+                proposed_fix="Restore the original anchor or update its stored relationships.",
+                meta={"unit_id": unit.id, "anchor": unit.anchor, "signal_version": unit.id},
+            )
+        for path, reference in relationships.orphaned_pages(view.connection):
+            request_budget.checkpoint()
+            external = external_parent(path)
+            if external is not None and (reference is None or external.parent_ref == reference):
+                continue
+            yield AuditFinding(
+                category=RELATIONSHIP_ORPHAN, severity="warn", path=path,
+                detail="Stored relationships still name the missing page.",
+                proposed_fix="Restore the original page or update its stored relationships.",
+                meta={"page_ref": reference, "signal_version": reference or path},
+            )
 
 
 # ---------------- check: missing_sources ----------------

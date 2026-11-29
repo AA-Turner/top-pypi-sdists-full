@@ -1683,6 +1683,12 @@ class AsyncActionController:
             await asyncio.gather(self._pending.task, return_exceptions=True)
         self._pending = None
 
+    async def start_over(self) -> None:
+        """A new episode (the policy's ``prepare``): nothing queued or in flight from the last
+        one is still the robot's plan, and none of its rows go back as committed rows."""
+        async with self._lock:
+            await self._flush_plan()
+
     def forget_request(self) -> None:
         """Drop a request that failed with a server answer, so the next step sends a new
         one instead of re-raising the same failure."""
@@ -2078,12 +2084,52 @@ class AsyncActionController:
             )
         return self._hold_latch
 
+    def _should_push_history_ahead(self, history: Any) -> bool:
+        """Whether this tick precedes the next request closely enough to upload its frames
+        ahead (``history_frames_v1``) without duplicating the request tick's own frames."""
+        remaining = self._action_queue.actions_remaining()
+        waits_for_motion = (
+            bool(self._startup_delay_s)
+            and self._requests_started == 1
+            and (
+                self._first_dispatch_at is None
+                or self._latest_observed_at < self._first_dispatch_at + self._startup_delay_s
+            )
+        )
+        send_held = waits_for_motion or _send_ready_in(self._policy) > 0.0
+        if self._planner.eager_refill:
+            # A refill starts as soon as the pending request finishes; push ahead while one is
+            # in flight, or while a due refill is held back. Never duplicate a request firing now.
+            if self._pending is not None:
+                return True
+            return remaining > 0 and send_held
+        if self._pending is not None:
+            return False
+        if self._planner.chunked:
+            # Sync requests on the first empty tick (remaining == 0); ticks with remaining in
+            # observe_steps (e.g. 2, 1) are the frames just before it.
+            return remaining in history.observe_steps
+        remaining_after = max(0, remaining - 1)
+        request_due_now = (
+            remaining == 0
+            or self._instruction_switched
+            or self._planner.should_replan(remaining_after)
+        )
+        if request_due_now:
+            return send_held
+        return any(
+            self._planner.should_replan(remaining_after - step)
+            for step in history.observe_steps
+        )
+
     async def _push_history(self, history: Any, observation: Any, *,
                             announce: bool = True) -> None:
         """Keep this step's observation; an episode the server keeps (EpisodeTicks) also
-        sends its tick frames ahead, as the managed run loop does. Async, with no request in
-        flight, the frames also say when the next request goes out (DSL-436): it starts on
-        the tick whose consumed row leaves the remaining rows at the threshold."""
+        sends its tick frames ahead, as the managed run loop does. Contiguous history windows
+        (ObservationHistory) send pre-request ticks ahead via ``history_frames_v1`` so requests
+        upload only their newest frame. Async, with no request in flight, EpisodeTicks frames
+        also say when the next request goes out (DSL-436): it starts on the tick whose consumed
+        row leaves the remaining rows at the threshold."""
         push = getattr(self._policy, "push_history", None)
         if getattr(history, "pushes_ahead_in_steps", False) and push is not None:
             # Not while the send floor holds a request back, nor for the request that waits for
@@ -2098,6 +2144,13 @@ class AsyncActionController:
                 await _maybe_await(push(observation, next_request_in=ask_in))
             else:
                 await _maybe_await(push(observation))
+        elif (
+            announce
+            and getattr(history, "sends_ahead", False)
+            and push is not None
+            and self._should_push_history_ahead(history)
+        ):
+            await _maybe_await(push(observation))
         else:
             history.push(observation)
 

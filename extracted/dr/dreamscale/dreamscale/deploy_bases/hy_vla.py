@@ -10,7 +10,19 @@ from typing import Any
 from dreamscale_core.hy_vla_deploy import MAX_HZ, MIN_HZ, normalize_rate
 
 from dreamscale.control import ControlPlaneClient
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Fact,
+    Rtc,
+    Session,
+    Show,
+    cli,
+    cmd,
+)
 
 NAME = "hy-vla"
 # Its intake: read the export (as data), download it, seal it, then run it against upstream
@@ -46,42 +58,21 @@ def hy_vla_robot_line(checkpoint: dict) -> str:
         rate = spec.get("action_hz")
         parts.append(f"{spec.get('executed_actions')} of {spec['action_horizon']} actions "
                      + (f"at {cmd._hz(rate)} Hz" if rate is not None else "(rate not recorded)"))
-    if checkpoint.get("rtc_method") and checkpoint.get("status") != "building":
-        parts.append(f"RTC {cmd.prefix_rtc(checkpoint)}")
+    if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
+        parts.append(f"RTC {rtc}")
     elif not checkpoint.get("rtc_method") and spec.get("trained_rtc_max_delay"):
         parts.append(f"trained with RTC (up to {spec['trained_rtc_max_delay']} actions)")
     return " · ".join(parts)
 
 
-def _describe_hy_vla(checkpoint: dict) -> list[str]:
-    source = checkpoint.get("source") or {}
-    revision = source.get("resolved_revision") or source.get("revision") or "main"
+def _hy_vla_facts(checkpoint: dict) -> list[Fact]:
     spec = checkpoint.get("embodiment") or {}
-    where = f"hf://{source.get('repo')}@{revision}"
-    if source.get("kind") == "upload":
-        where = f"local export (upload {source.get('repo')})"
     cameras = ", ".join(f"{c.get('key')} → {c.get('feature')}" for c in spec.get("cameras") or [])
-    lines = [
-        f"{cmd._title(checkpoint)}  (Hy-VLA)",
-        *cmd._id_line(checkpoint),
-        f"  robot:    {hy_vla_robot_line(checkpoint)}",
-        *([f"  arms:     {', '.join(spec['arms'])}"] if spec.get("arms") else []),
-        *([f"  cameras:  {cameras}"] if cameras else []),
-        "  actions:  end-effector poses (relative, then absolute, per arm)",
-        f"  rtc:      {cmd.prefix_rtc(checkpoint)}",
-        f"  region:   {cmd.region_line(checkpoint)}",
-        f"  status:   {checkpoint['status']}",
-        f"  source:   {where}",
-        f"  size:     {cmd._gb(checkpoint.get('size_bytes'))}",
+    return [
+        *([Fact("arms", "arms", ", ".join(spec["arms"]))] if spec.get("arms") else []),
+        *([Fact("cameras", "cameras", cameras)] if cameras else []),
+        Fact("actions", "actions", "end-effector poses (relative, then absolute, per arm)"),
     ]
-    if cmd.autoscaling(checkpoint):
-        lines.append(f"  robots:   {cmd.robots_line(checkpoint)} (scales automatically)")
-    if checkpoint.get("keep_warm") is not None:
-        lines.append(f"  warm:     {cmd.keep_warm_line(checkpoint)}")
-    error = checkpoint.get("error")
-    if error:
-        lines += [f"  error:    {error['code']}: {error['message']}", f"  fix:      {error['fix']}"]
-    return lines
 
 
 def hy_vla_found_lines(found: dict) -> list[str]:
@@ -275,9 +266,13 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="hy_vla", name=NAME, label="Hy-VLA", cli=CLI, listed_as="hy-vla",
-    robot_line=hy_vla_robot_line, describe=_describe_hy_vla, shows_rtc=True, runner=runner,
-    set_rtc=set_rtc, detects_as_base=True, found_lines=hy_vla_found_lines,
-    create=_create_hy_vla, exported=EXPORTED,
-    # The bimanual xArm 7 preset's end-effector pose chunks, turned into joint targets.
-    robots=("xarm7",), robot_adapters={"xarm7": "dreamscale.hardware.hy_vla_xarm7"},
+    create=Create(command=_create_hy_vla),
+    show=Show(robot_line=hy_vla_robot_line, facts=_hy_vla_facts, lists_rtc=True),
+    detect=Detect(as_itself=True, found_lines=hy_vla_found_lines),
+    rtc=Rtc(set=set_rtc),
+    session=Session(
+        exported=EXPORTED, runner=runner,
+        # The bimanual xArm 7 preset's end-effector pose chunks, turned into joint targets.
+        robots=("xarm7",), robot_adapters={"xarm7": "dreamscale.hardware.hy_vla_xarm7"},
+    ),
 )

@@ -136,6 +136,8 @@ _LINK_ERRORS: tuple[type[BaseException], ...] = (
 _SESSION_GONE_CODES = frozenset({SESSION_CLOSED, SESSION_EXPIRED, AUTH_FAILED})
 # Consecutive error frames on refills before a next_action loop raises.
 ERROR_FRAMES_BEFORE_RAISE = 3
+# The server refuses the same observation every time: next_action raises it at once.
+INVALID_OBSERVATION = "INVALID_OBSERVATION"
 
 
 def is_link_error(exc: BaseException) -> bool:
@@ -190,6 +192,20 @@ def server_frame_error(
 def _deployment_of(inner: Any) -> Any:
     """The session's own deployment (π0.5's or an exported base's), if it has one."""
     return getattr(inner, "deployment", None)
+
+
+def _grippers(inner: Any) -> Any:
+    """The session's deployment where your grippers' units are not the wire's (a Verne V0.5
+    custom robot's gripper_range): your observations go in through it and the actions you get
+    come out through it, while the plan and committed rows inside stay the wire's. None for
+    every other session, whose values pass as they are."""
+    deployment = _deployment_of(inner)
+    return deployment if getattr(deployment, "maps_grippers", False) else None
+
+
+def _wire_observation(inner: Any, observation: Any) -> Any:
+    grippers = _grippers(inner)
+    return observation if grippers is None else grippers.wire_observation(observation)
 
 
 def repeated_frame_error(
@@ -480,12 +496,11 @@ def _resolved_mode(mode: str, contract: RuntimeContract) -> str:
 
 
 def _keeps_episode_steps(inner: Any) -> bool:
-    """The session's episode lives on the server and reads each executed step's state
-    (Praxis-1's EpisodeTicks with measured states)."""
+    """The session's episode lives on the server (EpisodeTicks: tick frames sent ahead, with
+    or without per-step measured states)."""
     from dreamscale.policy.context import EpisodeTicks
 
-    history = getattr(inner, "observation_history", None)
-    return isinstance(history, EpisodeTicks) and bool(history.measured_steps)
+    return isinstance(getattr(inner, "observation_history", None), EpisodeTicks)
 
 
 EXPECTED_PAST = (
@@ -764,9 +779,13 @@ class AsyncPolicy:
         for attempt in (1, 2):
             inner = await self._ready_inner(deadline)
             self._require_history(inner, past, action_history)
+            grippers = _grippers(inner)
+            sent = _wire_observation(inner, observation)
             rtc_context = None
             if rows is not None:
-                rtc_context = self._committed_rtc_context(inner, rows)
+                rtc_context = self._committed_rtc_context(
+                    inner, rows if grippers is None else tuple(map(grippers.wire_action, rows))
+                )
             remaining = deadline - self._clock()
             if remaining <= 0:
                 raise errors.catalog("action_timeout", detail=f"{float(timeout_s):g} s")
@@ -781,9 +800,10 @@ class AsyncPolicy:
                     )
                     # After preparation: Isaac's context window exists only from then on.
                     if past is not None and _keeps_episode_steps(inner):
-                        request, padded = await inner.episode_window(observation, past), 0
+                        wire_past = [_wire_observation(inner, item) for item in past]
+                        request, padded = await inner.episode_window(sent, wire_past), 0
                     else:
-                        request, padded = self._history_window(inner, observation, past)
+                        request, padded = self._history_window(inner, sent, past)
                     remaining = deadline - self._clock()
                     # The outer wait bounds the whole call, including the session's request
                     # lock; the inner timeout is what detects a stall.
@@ -821,9 +841,14 @@ class AsyncPolicy:
                     )
                 commands = int(inner.runtime_contract.action_history)
                 missing_commands = max(0, commands - len(action_history or ()))
-                return dataclasses.replace(
+                result = dataclasses.replace(
                     result, history_padded=max(padded, missing_commands)
                 )
+                if grippers is not None:
+                    result = dataclasses.replace(
+                        result, actions=tuple(map(grippers.robot_action, result.actions))
+                    )
+                return result
             except asyncio.CancelledError:
                 if not _cancelled_by_someone_else():
                     raise
@@ -880,14 +905,15 @@ class AsyncPolicy:
 
         model = public_model(self._model)
         history = getattr(inner, "observation_history", None)
-        steps = isinstance(history, EpisodeTicks) and bool(history.measured_steps)
-        if steps:
-            # Praxis-1: the observations of the steps executed since the last predict(); after
-            # the episode's first call, leaving them out would silently start it again.
-            if past is None and history.requested:
+        if isinstance(history, EpisodeTicks):
+            # When the server requires every executed step's measured state (measured_steps > 0),
+            # leaving past_observations out after the first predict() would silently restart the
+            # episode. Episode-tick models without measured_steps allow bare predict() as well as
+            # explicit past_observations to replay executed ticks and previous pose.
+            if history.measured_steps and past is None and history.requested:
                 raise errors.catalog("episode_steps_required", model=self._model)
             return
-        if past is not None and isinstance(history, EpisodeHistory | EpisodeTicks):
+        if past is not None and isinstance(history, EpisodeHistory):
             raise errors.catalog("past_observations_unsupported", model=model)
         ticks = history_ticks(history)
         commands = int(inner.runtime_contract.action_history)
@@ -1026,8 +1052,9 @@ class AsyncPolicy:
                 if step is not None:
                     self._reconnect_hold_since = None  # a session is serving this robot
                 if step is not None and (not step.stalled or rule != HOLD_WAIT):
-                    action = step.action
                     assert self._controller is not None
+                    grippers = _grippers(inner_for(self._controller))
+                    action = step.action if grippers is None else grippers.robot_action(step.action)
                     if step.stalled and not self._controller.holds_last_command:
                         # Before the first command (or for a model that holds its measured
                         # pose): the arm holds where it is.
@@ -1143,7 +1170,8 @@ class AsyncPolicy:
                     # The request's own stall limit, as for any refill (not the caller's).
                     stall_s = min(self._request_stall_s, max(0.0, deadline - self._clock()))
                     await controller.prepare(
-                        observation, instruction=instruction, timeout_s=stall_s, ahead=True,
+                        _wire_observation(inner_for(controller), observation),
+                        instruction=instruction, timeout_s=stall_s, ahead=True,
                     )
             except asyncio.CancelledError:
                 if not _cancelled_by_someone_else():
@@ -1204,14 +1232,20 @@ class AsyncPolicy:
 
     async def prepare(self, *, instruction: str, timeout_s: float | None = None) -> None:
         """For the pinned run API (``run``, ``begin_episode``/``step``) on models that prepare
-        each instruction (Isaac 0.5): pin the session (no idle release) and warm the model up
-        for ``instruction``. It sends no request. Other models have nothing to prepare and
-        raise ValueError. For handing the robot to this policy's ``next_action()``, use
-        ``prefetch`` (any model): it prepares the instruction where the model needs it and
-        sends the first request."""
+        each instruction (Isaac 0.5, Verne V0.5): pin the session (no idle release), warm the
+        model up for ``instruction`` and start a new episode. It sends no request. Other models
+        have nothing to prepare and raise ValueError. For handing the robot to this policy's
+        ``next_action()``, use ``prefetch`` (any model): it prepares the instruction where the
+        model needs it and sends the first request. Between ``next_action()`` episodes (the
+        same instruction again included), call this first: the plan the last episode was playing
+        is dropped, so the new one starts from its own first chunk."""
         inner = await self._pin()
         async with self._call(), self._frames_as_errors():
             await inner.prepare(instruction=instruction, timeout_s=timeout_s)
+            controller = self._controller
+            if controller is not None and inner_for(controller) is inner:
+                await controller.start_over()
+            self._prepared_task = (inner, instruction)
 
     @property
     def mode(self) -> str:
@@ -1243,6 +1277,7 @@ class AsyncPolicy:
 
     async def push_history(self, observation: Any, *, next_request_in: int | None = None) -> None:
         inner = await self._pin()
+        observation = _wire_observation(inner, observation)
         if next_request_in is None:
             await inner.push_history(observation)
         else:
@@ -1372,6 +1407,7 @@ class AsyncPolicy:
         controller = self._controller
         if controller is None:
             return None
+        observation = _wire_observation(inner_for(controller), observation)
         try:
             async with self._call():
                 await self._prepare_task(inner_for(controller), instruction)
@@ -1391,9 +1427,17 @@ class AsyncPolicy:
         except QuicRequestError as exc:
             if is_link_error(exc) or self._controller is not controller:
                 return None
+            controller.forget_request()
+            if exc.code == INVALID_OBSERVATION:
+                # The server refuses this observation however often it is sent: raise it now,
+                # with its fix, rather than holding through reopens that send it again.
+                failed = inner_for(controller)
+                self._after_error_frame(failed)
+                raise server_frame_error(
+                    exc, model=self._model, deployment=_deployment_of(failed)
+                ) from exc
             # One failed refill must not kill a robot loop: hold (or keep waiting) and
             # request again on the next tick; three in a row with no chunk raise.
-            controller.forget_request()
             self._error_frames += 1
             self._after_error_frame(inner_for(controller))
             if self._error_frames >= ERROR_FRAMES_BEFORE_RAISE:
@@ -1554,7 +1598,9 @@ class AsyncPolicy:
             return self._calibration_profile, True
         if getattr(inner.resolved_optimization_config, "calibration", "off") == "off":
             return None, True
-        observation = synthetic_observation(self._model, inner.runtime_contract)
+        observation = synthetic_observation(
+            getattr(inner, "model", None) or self._model, inner.runtime_contract,
+        )
         if observation is None:
             return None, False
         # Calibration requests are marked is_calibration and carry no action history or
@@ -1695,10 +1741,11 @@ class AsyncPolicy:
         if self._pinned and isinstance(exc, QuicRequestError) and not is_link_error(exc):
             # run()/prepare()/episodes: the frame ends this policy with its own error,
             # and the session (whose reader may have stopped) is deleted.
-            failure = server_frame_error(exc, model=self._model)
+            deployment = _deployment_of(self._inner)
+            failure = server_frame_error(exc, model=self._model, deployment=deployment)
             failure.info = errors.ErrorInfo(
                 failure.info.code, failure.info.problem, failure.info.cause,
-                closed_fix(failure.code, _deployment_of(self._inner)),
+                closed_fix(failure.code, deployment),
             )
             self._fail_pinned(failure)
             return

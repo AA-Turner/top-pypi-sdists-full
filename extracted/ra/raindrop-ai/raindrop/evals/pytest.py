@@ -12,8 +12,8 @@ from typing import Any, Coroutine
 import pytest
 
 from .client import EvalClient
-from .datasets import publish_eval_suite, read_eval_dataset
-from .models import EvalDataset, EvalSuite, LocalEvaluator, Selection
+from .datasets import read_dataset
+from .models import EvalSuite, LocalEvaluator, Selection
 from .runner import create_eval_suite_run, run_eval_suite
 
 
@@ -39,34 +39,21 @@ class SuiteState:
         self.session = None
         self.selected: list[str] = []
         self.attempts: dict[str, int] = {}
-        self.dataset = None
         self.result = None
         self.started = False
-        if isinstance(suite.dataset, EvalDataset):
-            self.rows = suite.dataset.rows
-        else:
-            self.dataset = self.loop.call(
-                read_eval_dataset(
-                    client, suite.dataset, version_id=suite.dataset_version_id
-                )
+        self.dataset = self.loop.call(
+            read_dataset(
+                client, suite.dataset, version_id=suite.dataset_version_id
             )
-            self.rows = self.dataset.rows
+        )
+        self.rows = self.dataset.rows
 
     async def run_row(self, row_id: str) -> None:
         if self.session is None:
-            published = await publish_eval_suite(self.client, self.suite)
-            dataset = await read_eval_dataset(
-                self.client, published.dataset, version_id=published.dataset_version_id
-            )
-            if self.dataset and dataset.version.id != self.dataset.version.id:
-                raise ValueError(
-                    "Dataset changed after pytest collection; rerun collection"
-                )
-            self.dataset = dataset
             self.session = await create_eval_suite_run(
                 self.client,
-                published,
-                selection=Selection(dataset=dataset, row_ids=self.selected),
+                self.suite,
+                selection=Selection(dataset=self.dataset, row_ids=self.selected),
             )
             self.started = True
         attempt = self.attempts.get(row_id, 0)
@@ -75,7 +62,7 @@ class SuiteState:
             selection=Selection(dataset=self.dataset, row_ids=[row_id]), attempt=attempt
         )
         row = result.rows[0]
-        assert row.status == "done", f"{row.name}: {row.error or row.status}"
+        assert row.status == "done", f"{row.id}: {row.error or row.status}"
         assert len(row.verdicts) == len(self.suite.evaluators), (
             "Missing evaluator verdicts"
         )
@@ -86,7 +73,10 @@ class SuiteState:
 
     async def run_batch(self) -> None:
         self.started = True
-        self.result = await run_eval_suite(self.client, self.suite)
+        suite = self.suite.model_copy(
+            update={"dataset_version_id": self.dataset.dataset.version_id}
+        )
+        self.result = await run_eval_suite(self.client, suite)
         assert self.result.passed, f"Eval failed/incomplete: {self.result.wire()}"
 
     def finish(self) -> None:
@@ -154,7 +144,7 @@ class EvalFile(pytest.File):
         ):
             for row in state.rows:
                 yield EvalItem.from_parent(
-                    self, name=f"{row.id}: {row.name}", state=state, row_id=row.id
+                    self, name=row.id, state=state, row_id=row.id
                 )
         else:
             yield EvalItem.from_parent(

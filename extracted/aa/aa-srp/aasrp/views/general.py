@@ -268,6 +268,7 @@ def srp_link_add(request: WSGIRequest) -> HttpResponse:
             fleet_type = form.cleaned_data["fleet_type"]
             fleet_doctrine = form.cleaned_data["fleet_doctrine"]
             aar_link = form.cleaned_data["aar_link"]
+            debrief_link = form.cleaned_data["debrief_link"]
 
             # Create and save the new SRP link.
             srp_link = SrpLink(
@@ -276,6 +277,7 @@ def srp_link_add(request: WSGIRequest) -> HttpResponse:
                 fleet_type=fleet_type,
                 fleet_doctrine=fleet_doctrine,
                 aar_link=aar_link,
+                debrief_link=debrief_link,
                 creator=request.user,
             )
             srp_link.save()
@@ -346,15 +348,36 @@ def srp_link_edit(request: WSGIRequest, srp_code: str) -> HttpResponse:
 
         return redirect("aasrp:srp_links")
 
+    # Check if the user has permission to edit the SRP link
+    # If the user does not have the "manage_srp_requests" permission and is not the creator of the SRP link, they are denied access.
+    if (
+        not request.user.has_perm("aasrp.manage_srp_requests")
+        and srp_link.creator != request.user
+    ):
+        messages.error(
+            request=request,
+            message=_("You do not have permission to edit this SRP link."),
+        )
+
+        return redirect("aasrp:srp_links")
+
     # If this is a POST request, we need to process the form data.
     if request.method == "POST":
         form = SrpLinkUpdateForm(data=request.POST, instance=srp_link)
 
         if form.is_valid():
             srp_link.aar_link = form.cleaned_data["aar_link"]
+            srp_link.debrief_link = form.cleaned_data["debrief_link"]
             srp_link.save()
 
-            messages.success(request, _("AAR link changed"))
+            messages.success(request, _("AAR/BR and/or debrief link updated"))
+
+            logger.info(
+                msg=(
+                    "AAR/BR and/or debrief link updated: "
+                    f"SRP code: {srp_code} | User: {request_user}"
+                )
+            )
 
             return redirect("aasrp:srp_links")
     else:

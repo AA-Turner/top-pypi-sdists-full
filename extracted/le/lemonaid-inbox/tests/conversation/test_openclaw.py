@@ -106,12 +106,12 @@ def test_a_spawned_session_starts_with_its_spawners_task(tmp_path):
         {"role": "user", "content": "[Subagent Task] check the pump", "__openclaw": {"seq": 1}},
         {"role": "user", "content": "how is it going?", "__openclaw": {"seq": 7}},
     ]
-    answer = {"messages": messages, "sessionInfo": {"spawnedBy": "agent:main:matrix:room"}}
+    answer = {"messages": messages, "sessionInfo": {"spawnedBy": "agent:main:chat:room"}}
 
-    found = openclaw.read(KEY, _cli(tmp_path, answer), 10, {"agent:main:matrix:room": "Meyer"}.get)
+    found = openclaw.read(KEY, _cli(tmp_path, answer), 10, {"agent:main:chat:room": "Ada"}.get)
 
     assert [(each.role, each.sender) for each in found] == [
-        (entry.OTHER, "Meyer"),
+        (entry.OTHER, "Ada"),
         (entry.USER, ""),
     ]
 
@@ -170,3 +170,32 @@ def test_a_message_shows_the_files_sent_with_it_even_with_no_text(tmp_path):
         ("look", (("photo.png", 2048), ("notes.txt", 26))),
         ("", (("photo.png", 2048),)),
     ]
+
+
+def test_final_message_is_the_lemons_newest_text(tmp_path):
+    said = {
+        "role": "assistant",
+        "content": [
+            {"type": "toolCall", "name": "exec", "arguments": {"command": "ls"}},
+            {"type": "text", "text": "(quiet)"},
+        ],
+        "timestamp": "5000",
+    }
+
+    assert openclaw.final_message(KEY, _cli(tmp_path, {"messages": [said]}), 0.0) == "(quiet)"
+
+
+def test_final_message_is_empty_when_the_newest_message_is_someone_elses(tmp_path):
+    asked = {"role": "user", "content": "how warm is it?", "timestamp": "5000"}
+
+    assert openclaw.final_message(KEY, _cli(tmp_path, {"messages": [asked]}), 0.0) == ""
+
+
+def test_final_message_is_empty_when_written_before_the_turn_started(tmp_path):
+    said = {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "(quiet)"}],
+        "timestamp": "1000",
+    }
+
+    assert openclaw.final_message(KEY, _cli(tmp_path, {"messages": [said]}), 2.0) == ""

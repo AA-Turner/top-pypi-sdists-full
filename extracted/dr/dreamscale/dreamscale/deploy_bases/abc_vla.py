@@ -9,7 +9,21 @@ from pathlib import Path
 from typing import Any
 
 from dreamscale.control import ControlPlaneClient
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Fact,
+    Rtc,
+    Session,
+    Show,
+    Upload,
+    cli,
+    cmd,
+    create_flags,
+)
 
 NAME = "abc-vla-base"
 # Its intake: read the checkpoint (as data), download its model tensors, seal them, then
@@ -43,46 +57,23 @@ def abc_vla_robot_line(checkpoint: dict) -> str:
     if spec.get("action_horizon") is not None:
         parts.append(_actions(spec))
     # The build settles RTC (the checkpoint's default unless the create named one).
-    if checkpoint.get("rtc_method") and checkpoint.get("status") != "building":
-        parts.append(f"RTC {cmd.prefix_rtc(checkpoint)}")
+    if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
+        parts.append(f"RTC {rtc}")
     return " · ".join(parts)
 
 
-def _describe_abc_vla(checkpoint: dict) -> list[str]:
-    source = checkpoint.get("source") or {}
-    revision = source.get("resolved_revision") or source.get("revision") or "main"
+def _abc_vla_facts(checkpoint: dict) -> list[Fact]:
     spec = checkpoint.get("embodiment") or {}
-    path = source.get("path")
-    where = f"hf://{source.get('repo')}@{revision}"
-    if source.get("kind") == "upload":
-        where = f"local checkpoint (upload {source.get('repo')})"
-    where += f" · {path}" if path else ""
     cameras = ", ".join(f"{c.get('key')} → {c.get('feature')}" for c in spec.get("cameras") or [])
     geometry = f"executes {_actions(spec)}" if spec.get("action_horizon") is not None else ""
     if spec.get("denoising_steps"):
         geometry += f" · {spec['denoising_steps']} denoising steps"
-    lines = [
-        f"{cmd._title(checkpoint)}  (ABC-VLA)",
-        *cmd._id_line(checkpoint),
-        f"  robot:    {abc_vla_robot_line(checkpoint)}",
-        *([f"  cameras:  {cameras}"] if cameras else []),
-        *([f"  geometry: {geometry}"] if spec.get("action_horizon") else []),
-        f"  actions:  {spec.get('action_space') or 'model_defined'}"
-        + (f" ({spec['joint_unit']})" if spec.get("joint_unit") else ""),
-        f"  rtc:      {cmd.prefix_rtc(checkpoint)}",
-        f"  region:   {cmd.region_line(checkpoint)}",
-        f"  status:   {checkpoint['status']}",
-        f"  source:   {where}",
-        f"  size:     {cmd._gb(checkpoint.get('size_bytes'))}",
+    return [
+        *([Fact("cameras", "cameras", cameras)] if cameras else []),
+        *([Fact("geometry", "geometry", geometry)] if spec.get("action_horizon") else []),
+        Fact("actions", "actions", f"{spec.get('action_space') or 'model_defined'}"
+             + (f" ({spec['joint_unit']})" if spec.get("joint_unit") else "")),
     ]
-    if cmd.autoscaling(checkpoint):
-        lines.append(f"  robots:   {cmd.robots_line(checkpoint)} (scales automatically)")
-    if checkpoint.get("keep_warm") is not None:
-        lines.append(f"  warm:     {cmd.keep_warm_line(checkpoint)}")
-    error = checkpoint.get("error")
-    if error:
-        lines += [f"  error:    {error['code']}: {error['message']}", f"  fix:      {error['fix']}"]
-    return lines
 
 
 def abc_vla_found_lines(found: dict) -> list[str]:
@@ -219,34 +210,33 @@ def _abc_vla_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str
 def _create_abc_vla(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
                     rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
                     region_fallback=None) -> None:
-    from dreamscale.checkpoints_cmd import KEEP_WARM_VALUES, parse_feature_cameras, parse_region
+    from dreamscale.checkpoints_cmd import KEEP_WARM_VALUES, parse_region
 
-    unsupported = [key for key, value in given.items()
-                   if value is not None and key not in ("path", "executed", "rtc")]
-    if unsupported:
+    if given.get("rtc_max_delay") is not None:
         raise cli.typer.BadParameter(
-            f"{cli._flag(unsupported[0])} doesn't apply to ABC-VLA: the checkpoint records its "
-            "widths, horizon and statistics. Pass --preset or --camera, --hz, --executed, "
-            "--steps, --joint-unit, --rtc and --rtc-prefix."
-        )
+            "--rtc-max-delay doesn't apply to ABC-VLA deployments, whose RTC flags are --rtc "
+            "and --rtc-prefix.", param_hint="'--rtc-max-delay'")
     if keep_warm is not None and keep_warm not in KEEP_WARM_VALUES:
         raise cli.typer.BadParameter(
             f"use one of {', '.join(KEEP_WARM_VALUES)}", param_hint="'--keep-warm'"
         )
+    robot = create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz,
+                                    executed=executed, steps=steps, joint_unit=joint_unit)
     try:
         region = parse_region(region)
-        if preset is not None and preset not in CLI.presets:
+        if robot.get("preset") not in (None, *CLI.presets):
             raise ValueError("--preset is bimanual_yam or custom for ABC-VLA")
         if rtc is not None and rtc.strip().lower() not in ("off", "trained"):
             raise ValueError(f"--rtc is off or trained for ABC-VLA, got {rtc!r}")
-        cameras = parse_feature_cameras(camera)
     except ValueError as error:
         raise cli.typer.BadParameter(str(error)) from None
     result: dict = {}
     cli._run(
         lambda **kwargs: result.update(run_add_abc_vla(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path, preset=preset,
-        cameras=cameras, hz=hz, executed=executed, steps=steps, joint_unit=joint_unit,
+        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
+        preset=robot.get("preset"), cameras=robot.get("cameras"), hz=robot.get("action_hz"),
+        executed=robot.get("executed_actions"), steps=robot.get("denoising_steps"),
+        joint_unit=robot.get("joint_unit"),
         rtc=None if rtc is None else rtc.strip().lower(), rtc_prefix=rtc_prefix,
         region=region, wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
     )
@@ -256,6 +246,13 @@ def _create_abc_vla(*, repo, given, preset, camera, hz, path, executed, steps, j
 
 def runner(embodiment, checkpoint_id, row, model):
     return _abc_vla_runner_model(embodiment, checkpoint_id, row)
+
+
+def run_command(deployment: dict) -> str | None:
+    """A deployment of the Bimanual YAM preset: `dreamscale run yam`."""
+    if (deployment.get("embodiment") or {}).get("preset") == "bimanual_yam":
+        return f"dreamscale run yam --deployment {deployment['id']}"
+    return None
 
 
 def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> dict:
@@ -271,10 +268,15 @@ EXPORTED = ExportedBase(
 BASE = DeployBase(
     family="abc_vla", name=NAME, label="ABC-VLA", cli=CLI, aliases=("abc-vla",),
     listed_as=NAME,
-    robot_line=abc_vla_robot_line, describe=_describe_abc_vla, shows_rtc=True, runner=runner,
-    set_rtc=set_rtc, detects_as_base=True, found_lines=abc_vla_found_lines,
-    local_archive=True, create=_create_abc_vla, exported=EXPORTED,
-    # The shared catalog model: the public checkpoint on Bimanual YAM, served by ABC-VLA
-    # deployments, so its session carries the same deployment block.
-    catalog_exports={"abc-vla-yam": EXPORTED},
+    create=Create(command=_create_abc_vla),
+    show=Show(robot_line=abc_vla_robot_line, facts=_abc_vla_facts, lists_rtc=True),
+    detect=Detect(as_itself=True, found_lines=abc_vla_found_lines),
+    rtc=Rtc(set=set_rtc),
+    session=Session(
+        exported=EXPORTED, runner=runner, run_command=run_command,
+        # The shared catalog model: the public checkpoint on Bimanual YAM, served by ABC-VLA
+        # deployments, so its session carries the same deployment block.
+        catalog_exports={"abc-vla-yam": EXPORTED},
+    ),
+    upload=Upload(local_archive=True),
 )

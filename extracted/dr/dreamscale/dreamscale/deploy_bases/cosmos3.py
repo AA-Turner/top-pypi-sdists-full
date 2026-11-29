@@ -10,7 +10,17 @@ import time
 from typing import Any
 
 from dreamscale.control import ControlPlaneClient
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Session,
+    Show,
+    cli,
+    cmd,
+)
 
 NAME = "cosmos3-nano-policy"
 LABEL = "Cosmos 3 Nano Policy"
@@ -181,8 +191,8 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="cosmos3", name=NAME, label=LABEL, cli=CLI, aliases=("cosmos3-nano",),
-    exported=EXPORTED,
-    robot_line=cosmos3_robot_line,
-    create=_create_cosmos3, runner=runner,
-    detects_as_base=True, found_lines=cosmos3_found_lines,
+    create=Create(command=_create_cosmos3),
+    show=Show(robot_line=cosmos3_robot_line),
+    detect=Detect(as_itself=True, found_lines=cosmos3_found_lines),
+    session=Session(exported=EXPORTED, runner=runner),
 )

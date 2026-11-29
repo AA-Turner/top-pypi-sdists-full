@@ -11,13 +11,15 @@ import time
 from collections import abc
 from pathlib import Path
 
-from ... import conversation, front_end, openclaw
+from ... import conversation, front_end, groups
 from ...brief import attached, family, identity, pr, render, target
 from ...config import Config
 from ...front_end import chat, interface, pick
+from ...grove import model
 from ...inbox import db, pins, turns
 from ...messages import tell_delivery
-from ...openclaw import gateway, sessions
+from ...openclaw import failures, gateway, sessions
+from ..draw import colors
 from . import attachments, brief_page
 
 LIMIT = 200  # messages a page shows, with the tool calls among them
@@ -52,7 +54,7 @@ def _mark(row: db.Notification) -> str:
     conversation. Raises OSError when it can't be learned."""
     if row.channel.startswith(sessions.PREFIX):
         key = sessions.session_key(row.channel)
-        failed = openclaw.turns.failed(key)
+        failed = failures.read(key)
         return (
             f"{conversation.openclaw.mark(key, sessions.cli())}:{failed[-1].at_ms if failed else 0}"
         )
@@ -103,12 +105,36 @@ def _brief(
     return str(path), brief_page.drawn(shown, now, config.brief.vaults, width), own
 
 
-def view(channel: str, config: Config, prs: pr.Lookup, width: int = brief_page.WIDTH) -> dict:
+def group_color(blocks: abc.Iterable[model.Block], channel: str) -> str:
+    """The color of the block the grove draws lemon *channel* in, or "" for the block of lemons in
+    no group. A home block holds lemons in no group too, so `view` also checks membership."""
+    return next(
+        (
+            b.color
+            for b in blocks
+            if (b.name or b.home) and any(m.channel == channel for t in b.trees for m in t.lemons)
+        ),
+        "",
+    )
+
+
+def view(
+    channel: str,
+    config: Config,
+    prs: pr.Lookup,
+    width: int = brief_page.WIDTH,
+    color: str = "",
+) -> dict:
     """Everything but the conversation, which is slower to read (`talk`), with the brief drawn
-    *width* characters wide. *prs* answers a PR's state, as a `pr.Cache` does without waiting."""
+    *width* characters wide. *prs* answers a PR's state, as a `pr.Cache` does without waiting.
+    *color* is its group's, as `#rrggbb`, which its name is shown on."""
     with db.connect() as conn:
         row = db.get_by_channel(conn, channel, unread_only=False)
         pinned = pins.is_pinned(conn, channel)
+        grouped = any(  # as the inbox counts it: by its brief's Lemon-ID, or by its channel
+            groups.store.names_of(conn, key)
+            for key in (identity.by_channel(conn).get(channel, ""), channel)
+        )
     if row is None:
         return {"error": f"No live lemon on {channel}"}
 
@@ -122,6 +148,9 @@ def view(channel: str, config: Config, prs: pr.Lookup, width: int = brief_page.W
         "status": own.state if own else "",
         "brief_id": identity.brief_name(own.lemon_id) if own and own.lemon_id else "",
         "pinned": pinned,
+        "unread": row.is_unread,
+        "color": color if grouped else "",
+        "ink": colors.ink_on(color) if color and grouped else "",
         "working": turns.mid_turn(row, time.time()),
         "brief": brief,
         "how": how,
@@ -132,7 +161,7 @@ def view(channel: str, config: Config, prs: pr.Lookup, width: int = brief_page.W
 
 def mark(channel: str) -> str:
     """What changes whenever the lemon's page would: its conversation, its brief's file, or
-    whether it is mid-turn."""
+    whether it is mid-turn or unread."""
     with db.connect() as conn:
         row = db.get_by_channel(conn, channel, unread_only=False)
         brief = attached.by_channel(conn, [channel]).get(channel)
@@ -147,7 +176,7 @@ def mark(channel: str) -> str:
         written = brief.stat().st_mtime_ns if brief else 0
     except OSError:
         written = 0
-    return f"{talked}|{written}|{turns.mid_turn(row, time.time())}"
+    return f"{talked}|{written}|{turns.mid_turn(row, time.time())}|{row.is_unread}"
 
 
 _read: dict[str, tuple[str, list[conversation.entry.Entry]]] = {}  # by channel, with its mark
@@ -185,7 +214,11 @@ def talk(channel: str) -> dict:
             )
     except OSError as error:
         entries, problem = [], str(error)
-    return {"entries": [entry._asdict() for entry in entries], "conversation_problem": problem}
+    return {
+        "entries": [entry._asdict() for entry in entries],
+        "conversation_problem": problem,
+        "news": row.created_at,  # the report this conversation answers, for `read`
+    }
 
 
 def _mail(channel: str, text: str) -> str:
@@ -229,3 +262,18 @@ def say(channel: str, text: str, config: Config, attached: abc.Sequence[str] = (
         with db.connect() as conn:
             db.mark_all_read_for_channel(conn, channel)
     return problem
+
+
+def set_read(channel: str, read: bool) -> str:
+    """Mark the lemon read or unread by hand; returns why it couldn't, or "". Unread keeps its
+    age, as the inbox's mark-unread does, and neither one is news a device is pushed."""
+    with db.connect() as conn:
+        row = db.get_by_channel(conn, channel, unread_only=False)
+        if row is None:
+            return f"No live lemon on {channel}"
+
+        if read:
+            db.mark_all_read_for_channel(conn, channel)
+        elif row.is_read:
+            db.mark_unread(conn, row.id)
+    return ""

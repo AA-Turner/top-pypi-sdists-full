@@ -22,7 +22,7 @@ class ConstantComponent:
     ----------
     name : str
         The name of the component. For example "sigma", "alpha", or "kappa".
-    priors : bambi.Prior
+    prior : bambi.Prior
         The prior distribution for the parameter.
     spec : bambi.Model
         The Bambi model.
@@ -201,7 +201,7 @@ class DistributionalComponent:
             )
 
         # NOTE: Handle VonMises family that internally uses 'identity' but needs angles
-        if self.spec.family.name == "vonmises":
+        if self.spec.family.name == "vonmises" and self.is_parent:
             # pylint: disable=unnecessary-lambda-assignment
             invlink = lambda x: np.angle(np.exp(1j * x))
         else:

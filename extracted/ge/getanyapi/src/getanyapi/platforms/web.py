@@ -369,7 +369,7 @@ class WebNamespace:
         Scrape any web page and get its content back as clean Markdown (or HTML, or
         raw HTML) plus title and metadata.
 
-        Price: $0.0007 per request.
+        Price: $0.00063 per request.
 
         Example:
             res = client.web.scrape(formats=["markdown", "html"], onlyMainContent=False, url="https://example.com")
@@ -453,7 +453,7 @@ class AsyncWebNamespace:
         Scrape any web page and get its content back as clean Markdown (or HTML, or
         raw HTML) plus title and metadata.
 
-        Price: $0.0007 per request.
+        Price: $0.00063 per request.
 
         Example:
             res = client.web.scrape(formats=["markdown", "html"], onlyMainContent=False, url="https://example.com")

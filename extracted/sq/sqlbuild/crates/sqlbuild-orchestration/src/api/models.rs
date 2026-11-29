@@ -57,10 +57,12 @@ use crate::api::_helpers::resources::{
     person_cost::cost_series,
     person_reads::node_costs,
     person_reads::run_statement_sql,
+    person_reads::run_check_evidence,
     person_reads::run_output,
     person_reads::run_output_index,
     person_reads::run_output_lines,
     person_reads::run_output_search,
+    person_reads::run_output_matches,
     person_reads::run_output_download,
     person_reads::run_node_error,
     person_reads::jobs,
@@ -156,6 +158,7 @@ pub(crate) struct RunsQuery {
     pub(crate) queued: bool,
     pub(crate) before_queued_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(crate) before_run_id: Option<uuid::Uuid>,
+    pub(crate) run: Option<uuid::Uuid>,
 }
 
 /// A page of platform events, newest first; `before` is the last storage ID of the previous page.
@@ -215,6 +218,8 @@ pub(crate) struct CostSeriesQuery {
 pub(crate) struct RunEventsQuery {
     pub(crate) after: Option<i64>,
     pub(crate) limit: Option<u32>,
+    #[serde(default)]
+    pub(crate) types: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,6 +257,14 @@ pub(crate) struct RunNodePath {
     pub(crate) target: String,
     pub(crate) run_id: uuid::Uuid,
     pub(crate) node_key: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct RunCheckResultPath {
+    pub(crate) location_id: uuid::Uuid,
+    pub(crate) target: String,
+    pub(crate) run_id: uuid::Uuid,
+    pub(crate) result_id: String,
 }
 
 #[derive(Debug, Deserialize)]

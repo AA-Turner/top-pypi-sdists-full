@@ -765,3 +765,36 @@ pub(crate) struct RepublishLoad {
     pub(crate) longest_idle_in_transaction_ms: u64,
     pub(crate) caught_up: bool,
 }
+
+pub(crate) struct ReadTransactionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// A read the person may not make, and one after their role is revoked.
+    pub(crate) expected_refused: reqwest::StatusCode,
+    /// A read whose audit record could not be written: no data.
+    pub(crate) expected_unaudited: reqwest::StatusCode,
+    /// A permitted read, including one made while a writer holds the store.
+    pub(crate) expected_answered: reqwest::StatusCode,
+}
+
+pub(crate) struct RunCheckEvidenceTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// Each check result's name, count, what the count counts and how many rows were kept, by name.
+    pub(crate) expected_checks: Vec<(&'static str, i64, &'static str, Option<i64>)>,
+    /// The kept rows of the `unique` result: every key in sorted order, and the cells aligned to them.
+    pub(crate) expected_columns: Vec<&'static str>,
+    pub(crate) expected_rows: serde_json::Value,
+}
+
+/// The transactions each person read begins, in order, on one backend.
+pub(crate) struct RecordedTransactionsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// A page or a search of a run's output: one read, then its audit record.
+    pub(crate) expected_audited_read: [crate::store::models::TransactionMode; 2],
+    /// A download: the first batch in the audited read, the next authorized in its own read.
+    pub(crate) expected_download: [crate::store::models::TransactionMode; 3],
+    /// A sensor, plan, republish or acknowledgement read: one read transaction.
+    pub(crate) expected_plain_read: [crate::store::models::TransactionMode; 1],
+}

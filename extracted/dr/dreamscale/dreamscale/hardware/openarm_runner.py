@@ -29,9 +29,9 @@ __all__ = ["OpenArmTaskRunner", "preflight_lines", "run_openarm"]
 
 
 def _runs_on_openarm(model, checkpoint) -> bool:
-    """Deployments of the bases that run on this rig (DeployBase.robots: π0.5)."""
+    """Deployments of the bases that run on this rig (DeployBase.session.robots: π0.5)."""
     base = deploy_bases.of_model(model)
-    return (base is not None and OPENARM.name in base.robots and bool(checkpoint)
+    return (base is not None and OPENARM.name in base.session.robots and bool(checkpoint)
             and checkpoint != "base")
 
 

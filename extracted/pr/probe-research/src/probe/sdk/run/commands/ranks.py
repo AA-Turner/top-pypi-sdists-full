@@ -21,6 +21,17 @@ def get_world() -> tuple[int, int]:
     return int(dist.get_rank()), int(dist.get_world_size())
 
 
+def gather_from_every_rank(value: Any) -> list[Any]:
+    """Every rank's ``value``, on every rank, in rank order (one ``all_gather_object``); ``[value]`` in one process.
+    Every rank must call it at the same point, or the job hangs."""
+    dist = _get_dist()
+    if dist is None:
+        return [value]
+    gathered: list[Any] = [None] * dist.get_world_size()
+    dist.all_gather_object(gathered, value)
+    return gathered
+
+
 def send_to_every_rank(commands: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Every rank's commands, on every rank, in rank order: one `all_gather_object`. Rank 0 passes what it claimed
     and the others usually nothing, but a rank that claimed before torch.distributed numbered it passes its own, so
@@ -52,7 +63,12 @@ class RankChannel:
     and writes its decision, which the others read (waiting at most `MODE_WAIT_SECONDS`). Only when every rank
     said so do they broadcast; otherwise rank 0 refuses what needs every rank, saying why."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, every_steps: int = SHARE_EVERY_STEPS, ready_wait_seconds: float = 0.0) -> None:
+        #: Hand off at every this many steps (1: every step, for an integration whose steps are minutes long).
+        self.every_steps = every_steps
+        #: How long rank 0 waits for every rank's `announce` at the first hand-off: an integration that announces
+        #: just before it (Miles, at its first update) needs a wait; one that announced at train begin does not.
+        self.ready_wait_seconds = ready_wait_seconds
         self._is_shared: bool | None = None
 
     def announce(self) -> None:
@@ -62,8 +78,8 @@ class RankChannel:
             _try(lambda: store.set(_READY_KEY.format(rank=dist.get_rank()), "1"))
 
     def is_handoff(self, step: int) -> bool:
-        """Whether this step hands commands on: every step for one process, every `SHARE_EVERY_STEPS` for many."""
-        return _get_dist() is None or (step > 0 and step % SHARE_EVERY_STEPS == 0)
+        """Whether this step hands commands on: every step for one process, every `every_steps` for many."""
+        return _get_dist() is None or (step > 0 and step % self.every_steps == 0)
 
     def exchange(self, mine: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
         """At a hand-off step on every rank: the commands to act on here, and (rank 0) why `mine` cannot reach every
@@ -77,16 +93,23 @@ class RankChannel:
             return send_to_every_rank(mine), None
         return [], NOT_EVERY_RANK.format(world=dist.get_world_size())
 
+    def gather(self, value: Any) -> list[Any]:
+        """At a step every rank reaches, once commands were handed on: every rank's ``value``, in rank order."""
+        return gather_from_every_rank(value)
+
     def _decide(self, dist: Any) -> bool:
         store = _get_store(dist)
         if store is None:
             return False
         if dist.get_rank() == 0:
             keys = [_READY_KEY.format(rank=rank) for rank in range(dist.get_world_size())]
+            if self.ready_wait_seconds > 0:
+                _try(lambda: store.wait(keys, timedelta(seconds=self.ready_wait_seconds)))
             is_shared = bool(_try(lambda: store.check(keys)))
-            _try(lambda: store.set(_MODE_KEY, "1" if is_shared else "0"))
-            return is_shared
-        waited = _try(lambda: store.wait([_MODE_KEY], timedelta(seconds=MODE_WAIT_SECONDS)) or True)
+            is_said = _try(lambda: store.set(_MODE_KEY, "1" if is_shared else "0") or True)
+            return is_shared and bool(is_said)  # unsaid, the others time out to not shared: so does rank 0
+        wait = timedelta(seconds=MODE_WAIT_SECONDS + self.ready_wait_seconds)
+        waited = _try(lambda: store.wait([_MODE_KEY], wait) or True)
         return bool(waited) and _try(lambda: store.get(_MODE_KEY)) == b"1"
 
 
@@ -113,4 +136,5 @@ def _get_dist() -> Any:
     return dist
 
 
-__all__ = ["MODE_WAIT_SECONDS", "NOT_EVERY_RANK", "SHARE_EVERY_STEPS", "RankChannel", "get_world", "send_to_every_rank"]
+__all__ = ["MODE_WAIT_SECONDS", "NOT_EVERY_RANK", "SHARE_EVERY_STEPS", "RankChannel", "gather_from_every_rank", "get_world",
+           "send_to_every_rank"]

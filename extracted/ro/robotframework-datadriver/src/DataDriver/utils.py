@@ -1,7 +1,6 @@
 import math
-import re
 from enum import Enum, auto
-from typing import Any, List
+from typing import Any, Literal
 
 from robot.api import logger  # type: ignore
 from robot.libraries.BuiltIn import BuiltIn  # type: ignore
@@ -140,9 +139,9 @@ class PabotOpt(Enum):
     """
     You can switch Pabot --testlevelsplit between three modes:
 
-    - Equal: means it creates equal sizes groups
-    - Binary: is more complex. it created a decreasing size of containers to support better balancing.
-    - Atomic: it does not group tests at all and runs really each test case in a separate thread.
+    - Equal: means it creates equal sized groups
+    - Binary: is more complex. It creates containers of decreasing size to support better balancing.
+    - Atomic: it does not group tests at all and runs each test case in a separate process.
 
     See `Pabot and DataDriver <#pabot-and-datadriver>`__ for more details.
 
@@ -161,7 +160,7 @@ class TagHandling(Enum):
     - ForceTags: Will add all tags of the template test to all data-driven test cases.
     - UnsetTags: Will add only these tags from template test to the tests, that are not assigned to any of the test cases.
     - DefaultTags: Will only add tags to data-driven test if no tag is set on that test.
-    - NoTags: Will not add any tags from the template to date-driven tests.
+    - NoTags: Will not add any tags from the template to data-driven tests.
 
     """
 
@@ -171,12 +170,12 @@ class TagHandling(Enum):
     NoTags = auto()
 
 
-def debug(msg: Any, newline: bool = True, stream: str = "stdout"):
+def debug(msg: Any, newline: bool = True, stream: Literal["stdout", "stderr"] = "stdout"):
     if get_variable_value("${LOG LEVEL}") in ["DEBUG", "TRACE"]:
         logger.console(msg, newline, stream)
 
 
-def console(msg: Any, newline: bool = True, stream: str = "stdout"):
+def console(msg: Any, newline: bool = True, stream: Literal["stdout", "stderr"] = "stdout"):
     logger.console(msg, newline, stream)
 
 
@@ -188,16 +187,68 @@ def error(msg: Any, html: bool = False):
     logger.error(msg, html)
 
 
+def get_filter_rerun_test_names():
+    """Names of the tests selected by the DataDriver.rerunfailed prerunmodifier, or None.
+
+    rerunfailed uses its own variable and not ${DYNAMICTESTS}, because ${DYNAMICTESTS}
+    tells DataDriver that it already runs inside a pabot worker (no further splitting).
+    """
+    rerun_tests = get_variable_value("${DATADRIVER_RERUN_TESTS}")
+    return None if rerun_tests is None else list(rerun_tests)
+
+
+def get_optimize_pabot(default: PabotOpt) -> PabotOpt:
+    """``${DATADRIVER_OPTIMIZE_PABOT}`` (case-insensitive) if set, else ``default``.
+
+    The variable overrides ``optimize_pabot`` of the Library import for the whole run.
+    Raises ``ValueError`` for any other value (also an empty one).
+    """
+    override = get_variable_value("${DATADRIVER_OPTIMIZE_PABOT}")
+    if override is None:
+        return default
+    for option in PabotOpt:
+        if option.name.lower() == str(override).strip().lower():
+            return option
+    raise ValueError(
+        f"Invalid value '{override}' of ${{DATADRIVER_OPTIMIZE_PABOT}}. "
+        f"Allowed values: {', '.join(option.name for option in PabotOpt)}."
+    )
+
+
+def split_dynamic_test_names(value: str) -> list[str]:
+    """Split a ``|`` separated list of test names. ``\\|`` and ``\\\\`` are an escaped ``|`` and ``\\``.
+
+    Any other backslash is kept as it is (e.g. in ``C:\\temp``).
+    """
+    names = []
+    current = []
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "\\" and value[index + 1 : index + 2] in ("|", "\\"):
+            current.append(value[index + 1])
+            index += 2
+            continue
+        if char == "|":
+            names.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+        index += 1
+    names.append("".join(current))
+    return names
+
+
 def get_filter_dynamic_test_names():
-    dynamic_test_list = get_variable_value("${DYNAMICTESTS}")
-    if isinstance(dynamic_test_list, str):
-        test_names_esc = re.split(r"(?<!\\)(?:\\\\)*\|", dynamic_test_list)
-        return [name.replace("\\|", "|").replace("\\\\", "\\") for name in test_names_esc]
-    if isinstance(dynamic_test_list, list):
-        return dynamic_test_list
     dynamic_test_name = get_variable_value("${DYNAMICTEST}")
     if dynamic_test_name:
         BuiltIn().set_suite_metadata("DataDriver", dynamic_test_name, True)
+    dynamic_test_list = get_variable_value("${DYNAMICTESTS}")
+    if isinstance(dynamic_test_list, str):
+        return split_dynamic_test_names(dynamic_test_list)
+    if isinstance(dynamic_test_list, list):
+        return dynamic_test_list
+    if dynamic_test_name:
         return [dynamic_test_name]
     return None
 
@@ -218,7 +269,7 @@ def _get_normalized_keyword(keyword: str):
     return keyword.lower().replace(" ", "").replace("_", "")
 
 
-def binary_partition_test_list(test_list: List, process_count: int):
+def binary_partition_test_list(test_list: list, process_count: int):
     fractions = equally_partition_test_list(test_list, process_count)
     return_list = []
     for _i in range(int(math.sqrt(len(test_list) // process_count))):
@@ -238,7 +289,7 @@ def _partition_second_half(fractions):
     return first, second
 
 
-def equally_partition_test_list(test_list: List, fraction_count: int):
+def equally_partition_test_list(test_list: list, fraction_count: int):
     quotient, remainder = divmod(len(test_list), fraction_count)
     return [
         test_list[i * quotient + min(i, remainder) : (i + 1) * quotient + min(i + 1, remainder)]

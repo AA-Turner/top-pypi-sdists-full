@@ -227,6 +227,15 @@ class RunReadsMixin:
         )
         return self.transport.get(f"/v1/runs/{run_id}/bundle", params=params)
 
+    def run_chart_opening(self, run_id: str, *, candidate_keys: list[str] | None = None) -> dict | None:
+        """Read the bounded native catalog for a run's first chart. Returns None for unsupported runs.
+
+        Supply candidate metric keys to include their families beside the run's pins. In live mode the
+        catalog digest describes metadata only; a separate point read must supply its own receipt.
+        """
+        query = {"candidate_key": candidate_keys} if candidate_keys else None
+        return self.transport.get(f"/v1/runs/{run_id}/chart-opening", params=query)
+
     def run_reproduce(self, run_id: str) -> dict:
         """GET /v1/runs/{id}/reproduce — the server-assembled reproduction record:
         execution record, launch context, restore command, code snapshot,

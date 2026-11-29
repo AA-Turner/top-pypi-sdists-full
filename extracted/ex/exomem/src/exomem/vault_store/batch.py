@@ -25,8 +25,9 @@ from typing import Any
 from .. import call_spans, mode, vault
 from ..cli_ops import OpError
 from ..collection_store.writer import CollectionWriter
-from . import ownership, read
+from . import ownership, read, relationships, unit_anchors
 from . import write as store_write
+from .unit_anchors import AnchorLanding
 from .write import (
     BinaryDelete,
     BinaryMove,
@@ -131,6 +132,8 @@ def commit_batch(
     retained_original: vault.PathGuard | None = None,
     publish_originals: Callable[[], None] | None = None,
     file_commit_witness: vault._BatchFileWitness | None = None,
+    relationship_change: relationships.Change | None = None,
+    anchor_landings: tuple[AnchorLanding, ...] = (),
 ) -> list[Path]:
     """Commit one batch to the store of ``vault_root`` in place of the file-mode flip.
 
@@ -146,7 +149,7 @@ def commit_batch(
     root = Path(vault_root)
     caller_writes = list(writes)
     if (
-        lifecycle is None
+        lifecycle is None and relationship_change is None
         and caller_writes
         and all(_holder_of(_relative(root, write.path)) is _Holder.FILE for write in caller_writes)
     ):
@@ -173,7 +176,10 @@ def commit_batch(
                 vocabulary_auxiliaries,
                 prepare,
             )
-    if not caller_writes and lifecycle is None:
+    if not caller_writes and lifecycle is None and relationship_change is None:
+        witness = curation_witness.pending_for(root)
+        if witness is not None and witness.ready:
+            raise NoStoreChange("the completed leaf witness belongs to the file writer")
         return []
     from .. import trash_metadata
 
@@ -201,6 +207,8 @@ def commit_batch(
             lifecycle,
             retained_original,
             file_commit_witness,
+            relationship_change,
+            anchor_landings,
         )
     except BaseException:
         working_set_heat.abandon_commit(heat)
@@ -209,6 +217,8 @@ def commit_batch(
     # for the audit rows now, not at its idle poll. It runs for a caller that defers its fan-out
     # too, which `_after_commit` does not reach. A hint creates no worker.
     semantic_drain.signal(root)
+    if not anchor_landings or any(not landing.require_projected for landing in anchor_landings):
+        unit_anchors.note_written_pages(root, plan.pages)
     with call_spans.span("commit_tail.census"):
         # Before the write acknowledges, so the free-text census names the pages that no file holds.
         artifact_census.note_created(root, [write.path for _rel, write in plan.pages])
@@ -433,6 +443,8 @@ def _commit(
     lifecycle: Lifecycle | None = None,
     retained_original: vault.PathGuard | None = None,
     file_commit_witness: vault._BatchFileWitness | None = None,
+    relationship_change: relationships.Change | None = None,
+    anchor_landings: tuple[AnchorLanding, ...] = (),
 ) -> _Plan:
     from ..writer_lease import (
         log_active_mutation_phase,
@@ -496,6 +508,8 @@ def _commit(
             vacated_folders=plan.lifecycle.vacated_folders,
             refresh=tuple(plan.refresh),
             expect=plan.expectations(),
+            relationship_change=relationship_change,
+            anchor_landings=anchor_landings,
         )
         try:
             store_write.commit(writer, change)

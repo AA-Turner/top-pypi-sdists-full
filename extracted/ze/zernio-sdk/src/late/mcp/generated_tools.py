@@ -282,6 +282,40 @@ def register_generated_tools(mcp, _get_client):
 
     @mcp.tool(
         annotations=ToolAnnotations(
+            title="List a Facebook Page's photo albums",
+            readOnlyHint=True,
+            destructiveHint=False,
+            openWorldHint=False,
+        )
+    )
+    def account_settings_list_facebook_albums(
+        account_id: str, limit: int = 25, cursor: str | None = None
+    ) -> str:
+        """List a Facebook Page's photo albums
+
+        Returns the photo albums of the Page selected on a `facebook` account, as Meta
+        returns them from the Page's `albums` edge.
+
+        Cursor-paginated: pass `nextCursor` from the previous response as `cursor` to read
+        the next page. `nextCursor` is null when there are no more pages. Meta does not say
+        whether a page is the last one, so the final page can come back empty with
+        `nextCursor` null.
+
+        Args:
+            account_id: The ID of a connected Facebook account. (required)
+            limit: Page size.
+            cursor: The `nextCursor` of the previous page."""
+        client = _get_client()
+        try:
+            response = client.account_settings.list_facebook_albums(
+                account_id=account_id, limit=limit, cursor=cursor
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
             title="List the people blocked on a Facebook Page",
             readOnlyHint=True,
             destructiveHint=False,
@@ -1227,6 +1261,7 @@ def register_generated_tools(mcp, _get_client):
             "outbrainads",
             "klaviyo",
             "attentive",
+            "mailchimp",
             "impact",
             "awin",
             "hubspot",
@@ -18205,7 +18240,7 @@ def register_generated_tools(mcp, _get_client):
     def analytics_get_linked_in_post_analytics(account_id: str, urn: str) -> str:
         """Get LinkedIn post stats
 
-        Returns analytics for a specific LinkedIn post by URN. Works for both personal and organization accounts. Saves and sends are only populated for personal accounts (LinkedIn does not expose these metrics on the organization analytics endpoint).
+        Returns analytics for a specific LinkedIn post by URN. Works for both personal and organization accounts. Saves, sends, profile views and follows are only populated for personal accounts (LinkedIn does not expose these metrics on the organization analytics endpoint).
 
         Args:
             account_id: The ID of the LinkedIn account (required)
@@ -27834,7 +27869,7 @@ def register_generated_tools(mcp, _get_client):
 
         - `oauth_denied`: carries `error_message` and, when the platform sent them, its own `platform_error` (e.g. `access_denied`), `platform_error_reason` (e.g. `user_denied`) and `platform_error_description` (truncated to 500 characters). `is_user_fixable=true` when the platform reported that the user cancelled or declined.
         - `no_facebook_pages`: comes with `is_user_fixable=true`, an `error_message` telling the user to click "Edit previous settings" in Meta's dialog and tick the Page (or create one), and `error_reason` when Meta's token debug answered (values below).
-        - `code_already_redeemed`: the same authorization code arrived more than once and an earlier request already processed it (the code is never sent to the platform twice). Not a failure: check GET /v1/accounts or wait for the `account.connected` webhook.
+        - `code_already_redeemed`: an earlier request already processed this authorization code and its result could not be replayed (a repeat from the same client gets that result instead). Not a failure: check GET /v1/accounts or wait for the `account.connected` webhook.
         - `missing_google_permissions` (YouTube, Google Business and Google Ads): the user unchecked permissions on Google's consent screen. Always with `is_user_fixable=true`. When Google reported granted scopes, `missing_scopes` lists the requested scopes not granted (comma-separated). Ask the user to connect again keeping every permission checked.
         - `no_youtube_channel`: Google authorized the account but it has no YouTube channel we can connect. Always with `is_user_fixable=true` and an `error_message`.
 
@@ -27894,7 +27929,7 @@ def register_generated_tools(mcp, _get_client):
 
         | Platform | `posting` | `analytics` | `comments` | `messaging` | `ads` | Always requested |
         |---|---|---|---|---|---|---|
-        | facebook | `pages_manage_posts` | `read_insights`, `pages_read_user_content` | `pages_manage_engagement`, `pages_read_user_content` | `pages_messaging` | `ads_management`, `ads_read`, `leads_retrieval`, `pages_manage_ads`, `instagram_basic`, `business_management` | `pages_show_list`, `pages_read_engagement`, `pages_manage_metadata` |
+        | facebook | `pages_manage_posts`, `pages_manage_metadata` | `read_insights`, `pages_read_user_content` | `pages_manage_engagement`, `pages_read_user_content`, `pages_manage_metadata` | `pages_messaging`, `pages_manage_metadata` | `ads_management`, `ads_read`, `leads_retrieval`, `pages_manage_ads`, `instagram_basic`, `business_management`, `pages_manage_metadata` | `pages_show_list`, `pages_read_engagement` |
         | instagram (Instagram Login) | `instagram_business_content_publish` | `instagram_business_manage_insights` | `instagram_business_manage_comments` | `instagram_business_manage_messages` | none | `instagram_business_basic` |
         | instagram (`loginMethod=facebook_login`) | `instagram_content_publish` | `instagram_manage_insights` | `instagram_manage_comments` | `instagram_manage_messages` | `ads_management`, `ads_read`, `leads_retrieval`, `pages_manage_ads` | `instagram_basic`, `pages_show_list`, `pages_read_engagement`, `business_management`, `pages_messaging`, `pages_manage_metadata` |
         | linkedin | `w_member_social`, `w_organization_social`, `r_organization_social`, `r_organization_followers` | `r_member_postAnalytics`, `r_member_profileAnalytics`, `rw_organization_admin`, `r_organization_social`, `r_organization_followers` | `w_member_social`, `w_member_social_feed`, `w_organization_social`, `w_organization_social_feed`, `r_organization_social`, `r_organization_social_feed` | none | `r_ads`, `rw_ads`, `r_ads_reporting`, `r_marketing_leadgen_automation`, `rw_conversions` | `openid`, `profile`, `email`, `r_basicprofile`, `rw_organization_admin` |
@@ -30542,6 +30577,50 @@ def register_generated_tools(mcp, _get_client):
         client = _get_client()
         try:
             response = client.connect.connect_klaviyo_credentials(
+                api_key=api_key,
+                name=name,
+                profile_id=profile_id,
+                state=state,
+                redirect_url=redirect_url,
+            )
+            return _format_response(response)
+        except Exception as e:
+            raise ToolError(f"Error: {e}") from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Connect a Mailchimp account",
+            readOnlyHint=False,
+            destructiveHint=True,
+            openWorldHint=True,
+        )
+    )
+    def connect_mailchimp_credentials(
+        api_key: str,
+        profile_id: str,
+        name: str | None = None,
+        state: str | None = None,
+        redirect_url: str | None = None,
+    ) -> str:
+        """Connect a Mailchimp account
+
+        Connect Mailchimp with an API key (Profile, Extras, API keys). The key ends with its data center, such as `-us6`.
+
+        Zernio reads the key's account once to check it. Connecting the same account again replaces its key.
+
+        Each event you forward to one of its audiences (`POST /v1/events`, forwarding rules) adds the email as a transactional contact when it is new (an existing member keeps its status), tags it with the event name and records the event on it.
+
+        Requires the Ads add-on.
+
+        Args:
+            api_key: Mailchimp API key, ending with its data center (e.g. -us6). (required)
+            name: Optional display name for the account.
+            profile_id: Your Zernio profile ID (required)
+            state: Optional state passthrough for the connect flow.
+            redirect_url: Optional URL to redirect to after a successful connection, echoed back as redirectUrl."""
+        client = _get_client()
+        try:
+            response = client.connect.connect_mailchimp_credentials(
                 api_key=api_key,
                 name=name,
                 profile_id=profile_id,
@@ -34001,7 +34080,7 @@ def register_generated_tools(mcp, _get_client):
 
         Paginate with `cursor`: pass the `nextCursor` of the previous page until it comes back `null`.
 
-        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, stripe, hubspot, salesforce, gohighlevel
+        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, stripe, hubspot, salesforce, gohighlevel
 
         Args:
             profile_id: The profile to list. Omit to cover every profile you can access.
@@ -34067,7 +34146,7 @@ def register_generated_tools(mcp, _get_client):
 
         - A signal left out counts as `DENIED`. Zernio has no ...
 
-        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, gohighlevel
+        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, gohighlevel
 
         Args:
             profile_id: Profile the events belong to. Its saved destinations receive the events. (required)
@@ -34543,12 +34622,12 @@ def register_generated_tools(mcp, _get_client):
 
         Each applies to this rule only: the event is stored, and sent to other rules, as received.
 
-        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, hubspot, salesforce, gohighlevel
+        Platforms: meta, google, tiktok, linkedin, microsoft, x, pinterest, reddit, openai, applovinads, snapchatads, taboolaads, outbrainads, klaviyo, attentive, mailchimp, impact, awin, campaignmanager360, tradedeskads, amazonads, googleanalytics, hubspot, salesforce, gohighlevel
 
         Args:
             profile_id: (required)
             account_id: Connected ads account ID that owns the destination. (required)
-            destination_id: The platform destination: a pixel, a conversion action, a conversion rule, or a GA4 web stream measurement id (`G-…`). (required)
+            destination_id: The platform destination: a pixel, a conversion action, a conversion rule, a GA4 web stream measurement id (`G-…`), a HubSpot portal id, a Salesforce org id or a Mailchimp audience id. (required)
             event_names
             sources: Forward only events from these sources, such as only `web` for a tracked website. Leave it out to forward events from every source.
             event_name_map
@@ -35826,6 +35905,9 @@ def register_generated_tools(mcp, _get_client):
         store_account_id: str | None = None,
         sample_product_ids: list[str] | None = None,
         sample_content_due_days: int = 14,
+        creator_return_origins: list[str] | None = None,
+        hosted_join_page: bool = True,
+        creator_portal_url: str | None = None,
         idempotency_key: str | None = None,
     ) -> str:
         """Create creator campaign
@@ -35842,7 +35924,7 @@ def register_generated_tools(mcp, _get_client):
                 name: (required)
                 brand_name: (required)
                 economics: Object with keys: type (one of: cpm; required); metric (one of: views, engagements) - What the rate pays on. `engagements` counts the `engagementTypes` as each platform reports them, and `minViewsToEarn` then applies to engagements. Fixed once ...; engagementTypes (list of string) - With `metric: engagements`, the engagements that count. Missing means all four, and sending it on a views campaign answers 400. YouTube reports likes and ...; organicViewsOnly (boolean) - Count only organic views: views from ads the creator ran do not earn. Every campaign platform must be YouTube or X, which report ad views per post, or the ...; ratePer1kCents (integer, required); minViewsToEarn (integer, required) - The count a post must reach before it earns, in the campaign metric (views or engagements).; maxPayoutPerClipCents (integer); budgetCents (integer, required) (required)
-                caps: Omitted, the campaign starts with authenticityThreshold 40 and no other caps. Object with keys: maxParticipants (integer) - Invites and joins past this count answer 403.; maxSubmissionsPerParticipantPerDay (integer) - Posts one participant can submit to this campaign per UTC day, counting every submission whatever its status. The next submit that day answers 409 ...; maxAccountsPerParticipant (integer) - Accounts a participant can use in this campaign. Connecting a new account past it answers 400; only the first accounts connected, up to this count, can submit ...; maxXReadSpendCents (integer) - X campaigns only: what tracking X posts may cost in X reads, in cents. Unset means 5000 ($50). X bills one read per tracked post per UTC day, and you pay it ...; authenticityThreshold (number, required) - A submission whose authenticity score falls below this is flagged `low_authenticity`. It is never rejected automatically. Defaults to 40 on create.
+                caps: Omitted, the campaign starts with authenticityThreshold 40 and no other caps. Sent without `authenticityThreshold`, that one starts at 40 too. Object with keys: maxParticipants (integer) - Invites and joins past this count answer 403.; maxSubmissionsPerParticipantPerDay (integer) - Posts one participant can submit to this campaign per UTC day, counting every submission whatever its status. The next submit that day answers 409 ...; maxAccountsPerParticipant (integer) - Accounts a participant can use in this campaign. Connecting a new account past it answers 400; only the first accounts connected, up to this count, can submit ...; maxXReadSpendCents (integer) - X campaigns only: what tracking X posts may cost in X reads, in cents. Unset means 5000 ($50). X bills one read per tracked post per UTC day, and you pay it ...; authenticityThreshold (number) - A submission whose authenticity score falls below this is flagged `low_authenticity`. It is never rejected automatically. Defaults to 40 on create, whether ...
                 platforms: Platforms creators may post on. At least one is needed to activate. `twitter` (X) needs usage-based billing: X reads are billed at cost, up to `caps.maxXReadSpendCents`, and X views are the post's impressions. `facebook` takes Page reels and videos only.
                 content_rules
                 starts_at
@@ -35862,6 +35944,11 @@ def register_generated_tools(mcp, _get_client):
         On any campaign creators can ask for free samples of its products (`sampleProductIds`). Changing it without `sampleProductIds` clears the sample products; null removes the store and the products.
                 sample_product_ids: Product ids in the store that creators can ask a free sample of. Each is read from the store and saved as `sampleProducts`; an unknown product answers 404 `product_not_found`. Needs a store, otherwise 400 `missing_required_field` (`param: storeAccountId`).
                 sample_content_due_days: Days after a sample is approved before a creator with no post since shows as owing content.
+                creator_return_origins: Up to 5 origins a creator may be sent back to after connecting an account or setting up payouts (`returnUrl` on the creator portal endpoints).
+
+        Each is `https://` plus a host and an optional port, with no path, for example `https://app.brand.com`. A `returnUrl` must match one exactly: same scheme, host and port. IP addresses, wildcards, usernames and `localhost` are refused.
+                hosted_join_page: Set false when you run your own creator area. Our join and link recovery pages then only say the campaign runs on your site, linking to `creatorPortalUrl`, so creators cannot connect, submit or set up payouts there. The creator portal endpoints keep working.
+                creator_portal_url: Your creator area, linked from our join pages while `hostedJoinPage` is false. Must be on one of `creatorReturnOrigins`, otherwise 400 `invalid_field_value` (`param: creatorPortalUrl`).
                 idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
         try:
@@ -35888,6 +35975,9 @@ def register_generated_tools(mcp, _get_client):
                 store_account_id=store_account_id,
                 sample_product_ids=sample_product_ids,
                 sample_content_due_days=sample_content_due_days,
+                creator_return_origins=creator_return_origins,
+                hosted_join_page=hosted_join_page,
+                creator_portal_url=creator_portal_url,
                 idempotency_key=idempotency_key,
             )
             return _format_response(response)
@@ -35994,6 +36084,9 @@ def register_generated_tools(mcp, _get_client):
         store_account_id: str | None = None,
         sample_product_ids: list[str] | None = None,
         sample_content_due_days: int | None = None,
+        creator_return_origins: list[str] | None = None,
+        hosted_join_page: bool | None = None,
+        creator_portal_url: str | None = None,
     ) -> str:
         """Update creator campaign
 
@@ -36015,7 +36108,7 @@ def register_generated_tools(mcp, _get_client):
                 max_post_age_minutes: Null removes the limit.
                 settlement
                 economics: Object with keys: type (one of: cpm; required); metric (one of: views, engagements) - What the rate pays on. `engagements` counts the `engagementTypes` as each platform reports them, and `minViewsToEarn` then applies to engagements. Fixed once ...; engagementTypes (list of string) - With `metric: engagements`, the engagements that count. Missing means all four, and sending it on a views campaign answers 400. YouTube reports likes and ...; organicViewsOnly (boolean) - Count only organic views: views from ads the creator ran do not earn. Every campaign platform must be YouTube or X, which report ad views per post, or the ...; ratePer1kCents (integer, required); minViewsToEarn (integer, required) - The count a post must reach before it earns, in the campaign metric (views or engagements).; maxPayoutPerClipCents (integer); budgetCents (integer, required)
-                caps: Object with keys: maxParticipants (integer) - Invites and joins past this count answer 403.; maxSubmissionsPerParticipantPerDay (integer) - Posts one participant can submit to this campaign per UTC day, counting every submission whatever its status. The next submit that day answers 409 ...; maxAccountsPerParticipant (integer) - Accounts a participant can use in this campaign. Connecting a new account past it answers 400; only the first accounts connected, up to this count, can submit ...; maxXReadSpendCents (integer) - X campaigns only: what tracking X posts may cost in X reads, in cents. Unset means 5000 ($50). X bills one read per tracked post per UTC day, and you pay it ...; authenticityThreshold (number, required) - A submission whose authenticity score falls below this is flagged `low_authenticity`. It is never rejected automatically. Defaults to 40 on create.
+                caps: Object with keys: maxParticipants (integer) - Invites and joins past this count answer 403.; maxSubmissionsPerParticipantPerDay (integer) - Posts one participant can submit to this campaign per UTC day, counting every submission whatever its status. The next submit that day answers 409 ...; maxAccountsPerParticipant (integer) - Accounts a participant can use in this campaign. Connecting a new account past it answers 400; only the first accounts connected, up to this count, can submit ...; maxXReadSpendCents (integer) - X campaigns only: what tracking X posts may cost in X reads, in cents. Unset means 5000 ($50). X bills one read per tracked post per UTC day, and you pay it ...; authenticityThreshold (number) - A submission whose authenticity score falls below this is flagged `low_authenticity`. It is never rejected automatically. Defaults to 40 on create, whether ...
                 branding: Object with keys: brandName (string); primaryColor (string); logoUrl (string); theme (object)
                 landing_url: The page creator tracking links open. Required unless `attribution` is `code`.
                 code_discount_percent: What each creator's discount code takes off an order. Required unless `attribution` is `link`.
@@ -36026,7 +36119,12 @@ def register_generated_tools(mcp, _get_client):
 
         On any campaign creators can ask for free samples of its products (`sampleProductIds`). Changing it without `sampleProductIds` clears the sample products; null removes the store and the products.
                 sample_product_ids: Product ids in the store that creators can ask a free sample of. Each is read from the store and saved as `sampleProducts`; an unknown product answers 404 `product_not_found`. Needs a store, otherwise 400 `missing_required_field` (`param: storeAccountId`).
-                sample_content_due_days: Days after a sample is approved before a creator with no post since shows as owing content."""
+                sample_content_due_days: Days after a sample is approved before a creator with no post since shows as owing content.
+                creator_return_origins: Up to 5 origins a creator may be sent back to after connecting an account or setting up payouts (`returnUrl` on the creator portal endpoints).
+
+        Each is `https://` plus a host and an optional port, with no path, for example `https://app.brand.com`. A `returnUrl` must match one exactly: same scheme, host and port. IP addresses, wildcards, usernames and `localhost` are refused.
+                hosted_join_page: Set false when you run your own creator area. Our join and link recovery pages then only say the campaign runs on your site, linking to `creatorPortalUrl`, so creators cannot connect, submit or set up payouts there. The creator portal endpoints keep working.
+                creator_portal_url: Your creator area, linked from our join pages while `hostedJoinPage` is false. Must be on one of `creatorReturnOrigins`, otherwise 400 `invalid_field_value` (`param: creatorPortalUrl`)."""
         client = _get_client()
         try:
             response = client.creator_campaigns.update_creator_campaign(
@@ -36052,6 +36150,9 @@ def register_generated_tools(mcp, _get_client):
                 store_account_id=store_account_id,
                 sample_product_ids=sample_product_ids,
                 sample_content_due_days=sample_content_due_days,
+                creator_return_origins=creator_return_origins,
+                hosted_join_page=hosted_join_page,
+                creator_portal_url=creator_portal_url,
             )
             return _format_response(response)
         except Exception as e:
@@ -37681,7 +37782,10 @@ def register_generated_tools(mcp, _get_client):
         )
     )
     def creator_portal_start_creator_connect(
-        token: str, platform: str, window_url: str | None = None
+        token: str,
+        platform: str,
+        window_url: str | None = None,
+        return_url: str | None = None,
     ) -> str:
         """Start connecting a creator account
 
@@ -37693,14 +37797,29 @@ def register_generated_tools(mcp, _get_client):
         The creator comes back to their participant page, or to the connect window's result screen
         when `windowUrl` is sent.
 
+        With `returnUrl` the creator ends on your site instead, once the account is saved. We add
+        `zernio_status` (`connected` or `failed`), `zernio_platform` and, on a failure,
+        `zernio_error` (a short code such as `access_denied` or `connect_expired`).
+
+        Treat them as a hint for what to show: read the portal (`GET /public/creator-campaigns/{token}`)
+        for the connected accounts. The origin is checked again at that moment, so a `returnUrl`
+        whose origin you removed from the campaign ends on our participant page.
+
+        While the campaign's `hostedJoinPage` is false, a connect without `returnUrl` ends on the
+        campaign's `creatorPortalUrl` ...
+
         Args:
             token: A participant token or an open invite token. A malformed token answers 404 like an unknown one. (required)
             platform: One of the campaign's platforms, for example tiktok. (required)
-            window_url: The Zernio connect window the participant page opened (`/connect/complete` with its `window` id). Any other URL answers 400 `invalid_field_value`."""
+            window_url: The Zernio connect window the participant page opened (`/connect/complete` with its `window` id). Any other URL answers 400 `invalid_field_value`.
+            return_url: Where to send the creator when the connect is done: a URL on one of the campaign's `creatorReturnOrigins`. Any other URL, or both `returnUrl` and `windowUrl`, answers 400 `invalid_field_value` (`param: returnUrl`)."""
         client = _get_client()
         try:
             response = client.creator_portal.start_creator_connect(
-                token=token, platform=platform, window_url=window_url
+                token=token,
+                platform=platform,
+                window_url=window_url,
+                return_url=return_url,
             )
             return _format_response(response)
         except Exception as e:
@@ -37968,7 +38087,10 @@ def register_generated_tools(mcp, _get_client):
         )
     )
     def creator_portal_start_creator_payouts(
-        token: str, action: Literal["onboard"], country: str | None = None
+        token: str,
+        action: Literal["onboard"],
+        country: str | None = None,
+        return_url: str | None = None,
     ) -> str:
         """Start payout onboarding
 
@@ -37980,11 +38102,12 @@ def register_generated_tools(mcp, _get_client):
         Args:
             token: A participant token or an open invite token. A malformed token answers 404 like an unknown one. (required)
             action: (required)
-            country: ISO 3166-1 alpha-2 country the creator lives in. Required on the first call."""
+            country: ISO 3166-1 alpha-2 country the creator lives in. Required on the first call.
+            return_url: Where to send the creator after Stripe: a URL on one of the campaign's `creatorReturnOrigins`, which gets `zernio_payouts=complete` (details submitted) or `zernio_payouts=pending`. Stripe itself returns to Zernio first, which renews an expired link and checks the origin again. Any other URL answers 400 `invalid_field_value` (`param: returnUrl`)."""
         client = _get_client()
         try:
             response = client.creator_portal.start_creator_payouts(
-                token=token, action=action, country=country
+                token=token, action=action, country=country, return_url=return_url
             )
             return _format_response(response)
         except Exception as e:
@@ -59205,6 +59328,8 @@ def register_generated_tools(mcp, _get_client):
         It mirrors the structured log we write on every successful send:
 
         - `eventName`
+        - `eventId`
+        - `hasClickId`
         - `conversationId`
         - `eventsReceived`
         - `eventsFailed`
@@ -59249,12 +59374,14 @@ def register_generated_tools(mcp, _get_client):
         event_time: float | None = None,
         conversation_id: str | None = None,
         phone_e164: str | None = None,
+        page_id: str | None = None,
         value: float | None = None,
         currency: str | None = None,
         content_ids: list[str] | None = None,
         email: str | None = None,
         external_id: str | None = None,
         test_code: str | None = None,
+        idempotency_key: str | None = None,
     ) -> str:
         """Send WhatsApp conversion event
 
@@ -59280,7 +59407,7 @@ def register_generated_tools(mcp, _get_client):
 
             - `metaCapiDatasetId`: the Meta dataset ID linked to the WABA. Provision one with `POST /v1/whatsapp/dataset`.
 
-            The WABA ID (already set automatically at connect time) is forwarded as `user_data.whatsapp_business_account_id`, the per-channel attribution identifier Meta requires for WhatsApp events. No Facebook Page ID is needed (that field is the ...
+            The WABA ID (already set automatically at connect time) is forwarded as `user_data.whatsapp_business_account_id`, the per-channel attribution identifier Meta requires for WhatsApp events. When the conversation has no `ctwa_clid`, send ...
 
             Args:
                 account_id: WhatsApp SocialAccount ID. (required)
@@ -59308,11 +59435,21 @@ def register_generated_tools(mcp, _get_client):
                 conversation_id: Zernio Conversation `_id` (preferred lookup). The
         conversation must have a captured `ctwa_clid` in metadata
         (set automatically by the WhatsApp webhook on the first
-        inbound message after a CTWA ad click).
+        inbound message after a CTWA ad click), unless `pageId`
+        is sent.
                 phone_e164: Contact phone number, digits only with no '+'. When used
         in lieu of `conversationId`, the handler resolves to the
         most recent CTWA-attributed conversation for this phone
-        on the supplied account.
+        on the supplied account. When `pageId` is sent and no such
+        conversation exists, the event is sent without a click id.
+                page_id: Numeric id of the Facebook Page linked to the WABA. Needed
+        when the conversation has no `ctwa_clid`, and sent to Meta
+        only then.
+
+        Meta matches on the hashed phone or `email` (one is
+        required, 422 otherwise) and may still not attribute the
+        event. Zernio does not check that the Page is the one
+        linked to the WABA.
                 value: Conversion value (e.g. order total).
                 currency: ISO 4217 currency code (e.g. `USD`).
                 content_ids: Optional product / content identifiers.
@@ -59323,7 +59460,8 @@ def register_generated_tools(mcp, _get_client):
         (a root-level `test_event_code` is accepted as an alias). The
         event shows in Events Manager's Test Events tab for the
         dataset whose current test code matches. Meta still
-        processes it like any other event, so remove it in production."""
+        processes it like any other event, so remove it in production.
+                idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
         try:
             response = client.whatsapp.send_whats_app_conversion(
@@ -59333,12 +59471,14 @@ def register_generated_tools(mcp, _get_client):
                 event_id=event_id,
                 conversation_id=conversation_id,
                 phone_e164=phone_e164,
+                page_id=page_id,
                 value=value,
                 currency=currency,
                 content_ids=content_ids,
                 email=email,
                 external_id=external_id,
                 test_code=test_code,
+                idempotency_key=idempotency_key,
             )
             return _format_response(response)
         except Exception as e:
@@ -62154,6 +62294,10 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "accounts:read",
         "accounts:write",
     ),
+    "account_settings_list_facebook_albums": (
+        "accounts:read",
+        "accounts:write",
+    ),
     "account_settings_list_facebook_blocked_users": (
         "accounts:read",
         "accounts:write",
@@ -63648,6 +63792,7 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "accounts:read",
         "accounts:write",
     ),
+    "connect_mailchimp_credentials": ("accounts:write",),
     "connect_open_ai_ads_credentials": ("accounts:write",),
     "connect_outbrain_ads_credentials": ("accounts:write",),
     "connect_resync_page_webhook_subscription": ("accounts:write",),

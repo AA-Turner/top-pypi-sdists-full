@@ -9,9 +9,6 @@ import re
 import six
 import sys
 
-# Package version
-VERSION = "0.9.9"
-
 
 # ------------------------------------ Python 2/3 compatibility challenges  ----
 # Python 3 no longer has a basestring type, so....
@@ -23,7 +20,7 @@ except NameError:
 # One more problem ... in python2 the str operator breaks on unicode
 # objects containing non-ascii characters
 try:
-    unicode
+    unicode = unicode
 
     def str_(s):
         """
@@ -86,6 +83,15 @@ CRLF = CR + LF
 SPACE = ' '
 TAB = '\t'
 SPACEORTAB = SPACE + TAB
+
+# Maximum allowed nesting depth of components (nested BEGIN:/END:
+# blocks).  Deeply-nested input would otherwise build a component tree
+# that overflows the interpreter stack during the recursive
+# transformChildrenToNative()/serialize() walks, raising an uncaught
+# RecursionError (a denial of service). Instead we raise the
+# documented ParseError once this depth is exceeded. The limit is far
+# above any legitimate vCard/iCal nesting.
+DEFAULT_MAX_NESTING = 100
 
 # --------------------------------- Main classes -------------------------------
 
@@ -364,7 +370,7 @@ class ContentLine(VBase):
 
     def __eq__(self, other):
         try:
-            return (self.name == other.name) and (self.params == other.params) and (self.value == other.value)
+            return (self.name == other.name) and (self.params == other.params) and (self.singletonparams == other.singletonparams) and (self.value == other.value)
         except Exception:
             return False
 
@@ -377,9 +383,17 @@ class ContentLine(VBase):
         """
         try:
             if name.endswith('_param'):
-                return self.params[toVName(name, 6, True)][0]
+                stripped_name = toVName(name, 6, True)
+                if stripped_name in self.singletonparams:
+                    return stripped_name
+                else:
+                    return self.params[stripped_name][0]
             elif name.endswith('_paramlist'):
-                return self.params[toVName(name, 10, True)]
+                stripped_name = toVName(name, 10, True)
+                if stripped_name in self.singletonparams:
+                    return None
+                else:
+                    return self.params[stripped_name]
             else:
                 raise AttributeError(name)
         except KeyError:
@@ -393,12 +407,18 @@ class ContentLine(VBase):
         which are legal in IANA tokens.
         """
         if name.endswith('_param'):
-            if type(value) == list:
-                self.params[toVName(name, 6, True)] = value
+            stripped_name = toVName(name, 6, True)
+            if value is None:
+                if stripped_name not in self.singletonparams:
+                    self.singletonparams.append(stripped_name)
+            elif type(value) is list:
+                self.params[stripped_name] = value
             else:
-                self.params[toVName(name, 6, True)] = [value]
+                self.params[stripped_name] = [value]
         elif name.endswith('_paramlist'):
-            if type(value) == list:
+            if value is None:
+                raise VObjectError("Cannot set standalone parameter using _paramlist suffix")
+            elif type(value) is list:
                 self.params[toVName(name, 10, True)] = value
             else:
                 raise VObjectError("Parameter list set to a non-list")
@@ -410,15 +430,28 @@ class ContentLine(VBase):
                 object.__setattr__(self, name, value)
 
     def __delattr__(self, name):
-        try:
-            if name.endswith('_param'):
-                del self.params[toVName(name, 6, True)]
-            elif name.endswith('_paramlist'):
-                del self.params[toVName(name, 10, True)]
+        if name.endswith('_param'):
+            stripped_name = toVName(name, 6, True)
+            if stripped_name in self.singletonparams:
+                self.singletonparams.remove(stripped_name)
             else:
+                try:
+                    del self.params[stripped_name]
+                except KeyError:
+                    raise AttributeError(stripped_name)
+        elif name.endswith('_paramlist'):
+            stripped_name = toVName(name, 10, True)
+            if stripped_name in self.singletonparams:
+                raise VObjectError("Cannot delete standalone parameter using _paramlist suffix")
+            try:
+                del self.params[stripped_name]
+            except KeyError:
+                raise AttributeError(stripped_name)
+        else:
+            try:
                 object.__delattr__(self, name)
-        except KeyError:
-            raise AttributeError(name)
+            except KeyError:
+                raise AttributeError(name)
 
     def valueRepr(self):
         """
@@ -432,23 +465,26 @@ class ContentLine(VBase):
 
     def __str__(self):
         try:
-            return "<{0}{1}{2}>".format(self.name, self.params, self.valueRepr())
+            return "<{0}{1}{2}{3}>".format(self.name, self.params, self.singletonparams, self.valueRepr())
         except UnicodeEncodeError as e:
-            return "<{0}{1}{2}>".format(self.name, self.params, self.valueRepr().encode('utf-8'))
+            return "<{0}{1}{2}{3}>".format(self.name, self.params, self.singletonparams, self.valueRepr().encode('utf-8'))
 
     def __repr__(self):
         return self.__str__()
 
     def __unicode__(self):
-        return u"<{0}{1}{2}>".format(self.name, self.params, self.valueRepr())
+        return u"<{0}{1}{2}{3}>".format(self.name, self.params, self.singletonparams, self.valueRepr())
 
     def prettyPrint(self, level=0, tabwidth=3):
         pre = ' ' * level * tabwidth
-        print(pre, self.name + ":", self.valueRepr())
+        print(pre + self.name + ":", self.valueRepr())
+        if self.params or self.singletonparams:
+            print(pre + "params for " + self.name + ':')
         if self.params:
-            print(pre, "params for ", self.name + ':')
             for k in self.params.keys():
-                print(pre + ' ' * tabwidth, k, self.params[k])
+                print(pre + (' ' * tabwidth) + k + "=" + ",".join(self.params[k]))
+        if self.singletonparams:
+            print(pre + (' ' *  tabwidth) + ",".join(self.singletonparams))
 
 
 class Component(VBase):
@@ -822,12 +858,12 @@ def parseLine(line, lineNumber=None):
 
 # logical line regular expressions
 
-patterns['lineend'] = r'(?:\r\n|\r|\n|$)'
+patterns['lineend'] = r'(?:\r\n|\r|\n)'
 patterns['wrap'] = r'{lineend!s} [\t ]'.format(**patterns)
 patterns['logicallines'] = r"""
 (
    (?: [^\r\n] | {wrap!s} )*
-   {lineend!s}
+   (?: {lineend!s} | $ )
 )
 """.format(**patterns)
 
@@ -874,25 +910,68 @@ def getLogicalLines(fp, allowQP=True):
 
         lineNumber = 1
         for match in logical_lines_re.finditer(val):
-            line, n = wrap_re.subn('', match.group())
+            log_line = match.group()
+            # It's possible that the final line of the vobject doesn't
+            # have a line ending.  For ease of parsing, just add it.
+            # This should really be in an 'if not strict' branch.
+            if log_line[-1:] not in "\r\n":
+                log_line += "\r\n"
+            line, n = wrap_re.subn('', log_line)
             if line != '':
                 yield line, lineNumber
             lineNumber += n
 
     else:
+        # vCard-2.1 allows the use of Quoted-Printable encoding for the VALUE
+        # element of a logical line.  This represents non-printable ASCII
+        # like =XX where X is a capital hex digit, eg. CR is =0C, LF is =0A,
+        # etc.  Additionally, lines are folded at 76 character boundaries,
+        # using a trailing '=' character followed by the CRLF.  Much like
+        # vObject logical line folding, these sequences should be removed
+        # when processing a folded line.
+        #
+        # This function DOES remove the folding, but DOES NOT remove the
+        # escaped control characters.
+        #
+        # There's one complexity: the spec allows trailing whitespace to be
+        # removed from a line.  So, a line that ends with whitespace can be
+        # encoded by escaping the character(s), or if it's folded, the
+        # trailing '=' will protect it.  A line that ends with an
+        # EQUALS-SIGN should escape it (=3D).
+
         quotedPrintable = False
         newbuffer = six.StringIO
         logicalLine = newbuffer()
         lineNumber = 0
-        lineStartNumber = 0
+        lineStartNumber = 1
+
         while True:
             line = fp.readline()
             if line == '':
                 break
-            else:
-                line = line.rstrip(CRLF)
-                lineNumber += 1
-            if line.rstrip() == '':
+
+            line = line.rstrip(CRLF)
+            lineNumber += 1
+
+            if len(line) == 0:
+                # This is a fragile hack!
+                #
+                # Radicale issue #1238 (and specifically, our test case
+                # radicale_1238_3) seems to include blank lines following
+                # a BASE64 encoded photo.  These lines are zero-length
+                # (and also LF-only, not CRLF), fwiw.  Until 2026, this
+                # code checked the .rstrip() of a line here, not zero
+                # length.
+                #
+                # But, the sample from Radicale issue #1943 has a
+                # line that's alternating SP and NBSP characters, actual
+                # content, and folded (with SP at index 0).  Stripping that
+                # is removing content, and breaks a round-trip check.
+                #
+                # Removing the empty line from the 1238 test causes other
+                # issues, so for now, this is checking for zero-length,
+                # which allows both test cases to pass.
+
                 if logicalLine.tell() > 0:
                     yield logicalLine.getvalue(), lineStartNumber
                 lineStartNumber = lineNumber
@@ -900,27 +979,45 @@ def getLogicalLines(fp, allowQP=True):
                 quotedPrintable = False
                 continue
 
+            # If the logical line text read so far appears to be part of a
+            # Quoted-Printable folded line, and we're supposed to decode
+            # that, then append this line to it.
             if quotedPrintable and allowQP:
-                logicalLine.write('\n')
+                # Remove trailing '=' from accumulated text (ugly!).
+                cur = logicalLine.getvalue()
+                cur = cur[:-1]
+                logicalLine.seek(0, 0)
+                logicalLine.write(cur)
+                # Append this line, and reset the QP flag.
                 logicalLine.write(line)
                 quotedPrintable = False
             elif line[0] in SPACEORTAB:
+                # Accumulate a vObject-style folded line.
                 logicalLine.write(line[1:])
             elif logicalLine.tell() > 0:
+                # This isn't a folded line, so yield the accumulated text
+                # as a logical line, and reset the accumulation buffer.
                 yield logicalLine.getvalue(), lineStartNumber
                 lineStartNumber = lineNumber
                 logicalLine = newbuffer()
                 logicalLine.write(line)
             else:
+                # Start accumulating a new logical line.
                 logicalLine = newbuffer()
                 logicalLine.write(line)
 
-            # vCard 2.1 allows parameters to be encoded without a parameter name
-            # False positives are unlikely, but possible.
+            # vCard 2.1 allows parameters to be encoded without a parameter
+            # name, so we need to look for either ENCODING=QUOTED-PRINTABLE
+            # or just QUOTED-PRINTABLE.  NOTE that false positives are
+            # unlikely, but possible.
+            #
+            # If it is QP-encoded, and has a trailing '=' indicating the next
+            # line is a folded continuation, flag that.
             val = logicalLine.getvalue()
             if val[-1] == '=' and val.lower().find('quoted-printable') >= 0:
                 quotedPrintable = True
 
+        # Return any remaining accumulated text as a logical line.
         if logicalLine.tell() > 0:
             yield logicalLine.getvalue(), lineStartNumber
 
@@ -1023,6 +1120,11 @@ def defaultSerialize(obj, buf, lineLength):
         if obj.group is not None:
             s.write(obj.group + '.')
         s.write(str_(obj.name.upper()))
+        for param in obj.singletonparams:
+            try:
+                s.write(";{0}".format(param))
+            except (UnicodeDecodeError, UnicodeEncodeError):
+                s.write(";{0}".format(param.encode('utf-8')))
         keys = sorted(obj.params.keys())
         for key in keys:
             paramstr = ','.join(dquoteEscape(p) for p in obj.params[key])
@@ -1077,7 +1179,8 @@ class Stack:
 
 
 def readComponents(streamOrString, validate=False, transform=True,
-                   ignoreUnreadable=False, allowQP=False):
+                   ignoreUnreadable=False, allowQP=False,
+                   max_nesting=DEFAULT_MAX_NESTING):
     """
     Generate one Component at a time from a stream.
     """
@@ -1107,6 +1210,9 @@ def readComponents(streamOrString, validate=False, transform=True,
                 versionLine = vline
                 stack.modifyTop(vline)
             elif vline.name == "BEGIN":
+                if len(stack) >= max_nesting:
+                    raise ParseError("Component nesting depth exceeds requested "
+                                     "maximum of {0} levels".format(max_nesting), n)
                 stack.push(Component(vline.value, group=vline.group))
             elif vline.name == "PROFILE":
                 if not stack.top():
@@ -1222,3 +1328,15 @@ def newFromBehavior(name, id=None):
 def backslashEscape(s):
     s = s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
     return s.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n")
+
+
+def get_prodid():
+    """Return package's PRODID value.
+
+    Created and cached the first time this is called.  The local import
+    avoids a circular reference."""
+    if not hasattr(get_prodid,  "_prodid"):
+        from . import VERSION
+        get_prodid._prodid = u"-//PYVOBJECT//NONSGML Version %s//EN" % VERSION
+
+    return get_prodid._prodid

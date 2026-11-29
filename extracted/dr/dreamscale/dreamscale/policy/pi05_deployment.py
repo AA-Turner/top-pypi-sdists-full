@@ -8,7 +8,8 @@ against it before anything is sent. Its runtime contract (rate, chunk, width, RT
 from the session's resolved configuration, never from a table in this package.
 
 The SDK's shared code reaches this module through π0.5's deployment base
-(``dreamscale.deploy_bases.pi05``: ``DeployBase.session``, ``robot_presets``).
+(``dreamscale.deploy_bases.pi05``: ``DeployBase.session``'s ``hooks`` and
+``robot_presets``).
 """
 
 from __future__ import annotations

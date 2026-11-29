@@ -61,8 +61,8 @@ def resolve_llm_model(model: str) -> str:
 
 def _public_names() -> dict[str, str]:
     """Internal id -> public name: each deployment base's, catalog model's and LLM's that
-    differs (dreamscale_transport.families and .catalog, dreamscale_core.llm; CI checks them
-    against model_variants.public_id)."""
+    differs (dreamscale._deployment_families, dreamscale_transport's catalog and
+    dreamscale_core.llm; CI checks them against model_variants.public_id)."""
     from dreamscale_core.llm import PUBLIC_NAMES as LLM_PUBLIC_NAMES
     from dreamscale_transport import _catalog_client as catalog
 

@@ -32,6 +32,7 @@ from coord.models import (
     Machine,
     QuietHours,
     Repo,
+    RideAlongRepoConfig,
     TrancheRepoConfig,
     WorkerPermissionsConfig,
 )
@@ -1067,6 +1068,17 @@ class PreflightGuardRepoConfig:
     criteria_some: int | None = None
     criteria_many: int | None = None
     triage_threshold: float | None = None
+    # #4242: the score at or above which a `type="work"` leg for THIS repo
+    # is chosen to run as a workflow leg instead of a single leg — see
+    # `coord.preflight_size.choose_work_mode`. `None` (the default) means
+    # this repo takes NO size rule at all: `choose_work_mode` falls back
+    # to today's label-only answer, byte-identical to before this field
+    # existed. The band this threshold opens is
+    # `[workflow_threshold, triage_threshold)` PLUS any triage-cleared
+    # issue scoring at or above `workflow_threshold` — see that function's
+    # own docstring for why a trial `workflow_threshold >= triage_threshold`
+    # does not switch the feature off.
+    workflow_threshold: float | None = None
     # #3866: this repo's one-backend-per-issue backend names, e.g.
     # `["gtk", "cocoa", "windows", "tui"]` for a quadraui-style repo. Empty
     # (the default) means the repo has NOT declared a one-backend-per-issue
@@ -1559,6 +1571,82 @@ class UsageGateConfig:
     # "never silently dispatch anyway" guarantee above). Defaults to "warn"
     # — the same safe default ``mode`` itself ships with.
     reroute_fallback: str = "warn"  # "warn" | "block"
+
+
+#: ``pacing.reset_weekday`` accepts one of these names (case-insensitive),
+#: stored internally as its index — the same ``Mon=0..Sun=6`` convention
+#: ``datetime.weekday()`` already uses, so ``coord.usage_limits`` never has
+#: to re-derive the mapping.
+WEEKDAY_NAMES: tuple[str, ...] = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+
+
+@dataclass
+class PacingConfig:
+    """``pacing:`` block (#4228) — budget-paced mode selection against the
+    #1466 usage gate's own probe (``coord.usage_limits``).
+
+    The operator's fixed weekly subscription budget pulls two goals against
+    each other: efficiency (no tokens wasted on trivial single-issue
+    re-review/CI churn) and wall-clock throughput (workflow/tranche legs
+    finish a coherent batch far faster, but too many of them early in the
+    week exhaust the window, and then nothing runs for days until it
+    resets). The ideal is running out of budget shortly before the reset,
+    having done as much as possible — so ``coord`` should pick *how* to run
+    eligible work (single leg, ``coord:workflow`` leg, or a native tranche
+    row — #4226/#4227) by spend pace, not by issue shape alone.
+
+    ``enabled`` is ``False`` by default: an absent block means every
+    dispatch keeps picking its mode exactly as it does today (issue shape
+    alone), with no pacing signal consulted anywhere — see
+    :func:`coord.usage_limits.evaluate_pace`.
+
+    ``reset_weekday``/``reset_time``/``tz`` name the weekly reset instant
+    the plan's own usage window resets against. This is stated directly by
+    the operator rather than parsed out of ``PlanLimits.week_resets_at`` —
+    that field is free-text prose from ``claude -p "/usage"``, not a stable
+    contract to recover a recurring schedule from (see
+    ``coord.usage_limits``'s module docstring). ``tz`` is REQUIRED when
+    ``enabled`` is true, validated against the IANA database, and never
+    defaults to the daemon's own UTC clock — the same posture
+    ``quiet_hours``/:class:`QuietHours` already takes for the identical
+    reason: a naive wall-clock time compared against a UTC daemon clock
+    would silently misjudge the curve by the operator's own UTC offset.
+
+    ``behind_gap_pct``/``ahead_gap_pct`` are the dead-band width (in
+    percentage points) around the target curve before
+    :func:`coord.usage_limits.evaluate_pace` calls the account "behind" or
+    "ahead" of pace rather than "on pace" — without a dead band, noise
+    right at the line would flip the mode decision every tick.
+
+    ``behind_concurrency_multiplier``/``ahead_concurrency_multiplier`` scale
+    the already-resolved concurrency ceiling (see
+    ``coord.drive_queue.pace_adjusted_max_parallel``): behind pace raises
+    it to buy wall-clock time; ahead of pace lowers it.
+
+    ``session_near_limit_pct`` reuses the probe's own ``session_pct``
+    (independent of the weekly curve) — at/above this threshold, a long
+    workflow/tranche leg risks running into the 5h session wall mid-run, so
+    :func:`coord.usage_limits.evaluate_pace` forces single-leg mode
+    regardless of how far behind the weekly curve the account is.
+    """
+
+    enabled: bool = False
+    reset_weekday: int = 5  # Saturday (Mon=0 .. Sun=6) — the operator's own reset day
+    reset_time: time = field(default_factory=lambda: time(9, 0))
+    tz: str = ""
+    behind_gap_pct: float = 10.0
+    ahead_gap_pct: float = 10.0
+    session_near_limit_pct: float = 70.0
+    behind_concurrency_multiplier: float = 1.5
+    ahead_concurrency_multiplier: float = 0.5
 
 
 @dataclass
@@ -3560,6 +3648,10 @@ class Config:
     pipeline: PipelineConfig = field(default_factory=PipelineConfig)
     dispatch: DispatchConfig = field(default_factory=DispatchConfig)
     usage_gate: UsageGateConfig = field(default_factory=UsageGateConfig)
+    # #4228 — absent block == disabled == every dispatch picks its mode
+    # (single/workflow/tranche) and concurrency exactly as it does today,
+    # with no pacing signal consulted anywhere.
+    pacing: PacingConfig = field(default_factory=PacingConfig)
     # #2131 — absent block == no ceiling == today's behaviour.
     budget: BudgetConfig = field(default_factory=BudgetConfig)
     ci_store: CiStoreConfig = field(default_factory=CiStoreConfig)
@@ -3892,6 +3984,7 @@ def parse_mapping(raw: Any, *, path: Path | None = None) -> Config:
     pipeline = _parse_pipeline(raw.get("pipeline"))
     dispatch = _parse_dispatch(raw.get("dispatch"))
     usage_gate = _parse_usage_gate(raw.get("usage_gate"))
+    pacing = _parse_pacing(raw.get("pacing"))
     budget = _parse_budget(raw.get("budget"))
     ci_store = _parse_ci_store(raw.get("ci_store"))
     store = _parse_store(raw.get("store"))
@@ -3923,6 +4016,7 @@ def parse_mapping(raw: Any, *, path: Path | None = None) -> Config:
         pipeline=pipeline,
         dispatch=dispatch,
         usage_gate=usage_gate,
+        pacing=pacing,
         budget=budget,
         ci_store=ci_store,
         store=store,
@@ -4111,6 +4205,7 @@ _KNOWN_REPO_KEYS = frozenset(
         "board_doctor",
         "precheck",
         "tranche",
+        "ride_along",
     }
 )
 
@@ -4472,6 +4567,13 @@ def _parse_repos(raw: Any) -> tuple[list[Repo], list[str]]:
         # repo — see `TrancheRepoConfig.enabled`'s docstring.
         tranche_cfg = _parse_tranche_repo_config(entry.get("tranche"), i)
 
+        # #4243: ride_along — this repo's opt-in to bundling same-epic
+        # siblings into one workflow-mode leg. Absent/False means today's
+        # behaviour (every sibling dispatched as its own leg) stays
+        # unchanged for this repo — see `RideAlongRepoConfig.enabled`'s
+        # docstring.
+        ride_along_cfg = _parse_ride_along_repo_config(entry.get("ride_along"), i)
+
         repos.append(
             Repo(
                 name=name,
@@ -4500,6 +4602,7 @@ def _parse_repos(raw: Any) -> tuple[list[Repo], list[str]]:
                 max_parallel=repo_max_parallel,
                 board_doctor=board_doctor_cfg,
                 tranche=tranche_cfg,
+                ride_along=ride_along_cfg,
             )
         )
     return repos, warnings
@@ -4715,6 +4818,59 @@ def _parse_tranche_repo_config(raw: Any, repo_index: int) -> TrancheRepoConfig:
         if not isinstance(auto, bool):
             raise ConfigError(f"repos[{repo_index}].tranche.auto must be a boolean")
         cfg.auto = auto
+    return cfg
+
+
+def _parse_ride_along_repo_config(raw: Any, repo_index: int) -> RideAlongRepoConfig:
+    """Parse the ``ride_along`` block for a single repo (#4243).
+
+    When *raw* is ``None`` (key absent from YAML), ``enabled`` stays at
+    its opt-in-required-default ``False`` and ``max_members``/
+    ``max_combined_score`` stay at :class:`RideAlongRepoConfig`'s own
+    defaults.
+    """
+    if raw is None:
+        return RideAlongRepoConfig()
+
+    if not isinstance(raw, dict):
+        raise ConfigError(f"repos[{repo_index}].ride_along must be a mapping")
+
+    unknown = sorted(set(raw) - {"enabled", "max_members", "max_combined_score"})
+    if unknown:
+        raise ConfigError(
+            f"repos[{repo_index}].ride_along has unknown key(s): {', '.join(unknown)}"
+        )
+
+    cfg = RideAlongRepoConfig()
+    if "enabled" in raw:
+        enabled = raw["enabled"]
+        if not isinstance(enabled, bool):
+            raise ConfigError(f"repos[{repo_index}].ride_along.enabled must be a boolean")
+        cfg.enabled = enabled
+    if "max_members" in raw:
+        max_members = raw["max_members"]
+        if isinstance(max_members, bool) or not isinstance(max_members, int):
+            raise ConfigError(
+                f"repos[{repo_index}].ride_along.max_members must be an integer"
+            )
+        if max_members < 1:
+            raise ConfigError(
+                f"repos[{repo_index}].ride_along.max_members must be 1 or more"
+            )
+        cfg.max_members = max_members
+    if "max_combined_score" in raw:
+        max_combined_score = raw["max_combined_score"]
+        if isinstance(max_combined_score, bool) or not isinstance(
+            max_combined_score, (int, float)
+        ):
+            raise ConfigError(
+                f"repos[{repo_index}].ride_along.max_combined_score must be a number"
+            )
+        if max_combined_score <= 0:
+            raise ConfigError(
+                f"repos[{repo_index}].ride_along.max_combined_score must be more than 0"
+            )
+        cfg.max_combined_score = float(max_combined_score)
     return cfg
 
 
@@ -5396,6 +5552,14 @@ def _parse_preflight_guard(raw: Any) -> PreflightGuardConfig:
     :meth:`PreflightGuardRepoConfig.resolve_thresholds` rather than silently
     becoming ``0``.
 
+    ``workflow_threshold`` (#4242) is a separate knob, not part of
+    :class:`~coord.preflight_size.SizeThresholds` — it is read directly by
+    :func:`coord.preflight_size.choose_work_mode`, never folded into the
+    scorer's own thresholds. ``None`` (absent) means this repo's
+    `type="work"` legs take no size rule at all. A value ``<= 0`` is
+    rejected at load time — it would make every scored issue a workflow
+    leg, since a score is never negative.
+
     ``backends:`` (#3866) is a flat list of backend names declaring this
     repo's one-backend-per-issue rule — absent or empty means the repo has
     no such rule and the cross-backend decomposition check never fires for
@@ -5444,6 +5608,21 @@ def _parse_preflight_guard(raw: Any) -> PreflightGuardConfig:
                     f"preflight_guard[{repo_name!r}].triage_threshold must be a number"
                 )
             cfg.triage_threshold = float(value)
+        if "workflow_threshold" in entry:
+            value = entry["workflow_threshold"]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ConfigError(
+                    f"preflight_guard[{repo_name!r}].workflow_threshold must be a number"
+                )
+            # #4242: <= 0 would make every scored issue (score is never
+            # negative) a workflow leg — reject at load time rather than
+            # silently turning the trial into "always workflow" the first
+            # time an operator fat-fingers the knob.
+            if value <= 0:
+                raise ConfigError(
+                    f"preflight_guard[{repo_name!r}].workflow_threshold must be > 0"
+                )
+            cfg.workflow_threshold = float(value)
         if "backends" in entry:
             value = entry["backends"]
             if not isinstance(value, list) or not all(
@@ -6192,6 +6371,91 @@ def _parse_usage_gate(raw: Any) -> UsageGateConfig:
         if value not in ("warn", "block"):
             raise ConfigError("usage_gate.reroute_fallback must be one of: warn, block")
         cfg.reroute_fallback = value
+
+    return cfg
+
+
+def _parse_pacing(raw: Any) -> PacingConfig:
+    """Parse the top-level ``pacing:`` block (#4228).
+
+    Absent block (``None``) yields ``PacingConfig(enabled=False)`` —
+    exactly today's behaviour: no pacing signal, every dispatch picks its
+    mode by issue shape alone, same as before this block existed.
+    """
+    if raw is None:
+        return PacingConfig()
+    if not isinstance(raw, dict):
+        raise ConfigError("'pacing' must be a mapping")
+
+    cfg = PacingConfig()
+
+    known = {
+        "enabled",
+        "reset_weekday",
+        "reset_time",
+        "tz",
+        "behind_gap_pct",
+        "ahead_gap_pct",
+        "session_near_limit_pct",
+        "behind_concurrency_multiplier",
+        "ahead_concurrency_multiplier",
+    }
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ConfigError(f"pacing has unknown key(s): {', '.join(unknown)}")
+
+    if "enabled" in raw:
+        value = raw["enabled"]
+        if not isinstance(value, bool):
+            raise ConfigError("pacing.enabled must be a boolean")
+        cfg.enabled = value
+
+    if "reset_weekday" in raw:
+        value = raw["reset_weekday"]
+        if not isinstance(value, str) or value.lower() not in WEEKDAY_NAMES:
+            raise ConfigError(
+                "pacing.reset_weekday must be one of: " + ", ".join(WEEKDAY_NAMES)
+            )
+        cfg.reset_weekday = WEEKDAY_NAMES.index(value.lower())
+
+    if "reset_time" in raw:
+        cfg.reset_time = _parse_hhmm(raw["reset_time"], field_path="pacing.reset_time")
+
+    if "tz" in raw:
+        tz = raw["tz"]
+        if not isinstance(tz, str) or not tz:
+            raise ConfigError("pacing.tz must be a non-empty IANA zone name string")
+        try:
+            ZoneInfo(tz)
+        except (ZoneInfoNotFoundError, ValueError, OSError) as e:
+            raise ConfigError(f"pacing.tz {tz!r} is not a known IANA zone name: {e}") from e
+        cfg.tz = tz
+
+    for key in ("behind_gap_pct", "ahead_gap_pct", "session_near_limit_pct"):
+        if key in raw:
+            value = raw[key]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not (0 <= value <= 100)
+            ):
+                raise ConfigError(f"pacing.{key} must be a number between 0 and 100")
+            setattr(cfg, key, float(value))
+
+    for key in ("behind_concurrency_multiplier", "ahead_concurrency_multiplier"):
+        if key in raw:
+            value = raw[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise ConfigError(f"pacing.{key} must be a positive number")
+            setattr(cfg, key, float(value))
+
+    if cfg.enabled and not cfg.tz:
+        raise ConfigError(
+            "pacing.tz is required when pacing.enabled is true (IANA zone name, "
+            "e.g. 'America/Chicago') — pacing never defaults to the daemon's own "
+            "UTC clock, since that would silently misjudge the weekly curve by "
+            "the operator's own UTC offset"
+        )
 
     return cfg
 

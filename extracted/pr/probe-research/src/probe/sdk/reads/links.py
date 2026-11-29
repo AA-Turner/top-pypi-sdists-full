@@ -40,12 +40,18 @@ _NESTED_ROUTES = {
 DASHBOARD_URL_ENV = "PROBE_DASHBOARD_URL"
 
 
+#: The hosted dashboard moved from research.prbe.ai to platform.prbe.ai; the API host kept its name.
+_LEGACY_HOSTED_SITE = "research.prbe.ai"
+_HOSTED_SITE = "platform.prbe.ai"
+
+
 @lru_cache(maxsize=8)
 def _derive(api_base_url: str) -> str | None:
     """Dashboard origin implied by an API base URL, or None if it implies none.
 
-    Only an ``api.`` label on an https host is read (``api.research.prbe.ai`` ->
-    ``research.prbe.ai``). A plain host, bare IP, in-cluster Service or localhost
+    Only an ``api.`` label on an https host is read (``api.platform.prbe.ai`` ->
+    ``platform.prbe.ai``). The hosted API keeps its old name, so ``api.research.prbe.ai`` also
+    gives ``platform.prbe.ai``: research.prbe.ai only redirects there now. A plain host, bare IP, in-cluster Service or localhost
     API may have its dashboard elsewhere or nowhere, so nothing else is inferred.
 
     Cached: the MCP annotates every node of every browse response.
@@ -58,6 +64,8 @@ def _derive(api_base_url: str) -> str | None:
     if not host.startswith("api."):
         return None
     remainder = host[len("api.") :]
+    if remainder == _LEGACY_HOSTED_SITE:
+        remainder = _HOSTED_SITE
     # `api.` alone or `api.localhost` leaves nothing addressable.
     if "." not in remainder:
         return None

@@ -19,7 +19,18 @@ from pathlib import Path
 
 from dreamscale_core import gr00t_n17_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Session,
+    Show,
+    cli,
+    cmd,
+    create_flags,
+)
 
 NAME = C.GR00T_N17_BASE_MODEL
 PUBLIC = "gr00t-n1.7"
@@ -197,30 +208,20 @@ def run_add_gr00t_n17(*, repo: str, revision=None, name=None, hf_token=None, pat
 def _create(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
             rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
             region_fallback=None) -> None:
-    from dreamscale.checkpoints_cmd import parse_feature_cameras
-
-    unsupported = [key for key, value in given.items()
-                   if value is not None and key not in ("path", "executed", "rtc")]
-    if steps is not None:
-        unsupported.append("steps")
-    if unsupported or rtc not in (None, "off") or rtc_prefix is not None:
-        flag = cli._flag(unsupported[0]) if unsupported else "--rtc"
-        raise cli.typer.BadParameter(
-            f"{flag} doesn't apply to {LABEL}: the checkpoint records its widths, horizon and "
-            "statistics, and it runs RTC off. Pass --preset, --joint-unit (SO-101 or a custom "
-            "robot's joints), --camera and --hz (a custom robot), --executed and --path."
-        )
-    if preset is not None and preset not in C.PRESETS:
+    if (rtc not in (None, "off") or rtc_prefix is not None
+            or given.get("rtc_max_delay") is not None):
+        raise cli.typer.BadParameter(f"{LABEL} runs RTC off; omit --rtc-prefix and "
+                                     "--rtc-max-delay, and pass --rtc off or no --rtc.")
+    robot = create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz,
+                                    executed=executed, steps=steps, joint_unit=joint_unit)
+    if robot.get("preset") not in (None, *C.PRESETS):
         raise cli.typer.BadParameter(f"--preset is {', '.join(C.PRESETS)} for {LABEL}")
-    try:
-        cameras = parse_feature_cameras(camera)
-    except ValueError as error:
-        raise cli.typer.BadParameter(str(error)) from None
     result: dict = {}
     cli._run(
         lambda **kwargs: result.update(run_add_gr00t_n17(**kwargs)),
-        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path, preset=preset,
-        cameras=cameras, hz=hz, joint_unit=joint_unit, executed=executed,
+        repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
+        preset=robot.get("preset"), cameras=robot.get("cameras"), hz=robot.get("action_hz"),
+        joint_unit=robot.get("joint_unit"), executed=robot.get("executed_actions"),
         region=region or cmd.AUTO_REGION, wait=wait, keep_warm=keep_warm, slug=slug,
         region_fallback=region_fallback,
     )
@@ -281,7 +282,9 @@ EXPORTED = ExportedBase(
 BASE = DeployBase(
     family="gr00t_n17", name=NAME, label=LABEL, cli=CLI, aliases=(PUBLIC,), listed_as=PUBLIC,
     creates_as=PUBLIC,
-    robot_line=gr00t_n17_robot_line, detects_as_base=True, found_lines=gr00t_n17_found_lines,
-    create=_create, exported=EXPORTED, runner=runner, run_command=run_command,
-    robots=tuple(RUNNERS.values()),
+    create=Create(command=_create),
+    show=Show(robot_line=gr00t_n17_robot_line),
+    detect=Detect(as_itself=True, found_lines=gr00t_n17_found_lines),
+    session=Session(exported=EXPORTED, runner=runner, run_command=run_command,
+                    robots=tuple(RUNNERS.values())),
 )

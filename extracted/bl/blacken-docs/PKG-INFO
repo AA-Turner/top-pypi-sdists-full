@@ -1,29 +1,29 @@
 Metadata-Version: 2.4
 Name: blacken-docs
-Version: 1.20.0
+Version: 1.21.0
 Summary: Run Black on Python code blocks in documentation files.
+Author: Anthony Sottile
 Author-email: Anthony Sottile <asottile@umich.edu>
-Maintainer-email: Adam Johnson <me@adamj.eu>
 License-Expression: MIT
-Project-URL: Changelog, https://github.com/adamchainz/blacken-docs/blob/main/CHANGELOG.rst
-Project-URL: Repository, https://github.com/asottile/blacken-docs
+License-File: LICENSE
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
-Requires-Python: >=3.9
+Requires-Dist: black>=23.1
+Maintainer: Adam Johnson
+Maintainer-email: Adam Johnson <me@adamj.eu>
+Requires-Python: >=3.11
+Project-URL: Changelog, https://github.com/adamchainz/blacken-docs/blob/main/CHANGELOG.rst
+Project-URL: Repository, https://github.com/asottile/blacken-docs
 Description-Content-Type: text/x-rst
-License-File: LICENSE
-Requires-Dist: black>=22.1
-Dynamic: license-file
 
 ============
 blacken-docs
@@ -56,9 +56,9 @@ Use **pip**:
 
     python -m pip install blacken-docs
 
-Python 3.9 to 3.14 supported.
+Python 3.11 to 3.15 supported.
 
-Black 22.1.0+ supported.
+Black 23.1.0+ supported.
 
 pre-commit hook
 ---------------
@@ -73,7 +73,7 @@ Add the following to the ``repos`` section of your ``.pre-commit-config.yaml`` f
         hooks:
         -   id: blacken-docs
             additional_dependencies:
-            - black==22.12.0
+            - black==26.3.1
 
 Then, reformat your entire project:
 
@@ -146,6 +146,9 @@ blacken-docs currently passes the following options through to Black:
   .. |-t / --target-version| replace:: ``-t`` / ``--target-version``
   __ https://black.readthedocs.io/en/stable/usage_and_configuration/the_basics.html#t-target-version
 
+  When not given, blacken-docs uses the target version from Black’s `configuration file <https://black.readthedocs.io/en/stable/usage_and_configuration/the_basics.html#configuration-via-a-file>`__, if any.
+  Other settings from the file are not used.
+
 It also has the below extra options:
 
 * ``--check`` - Don’t modify files but indicate when changes are necessary with a message and non-zero return code.
@@ -186,6 +189,18 @@ And “pycon” blocks:
     ...
 
     ```
+
+Python blocks may also use Pandoc’s attribute syntax, as used by `Quarto <https://quarto.org/>`__:
+
+.. code-block:: markdown
+
+    ```{.python filename="run.py"}
+    def hello():
+        print("hello world")
+    ```
+
+The language class must come first, after any identifier, as Pandoc requires.
+Quarto’s executable cells, like `````{python}``, are not formatted, since they may contain Jupyter-only syntax, and Black would change their ``#|`` cell options.
 
 Prevent formatting within a block using ``blacken-docs:off`` and ``blacken-docs:on`` comments:
 

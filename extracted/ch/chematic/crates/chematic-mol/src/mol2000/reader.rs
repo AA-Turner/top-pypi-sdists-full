@@ -71,19 +71,10 @@ pub(super) fn parse_counts(lines: &mut NumberedLines<'_>) -> Result<(usize, usiz
         });
     }
     let make_error = |line, detail| MolParseError::InvalidCountLine { line, detail };
+    // Three-digit fields: a V2000 counts line declares at most 999 atoms and
+    // 999 bonds, so the counts need no separate size limit.
     let atoms = parse_field3(line, 0, line_number, make_error)?;
     let bonds = parse_field3(line, 3, line_number, make_error)?;
-    if atoms > MAX_ATOMS || bonds > MAX_BONDS {
-        let (kind, count, maximum) = if atoms > MAX_ATOMS {
-            ("atom", atoms, MAX_ATOMS)
-        } else {
-            ("bond", bonds, MAX_BONDS)
-        };
-        return Err(MolParseError::InvalidCountLine {
-            line: line_number,
-            detail: format!("{kind} count {count} exceeds maximum allowed {maximum}"),
-        });
-    }
     Ok((atoms, bonds))
 }
 
@@ -113,13 +104,19 @@ fn parse_z_coordinate(line: &str, line_number: usize) -> Result<f64, MolParseErr
 fn parse_atom_identity(
     symbol: &str,
     line_number: usize,
-) -> Result<(Atom, Option<RGroupLabel>), MolParseError> {
+) -> Result<(Atom, Option<WildcardLabel>), MolParseError> {
     let trimmed = symbol.trim();
     if trimmed == "*" {
         return Ok((Atom::wildcard(), None));
     }
     if trimmed == "R" || trimmed == "R#" {
-        return Ok((Atom::wildcard(), Some(RGroupLabel::unnumbered())));
+        return Ok((
+            Atom::wildcard(),
+            Some(WildcardLabel::RGroup(RGroupLabel::unnumbered())),
+        ));
+    }
+    if let Some(label) = GenericLabel::from_symbol(trimmed) {
+        return Ok((Atom::wildcard(), Some(WildcardLabel::Generic(label))));
     }
     if let Some(number) = trimmed.strip_prefix('R')
         && !number.is_empty()
@@ -133,7 +130,7 @@ fn parse_atom_identity(
                 symbol: trimmed.to_string(),
                 line: line_number,
             })?;
-        return Ok((Atom::wildcard(), Some(label)));
+        return Ok((Atom::wildcard(), Some(WildcardLabel::RGroup(label))));
     }
     let element = match symbol {
         "C  " => Some(Element::C),
@@ -156,7 +153,7 @@ fn parse_atom_identity(
 
 struct ParsedAtom {
     atom: Atom,
-    r_group: Option<RGroupLabel>,
+    r_group: Option<WildcardLabel>,
     coords: (f64, f64),
     z: f64,
     valence: Option<u8>,
@@ -268,7 +265,7 @@ fn parse_atom_block(
             block.default_valences.push(index);
         }
         if let Some(label) = parsed.r_group {
-            block.builder.set_r_group(index, label);
+            block.builder.set_wildcard_label(index, label);
         }
     }
     Ok(block)

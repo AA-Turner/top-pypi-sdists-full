@@ -59,11 +59,14 @@ from coord.models import (
     WORK_LIKE_TYPES,
     Assignment,
     Board,
+    PhaseRecord,
     Proposal,
+    RideAlongMember,
     SplitChunk,
     SplitProposal,
     TrancheChild,
     TrancheRow,
+    derive_leg_mode,
     test_mode_from_labels,
 )
 from coord.platform_paths import default_coord_dir
@@ -835,6 +838,162 @@ def delete_tranche_row(row_id: int) -> None:
         sql.execute(conn, "DELETE FROM tranche_rows WHERE id = ?", (row_id,))
 
 
+# ── Ride-along members (#4243 part 7) ──────────────────────────────────────
+#
+# Persistence only -- see `coord.models.RideAlongMember`'s docstring for the
+# member shape and lifecycle, and `coord.commands.drive_queue`'s pre-start
+# hook for what actually proposes/saves/settles a bundle. Unlike
+# `tranche_rows`/`tranche_children`, there is no separate "bundle row" --
+# the bundle's own identity is the anchor's drive-queue row, keyed on
+# `anchor_repo`/`anchor_issue`, so every function here is keyed on that pair
+# directly rather than on a row id.
+
+
+def save_ride_along(
+    anchor_repo: str, anchor_issue: int, members: Sequence[RideAlongMember]
+) -> None:
+    """Replace every `ride_along_members` row for (*anchor_repo*,
+    *anchor_issue*) with *members* -- delete-all/reinsert, the same posture
+    :func:`save_tranche_row` takes for `tranche_children`, since there is no
+    stable per-member identity yet for a partial update to key on.
+
+    Wrapped in :func:`coord.db.retry_on_locked` like every other write in
+    this module: a transient SQLite lock from a concurrent writer resolves
+    instead of raising.
+    """
+
+    def _write() -> None:
+        conn = get_connection()
+        with conn:
+            sql.execute(
+                conn,
+                "DELETE FROM ride_along_members WHERE anchor_repo = ? AND anchor_issue = ?",
+                (anchor_repo, anchor_issue),
+            )
+            for member in members:
+                sql.execute(
+                    conn,
+                    "INSERT INTO ride_along_members "
+                    "(anchor_repo, anchor_issue, member_issue, title, position, "
+                    " state, reason, created_at, original_after, original_position) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        anchor_repo,
+                        anchor_issue,
+                        member.member_issue,
+                        member.title,
+                        member.position,
+                        member.state,
+                        member.reason,
+                        member.created_at if member.created_at is not None else time.time(),
+                        json.dumps(list(member.original_after))
+                        if member.original_after is not None
+                        else None,
+                        member.original_position,
+                    ),
+                )
+
+    retry_on_locked(_write)
+
+
+def _ride_along_member_from_sql_row(sql_row: Any) -> RideAlongMember:
+    """Build a :class:`RideAlongMember` from one ``ride_along_members`` row
+    -- shared by every load function below so there is exactly one place
+    that maps the SQL shape onto the dataclass."""
+    original_after = _json_loads(sql_row["original_after"])
+    return RideAlongMember(
+        id=sql_row["id"],
+        anchor_repo=sql_row["anchor_repo"],
+        anchor_issue=sql_row["anchor_issue"],
+        member_issue=sql_row["member_issue"],
+        title=sql_row["title"] or "",
+        position=sql_row["position"] or 0,
+        state=sql_row["state"] or "riding",
+        reason=sql_row["reason"] or "",
+        created_at=sql_row["created_at"],
+        original_after=tuple(original_after) if original_after is not None else None,
+        original_position=sql_row["original_position"],
+    )
+
+
+def load_ride_along_for_anchor(repo_name: str, issue_number: int) -> list[RideAlongMember]:
+    """Every member bundled onto (*repo_name*, *issue_number*)'s own
+    ride-along, oldest id first -- `[]` when nothing was ever bundled onto
+    it."""
+    conn = get_connection()
+    rows = sql.execute(
+        conn,
+        "SELECT * FROM ride_along_members WHERE anchor_repo = ? AND anchor_issue = ? "
+        "ORDER BY id",
+        (repo_name, issue_number),
+    ).fetchall()
+    return [_ride_along_member_from_sql_row(r) for r in rows]
+
+
+def riding_members_for_anchor(repo_name: str, issue_number: int) -> list[RideAlongMember]:
+    """(*repo_name*, *issue_number*)'s own ride-along members that are still
+    actively bundled onto this leg -- ``state="riding"`` only, ordered by
+    `position` (the member's index in `RideAlongProposal.ordered_issue_numbers`,
+    the dependency order the anchor's leg is meant to work through them in)
+    rather than :func:`load_ride_along_for_anchor`'s raw ``ORDER BY id``.
+
+    #4246 review: the ONE place "which members is this leg carrying" is
+    answered, shared by `coord.dispatch`'s Work-briefing ``## Riding
+    along`` section and `coord.review`'s PR-body closing-keyword lines --
+    a `"released"` member (one whose bundle never landed, see
+    `RideAlongMember`'s docstring) is excluded from both, so a transient
+    `gh` failure that leaves a member released before a retried PR-open can
+    no longer make the PR close an issue nobody implemented.
+    """
+    return sorted(
+        (m for m in load_ride_along_for_anchor(repo_name, issue_number) if m.state == "riding"),
+        key=lambda m: m.position,
+    )
+
+
+def load_riding_members(states: Sequence[str]) -> list[RideAlongMember]:
+    """Every `ride_along_members` row whose ``state`` is one of *states*,
+    oldest id first, across every anchor -- the read a periodic tick needs
+    to settle/release a bundle or render `coord drive-queue status`'s
+    ride-along block. Returns `[]` for an empty *states* rather than every
+    row, the same "empty filter means nothing selected" rule
+    :func:`load_tranche_rows_in_states` uses.
+    """
+    if not states:
+        return []
+    conn = get_connection()
+    placeholders = ", ".join("?" for _ in states)
+    rows = sql.execute(
+        conn,
+        f"SELECT * FROM ride_along_members WHERE state IN ({placeholders}) ORDER BY id",
+        tuple(states),
+    ).fetchall()
+    return [_ride_along_member_from_sql_row(r) for r in rows]
+
+
+def set_ride_along_state(repo_name: str, anchor_issue: int, state: str) -> None:
+    """Transition every member of (*repo_name*, *anchor_issue*)'s own
+    ride-along bundle to *state* in one write -- the whole bundle settles
+    or releases together, never member-by-member (see `coord.models.
+    RideAlongMember`'s docstring for the three states).
+
+    Wrapped in :func:`coord.db.retry_on_locked`, same posture as every
+    other write in this section.
+    """
+
+    def _write() -> None:
+        conn = get_connection()
+        with conn:
+            sql.execute(
+                conn,
+                "UPDATE ride_along_members SET state = ? WHERE anchor_repo = ? "
+                "AND anchor_issue = ?",
+                (state, repo_name, anchor_issue),
+            )
+
+    retry_on_locked(_write)
+
+
 # ── Dispatched-assignment ledger ──────────────────────────────────────────────
 
 def load_dispatched() -> list[dict]:
@@ -1251,23 +1410,22 @@ def _record_dispatched_local(
     # is never branch=NULL.  Mirrors agent.py:1021 exactly:
     #   branch_name = existing_branch or f"issue-{issue_number}-{_slugify(issue_title)}"
     # where proposal.target_branch maps to existing_branch.
-    from coord.agent import _slugify, is_workflow_leg  # noqa: PLC0415
+    from coord.agent import _slugify  # noqa: PLC0415
 
     branch = proposal.target_branch or (
         f"issue-{proposal.issue_number}-{_slugify(proposal.issue_title)}"
     )
 
-    # #3681/#3722/#4128: "workflow" only for a `type="work"` dispatch whose
-    # issue carries the opt-in `coord:workflow` label, `ultracode`, or
-    # `coord:tranche` (both of which imply it) — `is_workflow_leg` is the
-    # single source of truth for this question, also called by
-    # `coord.dispatch`'s wire-payload `workflow` flag, so the two surfaces
-    # cannot drift apart. Every other proposal type (test, review, fix,
-    # ...) and every unlabeled work issue records "single". A tranche leg
-    # still records "workflow" here — not a third value — since this
-    # column answers "single vs multi-agent", not "which template"; see
-    # `coord.agent.AssignmentSpec.tranche` for that separate question.
-    mode = "workflow" if is_workflow_leg(proposal.type, proposal.issue_labels) else "single"
+    # #4233: a freshly-dispatched row has run zero phases and recorded no
+    # fallback, so `derive_leg_mode` always reads "single" here regardless
+    # of whether the issue carries `coord:workflow`/`ultracode`/
+    # `coord:tranche` — the #3681 opt-in label decides what `coord.dispatch`
+    # (`is_workflow_leg`) tells the worker to attempt, not what this column
+    # records. This row's `mode` only moves to "workflow" once
+    # `record_workflow_phase` observes a real review turn, or to
+    # "workflow-degraded" if `record_mode_degraded` fires first — see both
+    # docstrings and `coord.models.Assignment.mode`.
+    mode = derive_leg_mode([], None)
 
     conn = get_connection()
     cur = sql.execute(conn,
@@ -6735,13 +6893,17 @@ def load_assignment_test_state(assignment_id: str) -> str | None:
 
 
 def load_assignment_mode(assignment_id: str) -> str | None:
-    """#3681: the ``mode`` (``"single"`` or ``"workflow"``) a Work leg's row
-    was dispatched with.
+    """The current ``mode`` (``"single"``, ``"workflow"``, or — #4233 —
+    ``"workflow-degraded"``) of a Work leg's row.
 
-    Set once, at dispatch time, by `_record_dispatched_local` — never
-    updated afterwards. ``None`` for a row predating this column, or an
-    assignment id this board has never heard of; callers should treat that
-    the same as ``"single"`` (every pre-#3681 leg ran single-agent).
+    Written at dispatch time by ``_record_dispatched_local`` (always
+    ``"single"`` for a fresh row — see that function's #4233 comment) and
+    recomputed by :func:`record_workflow_phase`/:func:`record_mode_degraded`
+    as the leg's own phases are observed, via
+    :func:`coord.models.derive_leg_mode`. ``None`` for a row predating the
+    ``mode`` column, or an assignment id this board has never heard of;
+    callers should treat that the same as ``"single"`` (every pre-#3681 leg
+    ran single-agent).
 
     Same daemon-first, local-fallback routing as
     :func:`load_assignment_test_state`.
@@ -6770,6 +6932,125 @@ def load_assignment_mode(assignment_id: str) -> str | None:
     if row is None:
         return None
     return row["mode"] if hasattr(row, "keys") else row[0]
+
+
+def record_workflow_phase(assignment_id: str, phase: PhaseRecord) -> None:
+    """#4233 (part 1 of #4220): append one phase of a Work leg's own
+    orchestration and recompute ``mode`` from what has actually run.
+
+    The recording contract the #4220 orchestrator (part 2 — not implemented
+    here) calls once per phase (``implement``/``review``/``fix``) it
+    actually runs. Appends *phase* to the row's ``phases`` list and rewrites
+    ``mode`` via :func:`coord.models.derive_leg_mode` against the UPDATED
+    list — so the first recorded ``PHASE_TYPE_REVIEW`` phase is what flips a
+    row from ``"single"`` to ``"workflow"``, never the dispatch-time label.
+    A no-op when *assignment_id* is falsy or names no row.
+
+    **Local-DB write only** — same limitation as :func:`reserve_merge_slot`:
+    the #4220 orchestrator is the first caller, and it does not exist yet,
+    so there is no production call site to route through the daemon today.
+    Warns (or raises in strict mode) on a thin client via
+    :func:`_thin_client_local_board_guard`, same as every other
+    local-DB-only writer in this module.
+    """
+    if not assignment_id:
+        return
+    _thin_client_local_board_guard("record_workflow_phase")
+    conn = get_connection()
+    row = sql.execute(conn,
+        "SELECT phases_json, mode_degraded_reason FROM assignments WHERE assignment_id=?",
+        (assignment_id,),
+    ).fetchone()
+    if row is None:
+        return
+    existing_raw = row["phases_json"] if hasattr(row, "keys") else row[0]
+    degraded_reason = row["mode_degraded_reason"] if hasattr(row, "keys") else row[1]
+    try:
+        existing = json.loads(existing_raw) if existing_raw else []
+    except (json.JSONDecodeError, TypeError):
+        existing = []
+    if not isinstance(existing, list):
+        existing = []
+    existing.append(phase.to_dict())
+    new_mode = derive_leg_mode(
+        [PhaseRecord.from_dict(p) for p in existing if isinstance(p, dict)],
+        degraded_reason,
+    )
+    sql.execute(conn,
+        "UPDATE assignments SET phases_json=?, mode=? WHERE assignment_id=?",
+        (json.dumps(existing), new_mode, assignment_id),
+    )
+    conn.commit()
+
+
+def record_mode_degraded(assignment_id: str, reason: str) -> None:
+    """#4233: record that a workflow-mode Work leg's phase dispatch fell
+    back, so ``mode`` reads ``"workflow-degraded"`` instead of silently
+    ``"single"`` — unless a ``PHASE_TYPE_REVIEW`` phase is ALSO recorded for
+    this row, in which case :func:`coord.models.derive_leg_mode` still
+    prefers ``"workflow"`` (a review turn genuinely ran despite the earlier
+    fallback). A no-op when *assignment_id*/*reason* is falsy or names no
+    row.
+
+    **Local-DB write only** — see :func:`record_workflow_phase`'s docstring;
+    the same limitation and the same #4220-orchestrator caller applies here.
+    """
+    if not assignment_id or not reason:
+        return
+    _thin_client_local_board_guard("record_mode_degraded")
+    conn = get_connection()
+    row = sql.execute(conn,
+        "SELECT phases_json FROM assignments WHERE assignment_id=?",
+        (assignment_id,),
+    ).fetchone()
+    if row is None:
+        return
+    existing_raw = row["phases_json"] if hasattr(row, "keys") else row[0]
+    try:
+        existing = json.loads(existing_raw) if existing_raw else []
+    except (json.JSONDecodeError, TypeError):
+        existing = []
+    if not isinstance(existing, list):
+        existing = []
+    new_mode = derive_leg_mode(
+        [PhaseRecord.from_dict(p) for p in existing if isinstance(p, dict)],
+        reason,
+    )
+    sql.execute(conn,
+        "UPDATE assignments SET mode_degraded_reason=?, mode=? WHERE assignment_id=?",
+        (reason, new_mode, assignment_id),
+    )
+    conn.commit()
+
+
+def load_assignment_phases(assignment_id: str) -> list[PhaseRecord]:
+    """#4233: the phase records recorded so far for one assignment, in the
+    order :func:`record_workflow_phase` appended them.
+
+    ``[]`` for a row predating the ``phases_json`` column, an assignment id
+    this board has never heard of, or every ordinary single-agent leg that
+    never recorded one.
+
+    **Local-DB read only** — see :func:`record_workflow_phase`'s docstring.
+    """
+    if not assignment_id:
+        return []
+    _thin_client_local_board_guard("load_assignment_phases")
+    conn = get_connection()
+    row = sql.execute(conn,
+        "SELECT phases_json FROM assignments WHERE assignment_id=?",
+        (assignment_id,),
+    ).fetchone()
+    if row is None:
+        return []
+    raw = row["phases_json"] if hasattr(row, "keys") else row[0]
+    try:
+        items = json.loads(raw) if raw else []
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(items, list):
+        return []
+    return [PhaseRecord.from_dict(p) for p in items if isinstance(p, dict)]
 
 
 def load_assignment_test_confirmation(assignment_id: str) -> str | None:

@@ -36,6 +36,9 @@ def retry(tries: int, exceptions: tuple[type[BaseException]] = (Exception,)) -> 
             tries: int = tries,  # pyright: ignore[reportGeneralTypeIssues] # No support for adding kw-only args
             **kwargs: P.kwargs,
         ) -> R:
+            if tries <= 0:
+                raise ValueError("Argument 'tries' has to be a positive number")
+
             last_exc: BaseException
             for _ in range(tries):
                 try:
@@ -51,6 +54,9 @@ def retry(tries: int, exceptions: tuple[type[BaseException]] = (Exception,)) -> 
             tries: int = tries,  # pyright: ignore[reportGeneralTypeIssues] # No support for adding kw-only args
             **kwargs: P.kwargs,
         ) -> R:
+            if tries <= 0:
+                raise ValueError("Argument 'tries' has to be a positive number")
+
             last_exc: BaseException
             for _ in range(tries):
                 try:

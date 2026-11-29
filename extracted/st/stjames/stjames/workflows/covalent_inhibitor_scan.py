@@ -187,8 +187,7 @@ class UmbrellaWindowResult(Base):
         centers: target reaction-coordinate values, in Å
         mean_coordinates: average reaction-coordinate values during production, in Å
         n_samples: production samples used for analysis, counted separately from saved DCD frames
-        molecule: reactive region plus capping hydrogens from the snapshot whose reaction coordinates are closest to the target.
-            Both coordinates count equally in 2D.
+        molecule: reactive region plus capping hydrogens from the medoid of the largest conformational cluster
         trajectory: full-system DCD for this window, using the shared topology. Exchanges can switch which replica supplies frames.
             The first frame is saved one frame interval into production.
     """

@@ -52,7 +52,7 @@ _STARTING = frozenset({"booting", "starting", "registering", "ready", "loading",
 _RUNNING = frozenset({"running", "evaluating", "finishing"})
 
 GETTING = "Getting a simulator"
-WAITING = "Waiting for L4 capacity"
+WAITING = "Waiting for capacity"
 STARTING = "Starting Isaac Sim"
 STARTING_ROBOTWIN = "Starting RoboTwin"
 PREPARING = "Preparing scene"

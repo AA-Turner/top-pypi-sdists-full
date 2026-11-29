@@ -30,14 +30,7 @@ fn coerce_text(v: &LiteralValue) -> String {
         LiteralValue::Empty => String::new(),
         LiteralValue::Boolean(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
         LiteralValue::Int(i) => i.to_string(),
-        LiteralValue::Number(f) => {
-            let s = f.to_string();
-            if s.ends_with(".0") {
-                s[..s.len() - 2].to_string()
-            } else {
-                s
-            }
-        }
+        LiteralValue::Number(f) => crate::coercion::number_to_text(*f),
         other => other.to_string(),
     }
 }
@@ -375,8 +368,8 @@ impl Function for TextBeforeFn {
         2
     }
     fn arg_schema(&self) -> &'static [ArgSchema] {
-        use once_cell::sync::Lazy;
-        static SCHEMA: Lazy<Vec<ArgSchema>> = Lazy::new(arg_textbefore);
+        use std::sync::LazyLock;
+        static SCHEMA: LazyLock<Vec<ArgSchema>> = LazyLock::new(arg_textbefore);
         &SCHEMA
     }
     fn eval<'a, 'b, 'c>(
@@ -506,8 +499,8 @@ impl Function for TextAfterFn {
         2
     }
     fn arg_schema(&self) -> &'static [ArgSchema] {
-        use once_cell::sync::Lazy;
-        static SCHEMA: Lazy<Vec<ArgSchema>> = Lazy::new(arg_textbefore);
+        use std::sync::LazyLock;
+        static SCHEMA: LazyLock<Vec<ArgSchema>> = LazyLock::new(arg_textbefore);
         &SCHEMA
     }
     fn eval<'a, 'b, 'c>(
@@ -663,8 +656,8 @@ impl Function for DollarFn {
         1
     }
     fn arg_schema(&self) -> &'static [ArgSchema] {
-        use once_cell::sync::Lazy;
-        static SCHEMA: Lazy<Vec<ArgSchema>> = Lazy::new(arg_dollar);
+        use std::sync::LazyLock;
+        static SCHEMA: LazyLock<Vec<ArgSchema>> = LazyLock::new(arg_dollar);
         &SCHEMA
     }
     fn eval<'a, 'b, 'c>(
@@ -836,8 +829,8 @@ impl Function for FixedFn {
         1
     }
     fn arg_schema(&self) -> &'static [ArgSchema] {
-        use once_cell::sync::Lazy;
-        static SCHEMA: Lazy<Vec<ArgSchema>> = Lazy::new(arg_fixed);
+        use std::sync::LazyLock;
+        static SCHEMA: LazyLock<Vec<ArgSchema>> = LazyLock::new(arg_fixed);
         &SCHEMA
     }
     fn eval<'a, 'b, 'c>(

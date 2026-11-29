@@ -546,6 +546,26 @@ def stranded_prereq_rows(entries: Sequence[Any], *, config: Any) -> list[StuckRo
 #: #4045: the one cause :func:`next_action_unperformed_rows` ever mints.
 CAUSE_NEXT_ACTION_UNPERFORMED = "next-action-unperformed"
 
+#: #4210: a row whose failing Test leg's OWN evidence — not the generic
+#: live-check/next-action wording every earlier pass in
+#: :func:`_collect_rows_with_board` reads instead — names at least one
+#: test failure genuinely this branch's own (`coord.drive_queue.
+#: branch_specific_test_failures` already subtracted whatever also fails
+#: on the base). Minted only by :func:`_reclassify_test_failed`, never by
+#: `queue_diagnose` itself, the same "narrow cause minted by a
+#: reclassifier" shape :data:`CAUSE_CEILING_BLOCKED_MERGEABLE` documents.
+CAUSE_TEST_FAILED = "test-failed"
+
+#: The same evidence, on a row whose drive-queue entry has ALSO already
+#: given up on the #2972 fix-round ceiling (`coord.drive_queue.
+#: fix_round_ceiling_blocked_for_issue`) — distinguished from
+#: :data:`CAUSE_TEST_FAILED` because only this cause ever reaches
+#: `coord.board_doctor_policy._investigate`'s ceiling-bypass branch
+#: (`_fixit_rebudget_eligible`); a plain :data:`CAUSE_TEST_FAILED` row
+#: still has fix-round budget left, so the ordinary investigate dispatch
+#: needs no bypass at all.
+CAUSE_TEST_FAILED_AT_CEILING = "test-failed-at-ceiling"
+
 #: How long a row may sit with a live, dispatchable `next_action` and no leg
 #: in flight before this sweep acts on it (#4045) — a much tighter floor
 #: than :attr:`coord.config.BoardDoctorConfig.no_progress_minutes`'s
@@ -1777,6 +1797,39 @@ def _load_pending_followthrough(
     return None
 
 
+def _load_rejected_followthrough_signature(
+    repo_name: str, issue_number: int,
+) -> str | None:
+    """The :func:`~coord.board_doctor_followthrough.followthrough_signature`
+    recorded against the most recent decision for *repo_name*#*issue_number*,
+    if that latest decision IS itself a :data:`~coord.board_doctor_
+    followthrough.ACTION_REJECTED` (#4215).
+
+    Same "look only at the LATEST decision overall" discipline as
+    :func:`_load_pending_followthrough`, for the identical reason: a
+    resumed/re-planned attempt that lands on some OTHER outcome records a
+    newer entry for the same key, and filtering by action first would skip
+    past it and keep resurfacing the stale rejection's signature forever,
+    with no way for a later sweep to ever notice the row moved on.
+    ``None`` otherwise — no recorded decision, the latest one is not a
+    rejection, or its evidence carries no signature (an older rejected row
+    recorded before this existed).
+    """
+    from coord.state import board_doctor_decisions  # noqa: PLC0415
+
+    decisions = board_doctor_decisions(repo=repo_name, issue=issue_number)
+    if not decisions:
+        return None
+    latest = decisions[-1]
+    if latest.get("action") != board_doctor_followthrough.ACTION_REJECTED:
+        return None
+    prefix = board_doctor_followthrough.REJECTED_SIGNATURE_EVIDENCE_PREFIX
+    for item in reversed(latest.get("evidence") or []):
+        if isinstance(item, str) and item.startswith(prefix):
+            return item[len(prefix):]
+    return None
+
+
 #: Default ceiling on how many eligible ``branch-merged-guard`` rows
 #: :func:`run_refile_sweep` will actually dispatch a plan leg for in ONE
 #: call — same rationale as :data:`DEFAULT_FOLLOWTHROUGH_ROWS_PER_SWEEP`.
@@ -2140,6 +2193,7 @@ def run_followthrough_sweep(
     pending_loader: Callable[
         [str, int], board_doctor_followthrough.PendingFollowThrough | None
     ] | None = None,
+    rejected_signature_loader: Callable[[str, int], str | None] | None = None,
 ) -> list[board_doctor_followthrough.Disposition]:
     """Resolve every eligible ``merged-partial`` row in *rows*, up to
     *max_rows* of them (#3945).
@@ -2203,6 +2257,20 @@ def run_followthrough_sweep(
     rewrite" shape *already_refiled* uses for :func:`run_refile_sweep` below
     — so a row this (or an earlier) sweep already parked is never
     re-commented on.
+
+    *rejected_signature_loader* (default
+    :func:`_load_rejected_followthrough_signature`, #4215) seeds
+    :func:`~coord.board_doctor_followthrough.run_followthrough`'s own
+    ``already_rejected_unchanged`` argument: a row whose latest recorded
+    disposition is :data:`~coord.board_doctor_followthrough.ACTION_REJECTED`
+    AND whose current :func:`~coord.board_doctor_followthrough.
+    followthrough_signature` still matches what was rejected never
+    dispatches a fresh plan leg to re-learn the identical verdict. Guarded
+    the same way *covering_pr_check*/*pending_loader* are: a read that
+    raises reads as "nothing rejected to compare against" rather than
+    aborting the whole sweep. A row this check short-circuits does not
+    consume one of *max_rows*' slots either, for the same reason the
+    already-covered/upstream-parked rows above do not.
     """
     from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
     from coord.state import board_doctor_decisions  # noqa: PLC0415
@@ -2215,6 +2283,9 @@ def run_followthrough_sweep(
     is_open = issue_open or _issue_open
     check_covering_pr = covering_pr_check or _default_covering_pr_check()
     load_pending = pending_loader or _load_pending_followthrough
+    load_rejected_signature = (
+        rejected_signature_loader or _load_rejected_followthrough_signature
+    )
     row_writer = writer or board_doctor_followthrough.GitHubFollowThroughWriter()
     already_parked: set[str] = board_doctor_followthrough.upstream_parked_keys(
         board_doctor_decisions()
@@ -2266,60 +2337,97 @@ def run_followthrough_sweep(
         coverage = board_doctor_followthrough.FollowThroughCoverage(
             covering_pr=covering_pr, pending=pending,
         )
+        try:
+            rejected_signature = load_rejected_signature(repo_name, issue_number)
+        except Exception:  # noqa: BLE001 — a flaky decision-log read must not sink the sweep
+            rejected_signature = None
 
-        partial = build_partial_merge(
-            repo_name, issue_number, config=config, board=board,
-        )
-        backends = (
-            config.preflight_guard.for_repo(repo_name).backends
-            if getattr(config, "preflight_guard", None) is not None
-            else ()
-        )
-        auto_queue = board_doctor_followthrough.build_auto_queue_context(
-            repo_name, config,
-        )
-        disposition = board_doctor_followthrough.run_followthrough(
-            partial,
-            plan_leg=lambda prompt, _partial=partial: plan_leg_dispatcher(
-                prompt, partial=_partial, config=config,
-            ),
-            writer=row_writer,
-            alert=lambda subject, body, _r=repo_name, _n=issue_number: _followthrough_notify(
-                _r, _n, "board-doctor:followthrough-alert", subject, body,
-            ),
-            page=lambda subject, body, _r=repo_name, _n=issue_number: _followthrough_notify(
-                _r, _n, "board-doctor:followthrough-page", subject, body,
-            ),
-            cap=cap,
-            backends=backends,
-            epic_exists=lambda epic_number, _r=github_repo: _issue_exists(_r, epic_number),
-            milestone_exists=lambda title, _r=github_repo: _milestone_exists(_r, title),
-            covering_issue_open=lambda number, _r=github_repo: _issue_open(_r, number),
-            coordinator_owned_docs=coordinator_owned_docs(config.repo(repo_name)),
-            process_upstream_gaps=(
-                lambda final_message, *, repo_name=repo_name, issue_number=issue_number: (
-                    _process_upstream_gaps_for_followthrough(
-                        final_message, config=config, repo_name=repo_name,
-                        issue_number=issue_number,
+        # #4215: one row's own failure here (a plan leg that never reached
+        # a terminal state within its timeout, a flaky `gh` call inside
+        # `build_partial_merge`/`run_followthrough` that none of the
+        # narrower guards above happen to cover, …) must cost only THIS
+        # row — the sweep still has `max_rows - dispatched` budget left for
+        # the rest of *rows*, and a human only needs to know this row
+        # didn't resolve this round, not have the whole sweep raise and
+        # leave every other eligible row (in this call, and in `run_sweep`'s
+        # OWN remaining passes after this one) untouched.
+        try:
+            partial = build_partial_merge(
+                repo_name, issue_number, config=config, board=board,
+            )
+            backends = (
+                config.preflight_guard.for_repo(repo_name).backends
+                if getattr(config, "preflight_guard", None) is not None
+                else ()
+            )
+            auto_queue = board_doctor_followthrough.build_auto_queue_context(
+                repo_name, config,
+            )
+            already_rejected_unchanged = (
+                rejected_signature is not None
+                and rejected_signature
+                == board_doctor_followthrough.followthrough_signature(partial)
+            )
+            disposition = board_doctor_followthrough.run_followthrough(
+                partial,
+                plan_leg=lambda prompt, _partial=partial: plan_leg_dispatcher(
+                    prompt, partial=_partial, config=config,
+                ),
+                writer=row_writer,
+                alert=lambda subject, body, _r=repo_name, _n=issue_number: (
+                    _followthrough_notify(
+                        _r, _n, "board-doctor:followthrough-alert", subject, body,
                     )
-                )
-            ),
-            already_upstream_parked=row.key in already_parked,
-            dry_run=dry_run,
-            auto_queue=auto_queue,
-            coverage=coverage,
-        )
+                ),
+                page=lambda subject, body, _r=repo_name, _n=issue_number: _followthrough_notify(
+                    _r, _n, "board-doctor:followthrough-page", subject, body,
+                ),
+                cap=cap,
+                backends=backends,
+                epic_exists=lambda epic_number, _r=github_repo: _issue_exists(_r, epic_number),
+                milestone_exists=lambda title, _r=github_repo: _milestone_exists(_r, title),
+                covering_issue_open=lambda number, _r=github_repo: _issue_open(_r, number),
+                coordinator_owned_docs=coordinator_owned_docs(config.repo(repo_name)),
+                process_upstream_gaps=(
+                    lambda final_message, *, repo_name=repo_name, issue_number=issue_number: (
+                        _process_upstream_gaps_for_followthrough(
+                            final_message, config=config, repo_name=repo_name,
+                            issue_number=issue_number,
+                        )
+                    )
+                ),
+                already_upstream_parked=row.key in already_parked,
+                already_rejected_unchanged=already_rejected_unchanged,
+                dry_run=dry_run,
+                auto_queue=auto_queue,
+                coverage=coverage,
+            )
+        except Exception:  # noqa: BLE001 — see comment above; logged, never raised
+            _log.warning(
+                "board-doctor: follow-through dispatch failed for %s this "
+                "round — leaving it for the next sweep",
+                row.key, exc_info=True,
+            )
+            # This row already spent (up to) a full plan-leg timeout
+            # inside the `try` above — it must still count toward
+            # `max_rows`, or a whole eligible set that fails the same way
+            # blocks the sweep for N plan-leg timeouts instead of
+            # `max_rows` of them, defeating the cap's own rationale (see
+            # its comment above `dispatched = 0`).
+            dispatched += 1
+            continue
         dispositions.append(disposition)
-        # Neither `ACTION_ALREADY_COVERED` nor an upstream-parked disposition
-        # (fresh or already-parked) dispatches a plan leg, and by design
-        # neither ever resolves on its own (the parent stays open as the
-        # tracker) — counting either toward the cap would starve the rest
-        # of the sweep's real budget indefinitely (#4079c, see the cap's
-        # own comment above).
+        # Neither `ACTION_ALREADY_COVERED` nor an upstream-parked or
+        # rejected-unchanged disposition dispatches a plan leg, and by
+        # design none of them ever resolves on its own (the parent stays
+        # open as the tracker) — counting any of them toward the cap would
+        # starve the rest of the sweep's real budget indefinitely (#4079c,
+        # see the cap's own comment above).
         if disposition.action not in (
             board_doctor_followthrough.ACTION_ALREADY_COVERED,
             board_doctor_followthrough.ACTION_UPSTREAM_PARKED,
             board_doctor_followthrough.ACTION_UPSTREAM_ALREADY_PARKED,
+            board_doctor_followthrough.ACTION_REJECTED_UNCHANGED,
         ):
             dispatched += 1
     return dispositions
@@ -3745,6 +3853,258 @@ def _reclassify_ceiling_blocked(rows: list[StuckRow]) -> list[StuckRow]:
     return reclassified
 
 
+#: #4210: the evidence-marker prefix used to carry a `coord.failure_triage.
+#: TriageVerdict.bucket` through a plain :class:`StuckRow` to
+#: `coord.board_doctor_policy._fixit_rebudget_environmental`, the one
+#: reader of it — a `StuckRow` has no dedicated field for it, and adding
+#: one would mean every OTHER builder in this module has to populate it
+#: too, for a value only this one cause ever carries.
+TRIAGE_BUCKET_EVIDENCE_PREFIX = "triage_bucket="
+
+
+def _reclassify_test_failed(
+    rows: list[StuckRow],
+    *,
+    failing_tests_by_key: Mapping[str, tuple[str, ...]] | None = None,
+    base_failing_tests_by_repo: Mapping[str, tuple[str, ...]] | None = None,
+    triage_bucket_by_key: Mapping[str, str] | None = None,
+) -> list[StuckRow]:
+    """Classify a row from its failing Test LEG's own evidence (#4210),
+    never the generic live-check/next-action wording every earlier pass in
+    :func:`_collect_rows_with_board` reads instead — the #4202 incident's
+    whole shape: a row whose latest Test verdict is a real, branch-specific
+    failure got classified ``next-action-unperformed`` by one sweep and
+    ``queue_diagnose.CAUSE_CI_PENDING`` by the next, neither of which is
+    what actually happened.
+
+    Only a ``drive-queue`` row is eligible — a merge-queue row can carry
+    the identical ``f"{repo}#{issue}"`` key, and this cause means
+    specifically "this row's drive-queue entry has a branch-specific Test
+    failure", never anything about a merge-queue row sharing that key.
+
+    *failing_tests_by_key* (row key -> the failing leg's own extracted
+    failing-test identifiers, e.g. `coord.failure_evidence`'s #4092
+    extractor run over that leg's stored log) names every row this
+    function may touch; a row absent from it is returned completely
+    unchanged — "no Test-failure evidence available for this row" must
+    never invent a cause from nothing, the same posture every other
+    reclassifier in this module takes toward its own missing evidence.
+
+    For an included row, `coord.drive_queue.branch_specific_test_failures`
+    subtracts *base_failing_tests_by_repo* (keyed by repo name — the SAME
+    baseline-red env-probe output `coord.board_doctor_policy.
+    _baseline_red_env_and_lost_work_options` already derives) from the
+    row's own failing set:
+
+    * Nothing left — every one of the row's own failures is ALSO failing
+      on the base right now. The row is returned unchanged: #3761's
+      baseline-red fold is right to withdraw it, since none of this is
+      the branch's own doing (acceptance case 2).
+    * Something left — the row has a failure genuinely its own. Its cause
+      becomes :data:`CAUSE_TEST_FAILED_AT_CEILING` when `coord.
+      drive_queue.fix_round_ceiling_blocked_for_issue` says this row's
+      issue already exhausted the #2972 ceiling, or :data:`CAUSE_TEST_FAILED`
+      otherwise; ``suppressed`` is force-cleared — a genuinely
+      branch-specific failure must never be withdrawn by a LATER
+      baseline-red fold in :func:`_collect_rows_with_board` (#4210:
+      "subtract, not mask"); ``evidence`` gains the branch-specific
+      failing-test names, appended to whatever the row already carried —
+      never discarding the live `queue_diagnose` probe output a human or
+      a dispatched leg still needs; ``fresh`` is set ``True`` — the
+      caller only ever supplies *failing_tests_by_key* from evidence read
+      THIS sweep, the same #3777 contract every other fresh-setting
+      builder in this module upholds.
+
+    *triage_bucket_by_key*, when given, stashes the caller's own #4093
+    triage-verdict bucket (``"mechanical"``/``"substantive"``/...) onto
+    the reclassified row's evidence as a :data:`TRIAGE_BUCKET_EVIDENCE_
+    PREFIX`-prefixed marker — the only channel `coord.board_doctor_policy.
+    _fixit_rebudget_environmental` has to read it back from a plain
+    :class:`StuckRow`.
+    """
+    from coord.drive_queue import (  # noqa: PLC0415
+        branch_specific_test_failures,
+        fix_round_ceiling_blocked_for_issue,
+        parse_key as _parse_row_key,
+    )
+
+    failing_by_key = failing_tests_by_key or {}
+    base_by_repo = base_failing_tests_by_repo or {}
+    bucket_by_key = triage_bucket_by_key or {}
+
+    reclassified: list[StuckRow] = []
+    for row in rows:
+        if row.queue != "drive-queue":
+            reclassified.append(row)
+            continue
+        own_failing = failing_by_key.get(row.key)
+        if not own_failing:
+            reclassified.append(row)
+            continue
+        parsed = _parse_row_key(row.key)
+        if parsed is None:
+            reclassified.append(row)
+            continue
+        repo_name, issue_number = parsed
+        branch_specific = branch_specific_test_failures(
+            own_failing, base_by_repo.get(repo_name, ()),
+        )
+        if not branch_specific:
+            reclassified.append(row)
+            continue
+        at_ceiling = fix_round_ceiling_blocked_for_issue(repo_name, issue_number)
+        cause = CAUSE_TEST_FAILED_AT_CEILING if at_ceiling else CAUSE_TEST_FAILED
+        # Appended, not replaced — every sibling reclassifier keeps the
+        # row's prior evidence (the live `queue_diagnose` probe output a
+        # human or a dispatched investigate leg still needs to read) and
+        # adds its own on top, rather than discarding it.
+        evidence = row.evidence + tuple(f"failing_test={t}" for t in branch_specific)
+        bucket = bucket_by_key.get(row.key)
+        if bucket:
+            evidence = (*evidence, f"{TRIAGE_BUCKET_EVIDENCE_PREFIX}{bucket}")
+        reclassified.append(
+            replace(
+                row,
+                cause=cause,
+                evidence=evidence,
+                suppressed=False,
+                fresh=True,
+            )
+        )
+    return reclassified
+
+
+def _resolve_test_failure_evidence(
+    board: Board, config: Any,
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]], dict[str, str]]:
+    """Real production source for :func:`_reclassify_test_failed`'s three
+    mappings — the resolver :func:`_collect_rows_with_board` calls against
+    its own already-built *board* when a caller asks for it (#4210), so
+    `coord.board_doctor.run_sweep`'s existing single call site is enough
+    to reach this, with no second :func:`coord.state.build_board` read.
+
+    Mirrors :func:`config_drift_candidates`'s own walk: ``board.active +
+    board.completed``, filtered to :data:`coord.models.WORK_LIKE_TYPES`
+    with a Test-stage verdict (``failed``/``TEST_STATE_BLOCKED``) and a
+    non-empty ``test_reason`` — the stored failure text every genuine
+    Test-stage write already populates. The FIRST such assignment found
+    per issue key wins, same dedup discipline as that function.
+
+    *Own failing tests* (returned keyed by ``"{repo}#{issue}"``):
+    :func:`coord.test_report.pytest_failed_node_ids`/
+    :func:`coord.test_report.cargo_failed_test_names` run over that
+    assignment's own ``test_reason`` — whichever of the two produces a
+    non-empty list (a repo's suite is either cargo-shaped or
+    pytest-shaped, never both, so trying both and keeping whichever
+    matched is safe).
+
+    *Base failing tests* (keyed by repo name): the SAME extraction, over
+    every assignment this walk finds with ``test_state == "skipped"`` AND
+    ``test_confirmation == "baseline_red"`` (#2464/#3378's baseline-red
+    confirmation — a worker's own ``SMOKE: baseline-red`` marker, or the
+    independent re-run confirmation path) — this repo's own board-recorded
+    evidence that a specific failure ALSO reproduces on the merge base,
+    unioned across every such assignment found for that repo. Best-effort,
+    same as *own failing tests* above: the auto-generated revalidation
+    wording (`coord.revalidate._baseline_red_reason`) names no individual
+    test, so it extracts nothing — a safe no-op, since the repo-wide
+    blocked-streaks fold a few lines below still folds that row in exactly
+    as before. A worker's own free-text ``SMOKE: baseline-red`` report
+    naming the test is the shape this extracts.
+
+    *Triage bucket* (keyed by row key): :func:`coord.failure_triage.
+    triage_failure`, gated by :func:`coord.board_doctor_policy.
+    _triage_tier_enabled` (deferred import — the `board_doctor_policy` <->
+    `board_doctor` cycle every other cross-reference here already defers
+    around) and restricted to a row that is BOTH already branch-specific
+    (its own failing tests survive the base subtraction above) AND
+    ceiling-blocked (:func:`coord.drive_queue.
+    fix_round_ceiling_blocked_for_issue`) — the one shape
+    :data:`CAUSE_TEST_FAILED_AT_CEILING`'s rebudget bypass ever reads, so
+    this is the only case worth the classifier's cost (never zero: the
+    deterministic infra/mechanical rules resolve most calls, but an
+    ambiguous one falls to one cheap model call) — every other row never
+    pays for it, and a ceiling-blocked row is, by #2972/#3454's own
+    design, rare. A classifier exception, or a verdict :func:`coord.
+    failure_triage.is_degraded_verdict` reports as unusable, degrades to
+    no bucket for that row — fail closed, the same posture
+    :meth:`coord.drive.MergeVerifier.triage_test_failure` already takes.
+    """
+    from coord.drive_queue import (  # noqa: PLC0415
+        branch_specific_test_failures,
+        fix_round_ceiling_blocked_for_issue,
+    )
+    from coord.models import WORK_LIKE_TYPES  # noqa: PLC0415
+    from coord.smoke import TEST_STATE_BLOCKED  # noqa: PLC0415
+    from coord.test_report import cargo_failed_test_names, pytest_failed_node_ids  # noqa: PLC0415
+
+    def _extract(reason: str) -> tuple[str, ...]:
+        return tuple(pytest_failed_node_ids(reason) or cargo_failed_test_names(reason))
+
+    # repo#issue -> (repo, issue, own failing tests, raw reason text)
+    own: dict[str, tuple[str, int, tuple[str, ...], str]] = {}
+    base_by_repo: dict[str, set[str]] = {}
+    for assignment in (*board.active, *board.completed):
+        if assignment.type not in WORK_LIKE_TYPES:
+            continue
+        # A baseline-red-confirmed write (#2464/#3378) always records
+        # `test_state="skipped"` — `TEST_CONFIRMATION_BASELINE_RED` never
+        # co-occurs with `"failed"`/`TEST_STATE_BLOCKED` — so it needs its
+        # own branch of this filter, not the failed-only one below.
+        is_baseline_red = (
+            assignment.test_state == "skipped"
+            and getattr(assignment, "test_confirmation", None) == "baseline_red"
+        )
+        if not is_baseline_red and assignment.test_state not in (
+            "failed", TEST_STATE_BLOCKED,
+        ):
+            continue
+        reason = assignment.test_reason or ""
+        if not reason:
+            continue
+        names = _extract(reason)
+        if not names:
+            continue
+        if is_baseline_red:
+            base_by_repo.setdefault(assignment.repo_name, set()).update(names)
+            continue
+        key = f"{assignment.repo_name}#{assignment.issue_number}"
+        own.setdefault(key, (assignment.repo_name, assignment.issue_number, names, reason))
+
+    base_failing_tests_by_repo = {
+        repo_name: tuple(sorted(names)) for repo_name, names in base_by_repo.items()
+    }
+    test_failure_evidence = {key: names for key, (_, _, names, _reason) in own.items()}
+
+    test_failure_triage_bucket: dict[str, str] = {}
+    triage_candidates = {
+        key: (repo_name, issue_number, names, reason)
+        for key, (repo_name, issue_number, names, reason) in own.items()
+        if branch_specific_test_failures(
+            names, base_failing_tests_by_repo.get(repo_name, ()),
+        )
+        and fix_round_ceiling_blocked_for_issue(repo_name, issue_number)
+    }
+    if triage_candidates:
+        from coord.board_doctor_policy import _triage_tier_enabled  # noqa: PLC0415
+        from coord.failure_evidence import extract_failure_evidence  # noqa: PLC0415
+        from coord.failure_triage import is_degraded_verdict, triage_failure  # noqa: PLC0415
+
+        for key, (repo_name, _issue_number, _names, reason) in triage_candidates.items():
+            if not _triage_tier_enabled(repo_name, config):
+                continue
+            try:
+                verdict = triage_failure(
+                    evidence=extract_failure_evidence(reason), failure_reason=reason,
+                )
+            except Exception:  # noqa: BLE001 — classifier trouble must never block a sweep
+                continue
+            if not is_degraded_verdict(verdict):
+                test_failure_triage_bucket[key] = verdict.bucket
+
+    return test_failure_evidence, base_failing_tests_by_repo, test_failure_triage_bucket
+
+
 def _reclassify_checks_stale_race(rows: list[StuckRow], *, config) -> list[StuckRow]:
     """Relabel checks-stale-race-but-live-clear rows (#3859).
 
@@ -4586,6 +4946,59 @@ def _reclassify_merge_never_attempted(
     return out
 
 
+def _reclassify_no_pr_in_flight(rows: list[StuckRow], board: Board) -> list[StuckRow]:
+    """Suppress a :data:`queue_diagnose.CAUSE_NO_PR` row the moment its
+    own issue already has work in flight against it.
+
+    ``queue_diagnose``'s own ``_rule_no_pr`` fires the instant the PR
+    probe ran and found nothing — equally true for a row still mid-
+    pipeline (Test passed, review pending, no PR opened yet) as for one
+    genuinely abandoned. :func:`sweep`'s convergence counter cannot tell
+    those two apart on its own: both keep presenting the identical
+    ``(queue, key, cause)`` sweep after sweep, so a row actively being
+    worked reaches :data:`CONVERGENCE_LIMIT` and gets escalated as stuck
+    purely because nothing about its own fix leg's progress ever resets
+    the count (the quadraui-files#59 incident).
+
+    :func:`coord.board_doctor_permissions._in_flight_work_detail` is the
+    one "is anything live against this row right now" answer
+    :func:`coord.board_doctor_permissions.sweep_dispatch_fixit_leg` and
+    the #3881 investigator share (#2096, one question one answer) — it
+    is used here unchanged rather than re-derived, so this reclassifier
+    can never disagree with them about what counts as in flight (a
+    work-like assignment still ``running``/``pending``, or a live
+    ``coord drive`` tmux session with no board assignment at all).
+
+    A row judged in flight is marked ``suppressed=True`` rather than
+    dropped from *rows* — the same #3761 baseline-red discipline applies
+    here: :func:`sweep`'s ``clear_absent_rows`` walk treats anything
+    missing from *rows* as resolved, which would wipe the row's
+    convergence counter and dismiss any live escalation already filed
+    against it, only for both to reappear from zero (and re-page) the
+    moment the leg finishes without having actually fixed anything. A
+    suppressed row stays in ``touched``, is skipped for action/escalation
+    this round, and keeps its counter and any existing escalation intact
+    for whichever sweep observes it still unresolved once nothing is
+    live.
+    """
+    from coord.board_doctor_permissions import _in_flight_work_detail  # noqa: PLC0415
+    from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
+
+    out: list[StuckRow] = []
+    for row in rows:
+        if row.queue != "drive-queue" or row.cause != queue_diagnose.CAUSE_NO_PR:
+            out.append(row)
+            continue
+        parsed = _parse_row_key(row.key)
+        if parsed is None:
+            out.append(row)
+            continue
+        repo_name, issue_number = parsed
+        in_flight = _in_flight_work_detail(repo_name, issue_number, board) is not None
+        out.append(replace(row, suppressed=True) if in_flight else row)
+    return out
+
+
 #: #3888: the three drive-queue shapes that can sit making no progress while
 #: carrying neither a `block_log` episode (only `blocked`/`parked`
 #: transitions ever open one — :data:`coord.block_log.STALL_STATES`) nor a
@@ -5223,16 +5636,36 @@ def collect_rows(
     config,
     trigger: str = "board-doctor-sweep",
     merge_pending_stale_after_seconds: float | None = None,
+    test_failure_evidence: Mapping[str, tuple[str, ...]] | None = None,
+    baseline_red_failing_tests: Mapping[str, tuple[str, ...]] | None = None,
+    test_failure_triage_bucket: Mapping[str, str] | None = None,
+    resolve_test_failure_evidence: bool = False,
 ) -> list[StuckRow]:
     """The impure production walk over both queues (#3758). Thin wrapper
     over :func:`_collect_rows_with_board` for every caller that only wants
     the rows — :func:`run_sweep` wants the :class:`Board` this walk
     already built too, so it unpacks both instead of paying for a second
-    :func:`coord.state.build_board` read of its own."""
+    :func:`coord.state.build_board` read of its own.
+
+    *test_failure_evidence*/*baseline_red_failing_tests*/
+    *test_failure_triage_bucket* (#4210) forward, unchanged, to
+    :func:`_reclassify_test_failed` — see its own docstring. A caller that
+    does not pass them AND does not pass *resolve_test_failure_evidence*
+    gets exactly the pre-#4210 classification, since each defaults to
+    ``None``. *resolve_test_failure_evidence*, when ``True`` and all three
+    mappings above are still ``None``, has :func:`_collect_rows_with_board`
+    resolve them itself from the board this walk already builds — see
+    :func:`_resolve_test_failure_evidence`. :func:`run_sweep` is the one
+    caller that passes it.
+    """
     rows, _board = _collect_rows_with_board(
         config=config,
         trigger=trigger,
         merge_pending_stale_after_seconds=merge_pending_stale_after_seconds,
+        test_failure_evidence=test_failure_evidence,
+        baseline_red_failing_tests=baseline_red_failing_tests,
+        test_failure_triage_bucket=test_failure_triage_bucket,
+        resolve_test_failure_evidence=resolve_test_failure_evidence,
     )
     return rows
 
@@ -5242,6 +5675,10 @@ def _collect_rows_with_board(
     config,
     trigger: str = "board-doctor-sweep",
     merge_pending_stale_after_seconds: float | None = None,
+    test_failure_evidence: Mapping[str, tuple[str, ...]] | None = None,
+    baseline_red_failing_tests: Mapping[str, tuple[str, ...]] | None = None,
+    test_failure_triage_bucket: Mapping[str, str] | None = None,
+    resolve_test_failure_evidence: bool = False,
 ) -> tuple[list[StuckRow], Board]:
     """The impure production walk over both queues (#3758).
 
@@ -5291,6 +5728,17 @@ def _collect_rows_with_board(
     attempted`'s own *stale_after_seconds* override — ``None`` (every
     caller except :func:`run_sweep`'s ``mechanical_causes``-filtered one)
     keeps today's :data:`MERGE_PENDING_STALE_AFTER_SECONDS` floor.
+
+    *resolve_test_failure_evidence* (#4210): when ``True`` and the caller
+    passed none of *test_failure_evidence*/*baseline_red_failing_tests*/
+    *test_failure_triage_bucket* explicitly, this function resolves all
+    three itself from *board* (built below) via
+    :func:`_resolve_test_failure_evidence`, right before the
+    :func:`_reclassify_test_failed` call near the bottom — no second
+    :func:`coord.state.build_board` read, since *board* already exists by
+    then. Defaults ``False`` so every existing caller (including every
+    test that calls this function or :func:`collect_rows` directly) keeps
+    the exact pre-#4210 no-op.
     """
     from coord import block_log  # noqa: PLC0415
     from coord.commands.drive_queue import (  # noqa: PLC0415
@@ -5459,6 +5907,7 @@ def _collect_rows_with_board(
         rows, merge_entries, board=board, config=config,
         stale_after_seconds=merge_pending_stale_after_seconds,
     )
+    rows = _reclassify_no_pr_in_flight(rows, board)
     rows.extend(smoke_no_verdict_rows(board))
 
     # #4035: a row whose Test-stage verdict names a cargo target this
@@ -5510,6 +5959,39 @@ def _collect_rows_with_board(
         if row.key not in covered_keys
     )
 
+    # #4210: re-derive cause from the failing Test leg's OWN evidence —
+    # run LAST among the reclassifiers (every row this walk could possibly
+    # have already produced, by any pass, including `next_action_
+    # unperformed_rows`'s generic next-action reading just above, is
+    # candidate for this override) and strictly BEFORE the blocked-streaks
+    # suppression block below, so a row this call reclassifies to
+    # `CAUSE_TEST_FAILED`/`CAUSE_TEST_FAILED_AT_CEILING` is already wearing
+    # its real cause by the time that block decides whether to withdraw
+    # it. A caller that passes an explicit mapping always wins (tests); a
+    # caller that passes neither an explicit mapping nor
+    # `resolve_test_failure_evidence=True` gets a strict no-op — see
+    # `_reclassify_test_failed`'s own docstring. `run_sweep` is the one
+    # caller today that opts into live resolution via `board` (the walk
+    # this function already built above), through
+    # `_resolve_test_failure_evidence`.
+    if (
+        resolve_test_failure_evidence
+        and test_failure_evidence is None
+        and baseline_red_failing_tests is None
+        and test_failure_triage_bucket is None
+    ):
+        (
+            test_failure_evidence,
+            baseline_red_failing_tests,
+            test_failure_triage_bucket,
+        ) = _resolve_test_failure_evidence(board, config)
+    rows = _reclassify_test_failed(
+        rows,
+        failing_tests_by_key=test_failure_evidence,
+        base_failing_tests_by_repo=baseline_red_failing_tests,
+        triage_bucket_by_key=test_failure_triage_bucket,
+    )
+
     blocked_streaks = {
         repo_name: streak
         for repo_name, streak in baseline_red_streaks().items()
@@ -5539,6 +6021,15 @@ def _collect_rows_with_board(
         from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
 
         def _suppress_if_blocked(row: StuckRow) -> StuckRow:
+            # #4210: "subtract, not mask" — a row `_reclassify_test_failed`
+            # already confirmed has a failure genuinely its own (NOT
+            # explained by the base) must not be withdrawn here just
+            # because its repo also happens to be on a baseline-red
+            # streak right now. Only a row this walk has NOT already
+            # proven branch-specific may still be folded into the
+            # repo-wide baseline-red row below.
+            if row.cause in (CAUSE_TEST_FAILED, CAUSE_TEST_FAILED_AT_CEILING):
+                return row
             parsed = _parse_row_key(row.key)
             if parsed is not None and parsed[0] in blocked_streaks:
                 return replace(row, suppressed=True)
@@ -7040,6 +7531,15 @@ def run_sweep(
     advancing and still escalates to a human at *convergence_limit* —
     gated by *base_sync_fix_ceiling_dispatch*, the same kind of fleet-wide
     kill switch *conflict_fix_ceiling_requeue* is.
+
+    #4210: this call always passes ``resolve_test_failure_evidence=
+    mechanical_causes is None`` to :func:`_collect_rows_with_board` —
+    the plain (unfiltered) call resolves live Test-failure evidence from
+    the board it already builds (:func:`_resolve_test_failure_evidence`)
+    and reclassifies any row it names before the row loop below ever
+    sees it; the tight-cadence, *mechanical_causes*-filtered call never
+    pays for that extra walk, the same gating every other advisory pass
+    documented above already uses.
     """
     board_doctor_cfg = getattr(config, "board_doctor", None)
     rows, board = _collect_rows_with_board(
@@ -7049,6 +7549,12 @@ def run_sweep(
             if mechanical_causes is not None
             else None
         ),
+        # #4210: only the plain (unfiltered) call resolves live Test-failure
+        # evidence — the same `mechanical_causes is None` gate every other
+        # advisory pass below already uses, so the tight-cadence call never
+        # pays for the extra board walk (or, on a ceiling-blocked candidate,
+        # a triage classification) on top of its narrower per-minute budget.
+        resolve_test_failure_evidence=mechanical_causes is None,
     )
     followthrough_rows = [r for r in rows if r.cause == CAUSE_MERGED_PARTIAL]
     # A `branch-merged-guard` row is pulled out of *other_rows* ONLY when
@@ -7254,9 +7760,22 @@ def run_sweep(
     report.config_drift_fix = config_drift_fix_results
     report.base_sync_fix_ceiling_dispatch = base_sync_fix_results
     if followthrough and followthrough_rows:
-        report.followthrough = followthrough_sweep(
-            followthrough_rows, config=config, board=board, dry_run=dry_run,
-        )
+        try:
+            report.followthrough = followthrough_sweep(
+                followthrough_rows, config=config, board=board, dry_run=dry_run,
+            )
+        except Exception:  # noqa: BLE001 — advisory, same posture as the
+            # refile-close/predicted-after-edges passes below (#4215): a
+            # per-row failure inside `run_followthrough_sweep` is already
+            # contained there and never reaches here, but this is the
+            # outer belt for anything upstream of that row loop (reading
+            # the decision log for `already_parked`, building the board
+            # when none was passed, …) — one bad round must still let
+            # every OTHER pass in this function run and the CLI exit 0.
+            _log.warning(
+                "board-doctor: merged-partial follow-through sweep failed "
+                "this round", exc_info=True,
+            )
     if auto_refile and refile_rows:
         report.refile = refile_sweep(
             refile_rows, config=config, board=board, dry_run=dry_run,
@@ -7315,6 +7834,125 @@ def run_sweep(
                 "board-doctor: merged-partial dependent hold sweep failed this round",
                 exc_info=True,
             )
+    return report
+
+
+#: :func:`sweep`'s *counter_namespace* for :func:`run_test_failure_edge_sweep`
+#: — keeps the failure-edge pass's convergence counter separate from both the
+#: plain hourly call's and :data:`MECHANICAL_SWEEP_COUNTER_NAMESPACE`'s, for
+#: the same reason that one is separate: the edge pass fires on a drive-queue
+#: tick's cadence (minutes), so sharing a counter with the hourly sweep would
+#: burn :data:`CONVERGENCE_LIMIT` for these causes far faster than the hourly
+#: call expects.
+TEST_FAILURE_EDGE_COUNTER_NAMESPACE = "test-failure-edge"
+
+#: The only causes :func:`run_test_failure_edge_sweep` ever acts on — exactly
+#: what :func:`_reclassify_test_failed` mints from a failing Test leg's own
+#: evidence. A row the failure-edge walk classifies as anything else is
+#: dropped: this pass exists to answer the Test-failure/ceiling edge, and
+#: every other cause remains the hourly sweep's to decide.
+TEST_FAILURE_EDGE_CAUSES = frozenset({CAUSE_TEST_FAILED, CAUSE_TEST_FAILED_AT_CEILING})
+
+
+def run_test_failure_edge_sweep(
+    *,
+    config,
+    keys: Collection[tuple[str, int]],
+    tier_of: Callable[[str], str] = default_tier_of,
+    auto_dispatchers: Mapping[str, Callable[[StuckRow], bool]] | None = None,
+    alert_dispatcher: Callable[[StuckRow], bool | str] | None = None,
+    dry_run: bool = False,
+    convergence_limit: int = CONVERGENCE_LIMIT,
+    capacity_check: Callable[[StuckRow], bool] | _CapacityCheckUnset | None = (
+        _CAPACITY_CHECK_UNSET
+    ),
+) -> SweepReport:
+    """The failure-EDGE entry point: classify and dispatch for the handful of
+    ``(repo, issue)`` pairs *keys* names, right now, on the tick that
+    produced them — not on the hourly :func:`run_sweep` timer.
+
+    *keys* is the whole scope of this call. A drive-queue tick passes the
+    rows it ITSELF just blocked on the #2972 fix-round ceiling
+    (:func:`coord.drive_queue.ceiling_block_failure_edges`), so a row's
+    branch-specific Test failure reaches the investigate tier minutes after
+    the block instead of up to an hour later. An empty *keys* returns an
+    empty report without reading the board at all, so a tick that blocked
+    nothing pays nothing.
+
+    The walk itself is :func:`_collect_rows_with_board` with
+    ``resolve_test_failure_evidence=True`` — the same resolution
+    :func:`run_sweep`'s plain call uses, so the edge pass and the hourly
+    pass classify a given row identically. Its result is then narrowed
+    twice before :func:`sweep` sees it: to *keys*, and to
+    :data:`TEST_FAILURE_EDGE_CAUSES`. Both narrowings matter — a row this
+    tick did not block is not this call's business, and a row whose cause
+    is anything but the two the failing Test leg's own evidence mints is
+    the hourly sweep's to decide.
+
+    ``clear_absent_rows=False`` and :data:`
+    TEST_FAILURE_EDGE_COUNTER_NAMESPACE` are forced for the same reasons
+    :func:`run_sweep`'s *mechanical_causes* call forces its own: this row
+    set is a deliberate subset, so a row outside it must never be read as
+    "resolved" and have its counter wiped, and this pass's far tighter
+    cadence must not burn the convergence budget the hourly call relies on.
+    That is also why there is no *escalation_resolver* parameter here, the
+    one keyword :func:`run_sweep` takes that this function does not:
+    :func:`sweep` only ever consults it from inside the absent-row cleanup
+    ``clear_absent_rows=False`` switches off, so accepting one would
+    promise a dismissal this call can never make.
+
+    Dispatch policy is entirely *tier_of*/*auto_dispatchers*/
+    *alert_dispatcher*'s — in production `coord.board_doctor_policy`'s, the
+    same callbacks the hourly sweep passes. :data:`CAUSE_TEST_FAILED` and
+    :data:`CAUSE_TEST_FAILED_AT_CEILING` are both registered on the
+    investigate tier there, so an eligible row gets ONE fix-it leg
+    (`_investigate`'s own in-flight check, ceiling check and per-repo
+    opt-in all still apply, unchanged), and a row that is not eligible —
+    a ``substantive`` triage verdict at the ceiling, say — falls through to
+    that function's single alert instead. This function adds no policy of
+    its own.
+    """
+    scope = {tuple(key) for key in keys}
+    if not scope:
+        return SweepReport(
+            sweep_id=f"test-failure-edge-{_utcnow().strftime('%Y%m%dT%H%M%SZ')}",
+            dry_run=dry_run,
+        )
+
+    from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
+
+    rows, _board = _collect_rows_with_board(
+        config=config,
+        trigger="board-doctor-test-failure-edge",
+        resolve_test_failure_evidence=True,
+    )
+    edge_rows = [
+        row
+        for row in rows
+        if row.queue == "drive-queue"
+        and row.cause in TEST_FAILURE_EDGE_CAUSES
+        and _parse_row_key(row.key) in scope
+    ]
+    board_doctor_cfg = getattr(config, "board_doctor", None)
+    report = sweep(
+        edge_rows,
+        tier_of=tier_of,
+        auto_dispatchers=auto_dispatchers,
+        alert_dispatcher=alert_dispatcher,
+        dry_run=dry_run,
+        convergence_limit=convergence_limit,
+        capacity_check=(
+            default_investigate_capacity(config)
+            if capacity_check is _CAPACITY_CHECK_UNSET
+            else capacity_check
+        ),
+        clear_absent_rows=False,
+        log_retention_days=getattr(board_doctor_cfg, "log_retention_days", None),
+        backoff_initial_hours=getattr(board_doctor_cfg, "backoff_initial_hours", None),
+        backoff_cap_hours=getattr(board_doctor_cfg, "backoff_cap_hours", None),
+        outcome_grace_hours=getattr(board_doctor_cfg, "outcome_grace_hours", None),
+        counter_namespace=TEST_FAILURE_EDGE_COUNTER_NAMESPACE,
+    )
     return report
 
 

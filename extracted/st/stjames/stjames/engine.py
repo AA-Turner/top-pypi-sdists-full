@@ -14,6 +14,7 @@ class Engine(LowercaseStrEnum):
     OPENFF = "openff"
     OMOL25 = "omol25"
     ORB = "orb"
+    PHOENIX = "phoenix"
     PSI4 = "psi4"
     PYSCF = "pyscf"
     QUANTUM_ESPRESSO = "quantum_espresso"

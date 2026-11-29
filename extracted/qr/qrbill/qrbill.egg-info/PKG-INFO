@@ -1,14 +1,14 @@
 Metadata-Version: 2.4
 Name: qrbill
-Version: 1.2.0
+Version: 1.3.0
 Summary: A library to generate Swiss QR-bill payment slips.
 Author-email: Claude Paroz <claude@2xlibre.net>
 License-Expression: MIT
-Project-URL: Homepage, https://github.com/claudep/swiss-qr-bill/
-Project-URL: Changelog, https://github.com/claudep/swiss-qr-bill/CHANGELOG.rst
+Project-URL: Homepage, https://codeberg.org/claudep/swiss-qr-bill/
+Project-URL: Changelog, https://codeberg.org/claudep/swiss-qr-bill/src/branch/master/CHANGELOG.rst
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Programming Language :: Python :: 3
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Description-Content-Type: text/x-rst
 License-File: LICENSE.TXT
 Requires-Dist: iso3166
@@ -16,10 +16,6 @@ Requires-Dist: python-stdnum>=1.13
 Requires-Dist: qrcode
 Requires-Dist: svgwrite
 Dynamic: license-file
-
-.. image:: https://github.com/claudep/swiss-qr-bill/actions/workflows/test.yml/badge.svg
-   :alt: CI
-   :target: https://github.com/claudep/swiss-qr-bill/actions/workflows/test.yml
 
 .. image:: https://img.shields.io/pypi/v/qrbill.svg
    :target: https://pypi.python.org/pypi/qrbill/

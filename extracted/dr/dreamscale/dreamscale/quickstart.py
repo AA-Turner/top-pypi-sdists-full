@@ -17,18 +17,18 @@ from dreamscale.config import (
     API_KEY_ENV,
     Config,
     config_path,
+    dashboard_url,
     dreamscale_home,
     load_config,
     save_config,
     saved_api_key,
 )
-from dreamscale.constants import API_KEY_PREFIXES, DEFAULT_CONTROL_PLANE_URL
+from dreamscale.constants import API_KEY_PREFIXES
 from dreamscale.control import ControlPlaneClient
 from dreamscale.hardware.cameras import RigCameraProber, save_preview
 from dreamscale.hardware.ports import list_candidate_ports
 from dreamscale.hardware.rig_file import rig_file_path
 
-DEFAULT_FRONTEND_URL = "https://app.dreamscalelabs.com"
 LOGIN_START_ATTEMPTS = 3
 LOGIN_START_BACKOFF_S = (0.5, 1.0)
 LOGIN_POLL_CONSECUTIVE_FAILURE_LIMIT = 3
@@ -46,7 +46,7 @@ class BrowserAuthStart:
 class BrowserAuthClient:
     def __init__(
         self,
-        base_url: str = DEFAULT_FRONTEND_URL,
+        base_url: str,
         *,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -128,6 +128,16 @@ def _browser_auth_error_detail(phase: str, exc: httpx.HTTPError) -> str:
     return detail
 
 
+def _login_dashboard() -> str:
+    """The dashboard whose login service signs this machine in: the configured control
+    plane's, since a key one environment's dashboard makes works on no other."""
+    control_plane_url = load_config().control_plane_url
+    dashboard = dashboard_url("", control_plane_url)
+    if dashboard is None:
+        raise errors.catalog("cli_login_unavailable", control_plane_url=control_plane_url)
+    return dashboard
+
+
 def _browser_auth_protocol_error(phase: str) -> errors.DreamscaleError:
     return errors.catalog(
         "cli_login_protocol_failed",
@@ -157,7 +167,7 @@ def run_login(
         )
 
     previous_api_key = saved_api_key()
-    auth_client = auth_client_factory()
+    auth_client = auth_client_factory(_login_dashboard())
     try:
         for attempt in range(LOGIN_START_ATTEMPTS):
             try:
@@ -237,11 +247,11 @@ def _save_verified_login_key(
 ) -> Config:
     key = _validate_api_key(key)
     existing = load_config()
-    _run(_verify_key(client_factory, DEFAULT_CONTROL_PLANE_URL, key))
+    _run(_verify_key(client_factory, existing.control_plane_url, key))
     print_fn("✓ key verified")
     config = Config(
         api_key=key,
-        control_plane_url=DEFAULT_CONTROL_PLANE_URL,
+        control_plane_url=existing.control_plane_url,
         preferred_region=existing.preferred_region or "nearest",
         robot_port=existing.robot_port,
         calibration_path=existing.calibration_path,
@@ -252,7 +262,8 @@ def _save_verified_login_key(
     )
     saved_path = save_config(config, save_api_key=True)
     print_fn(f"✓ saved login to {saved_path}")
-    _print_nearest_region(print_fn=print_fn, client_factory=client_factory, key=key)
+    _print_nearest_region(print_fn=print_fn, client_factory=client_factory,
+                          control_plane_url=config.control_plane_url, key=key)
     if existing.api_key_source == API_KEY_ENV and existing.api_key != key:
         print_fn(
             f"Note: {API_KEY_ENV} is set in this shell and takes precedence over this login; "
@@ -266,6 +277,7 @@ def _print_nearest_region(
     *,
     print_fn: Callable[[str], None],
     client_factory: Callable[..., Any],
+    control_plane_url: str,
     key: str,
 ) -> None:
     """Says which region is nearest this machine, from the region record's probes (a second or
@@ -275,7 +287,7 @@ def _print_nearest_region(
     from dreamscale.region_choice import nearest_region
 
     def call(method: str, **kwargs: Any) -> Any:
-        return _run(_client_call(client_factory, DEFAULT_CONTROL_PLANE_URL, key, method, **kwargs))
+        return _run(_client_call(client_factory, control_plane_url, key, method, **kwargs))
 
     try:
         live = {
@@ -307,10 +319,16 @@ def run_logout(
 ) -> None:
     """`dreamscale auth logout`: revoke this machine's login key and forget it."""
     key = saved_api_key()
+    dashboard = dashboard_url("")
     if key is None:
         print_fn("No login is saved on this machine.")
+    elif dashboard is None:
+        # Only a dashboard's login service makes a CLI key, so a key saved for a control plane
+        # without one is a key the user made, with nothing here to revoke it.
+        save_config(replace(load_config(), api_key=None))
+        print_fn("✓ signed out; the saved API key still works")
     else:
-        auth_client = auth_client_factory()
+        auth_client = auth_client_factory(dashboard)
         try:
             # Revoked before it is forgotten: a CLI key appears on no page to revoke later.
             status = auth_client.logout(key)
@@ -326,7 +344,7 @@ def run_logout(
         if status == "not_cli_login":
             print_fn(
                 f"✓ signed out; the saved API key still works — revoke it at "
-                f"{DEFAULT_FRONTEND_URL}/dashboard/keys if you no longer need it"
+                f"{dashboard}/dashboard/keys if you no longer need it"
             )
         else:
             print_fn("✓ signed out")
@@ -343,7 +361,7 @@ def run_whoami(
     config = load_config()
     if not config.api_key:
         raise errors.catalog("not_configured")
-    auth_client = auth_client_factory()
+    auth_client = auth_client_factory(_login_dashboard())
     try:
         identity = auth_client.whoami(config.api_key)
     except httpx.HTTPError as exc:

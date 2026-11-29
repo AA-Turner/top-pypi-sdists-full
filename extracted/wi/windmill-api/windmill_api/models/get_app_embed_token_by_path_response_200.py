@@ -17,8 +17,9 @@ class GetAppEmbedTokenByPathResponse200:
         raw_app (bool): Raw apps render single-iframe and skip the opaque-viewer indirection and the embed token
             entirely. A sandboxed one may still carry a token here: the viewer-scoped frontend SDK token, which is a
             different credential from the low-code embed token.
-        sandbox (bool): Publisher opted this app into sandbox isolation. When false the viewer runs the app same-origin
-            with its full session.
+        sandbox (bool): Whether the viewer must render the app isolated, because the publisher opted in or because the
+            viewer is not a member of the app's workspace. When false the viewer runs the app same-origin with its full
+            session.
         token (Union[Unset, None, str]): Scoped token for the app. For sandboxed low-code apps this is the embed token
             handed to the opaque iframe. For a raw app it is the viewer-scoped frontend SDK token, returned only when the
             app is sandboxed, its policy declares frontend_sdk_scopes, and the request carries sdk_consent=true. Absent for

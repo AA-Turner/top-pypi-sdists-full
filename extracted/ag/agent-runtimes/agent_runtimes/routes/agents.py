@@ -38,6 +38,7 @@ from ..capabilities import (
     build_capabilities_from_agent_spec,
     build_default_choice_guardrails,
     build_usage_limits_from_agent_spec,
+    model_settings_from,
 )
 from ..events import create_event
 from ..guardrails.credentials import release
@@ -3050,6 +3051,19 @@ async def create_agent(
                 agent_kwargs["capabilities"] = capabilities
             if usage_limits is not None:
                 agent_kwargs["usage_limits"] = usage_limits
+            # Its spec's max_tokens and temperature, else the model's own output capacity: a provider's
+            # default cut a long-thinking answer before it began (29 November 2026).
+            model_settings = model_settings_from(
+                _spec_value("modelConfig", "model_config", "modelConfiguration", "model_configuration")
+                or (
+                    getattr(get_library_agent_spec(request.agent_spec_id), "model_configuration", None)
+                    if request.agent_spec_id
+                    else None
+                ),
+                request.model,
+            )
+            if model_settings:
+                agent_kwargs["model_settings"] = model_settings
             approval_tool_ids = []
             if _catalogue_tools_deferred(tool_approvals_disabled, running_app):
                 approval_tool_ids = tools_requiring_approval_ids(tool_ids)
@@ -4077,7 +4091,7 @@ async def delete_agent(
         runtimes_base_url = (
             os.environ.get("DATALAYER_RUNTIMES_URL")
             or os.environ.get("RUNTIMES_URL")
-            or "https://r1.datalayer.run"
+            or "https://run1.datalayer.run"
         )
         # The runtime's uid, which the Operator sets on the pod: what the
         # platform knows this runtime by. The pod's own name is not it.
@@ -5350,7 +5364,7 @@ def _emit_agent_assigned_event(
     base_url = (
         os.environ.get("DATALAYER_AI_AGENTS_URL")
         or os.environ.get("AI_AGENTS_URL")
-        or "https://r1.datalayer.run"
+        or "https://run1.datalayer.run"
     )
     assigned_at = datetime.now(timezone.utc).isoformat()
     try:
@@ -6567,12 +6581,12 @@ async def trigger_run(
     events_base_url = (
         os.environ.get("DATALAYER_AI_AGENTS_URL")
         or os.environ.get("AI_AGENTS_URL")
-        or "https://r1.datalayer.run"
+        or "https://run1.datalayer.run"
     )
     runtimes_base_url = (
         os.environ.get("DATALAYER_RUNTIMES_URL")
         or os.environ.get("RUNTIMES_URL")
-        or "https://r1.datalayer.run"
+        or "https://run1.datalayer.run"
     )
     runtime_id = os.environ.get("DATALAYER_RUNTIME_ID")
 

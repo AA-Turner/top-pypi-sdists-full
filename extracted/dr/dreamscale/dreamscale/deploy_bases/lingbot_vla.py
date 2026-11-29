@@ -11,7 +11,7 @@ from typing import Any
 
 from dreamscale_core import lingbot_vla_deploy as C
 
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, Session, cli, cmd
 from dreamscale.deploy_bases._preset import PresetUnits
 
 NAME = "lingbot-vla-deployments"
@@ -116,8 +116,8 @@ class LingbotUnits(PresetUnits):
         parts = [self.title or self.label, self.robot_name(spec),
                  f"{spec.get('executed_actions') or horizon} of {horizon} actions at "
                  f"{cmd._hz(spec.get('action_hz'))} Hz"]
-        if checkpoint.get("rtc_method") and checkpoint.get("status") != "building":
-            parts.append(f"RTC {cmd.prefix_rtc(checkpoint)}")
+        if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
+            parts.append(f"RTC {rtc}")
         return " · ".join(parts)
 
     def create(self, *, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
@@ -199,6 +199,6 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="lingbot_vla", name=NAME, label="LingBot-VLA 2.0", cli=CLI,
-    aliases=("lingbot-vla",), listed_as="lingbot-vla", runner=runner, exported=EXPORTED,
-    robots=("xarm7",), **UNITS.hooks(),
+    aliases=("lingbot-vla",), listed_as="lingbot-vla",
+    session=Session(exported=EXPORTED, runner=runner, robots=("xarm7",)), **UNITS.sections(),
 )

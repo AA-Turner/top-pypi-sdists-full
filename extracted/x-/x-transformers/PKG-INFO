@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: x-transformers
-Version: 2.32.5
+Version: 2.33.0
 Summary: X-Transformers
 Project-URL: Homepage, https://pypi.org/project/x-transformers/
 Project-URL: Repository, https://codeberg.org/lucidrains/x-transformers
@@ -2984,6 +2984,18 @@ ids_out, num_out, is_number_mask = model.generate(start_ids, start_nums, 17)
     archivePrefix = {arXiv},
     primaryClass  = {cs.CL},
     url           = {https://arxiv.org/abs/2611.21608}
+}
+```
+
+```bibtex
+@misc{luo2026multiheadattentionresiduals,
+    title         = {Multi-Head Attention Residuals},
+    author        = {Cheng Luo and Zefan Cai and Junjie Hu},
+    year          = {2026},
+    eprint        = {2607.27230},
+    archivePrefix = {arXiv},
+    primaryClass  = {cs.AI},
+    url           = {https://arxiv.org/abs/2607.27230}
 }
 ```
 

@@ -61,7 +61,7 @@ pub(crate) async fn subscribe(
     operation_id = "subscribeChanges",
     params(("location_id" = Uuid, Path), ("target" = String, Path)),
     responses((status = 200, body = ChangeNotice, content_type = "text/event-stream",
-        description = "changed events: all, runs, ticks, snapshot:<location>, node_status:<target>. Refetch REST on all/reconnect; no durable cursor. node_status carries version, previous_version and the changed states (empty when none changed), or full: refetch node states when full is set or previous_version is not the version held."),
+        description = "changed events: all, runs, run:<id>, ticks, snapshot:<location>, node_status:<target>. runs: a run was queued, started, ended or otherwise changed state; run:<id>: anything about that one run changed, its nodes and output included; a group run's members each have their own. Refetch REST on all/reconnect; no durable cursor. node_status carries version, previous_version and the changed states (empty when none changed), or full: refetch node states when full is set or previous_version is not the version held."),
         (status = 401, description = "Session rejected or person disabled"),
         (status = 403, description = "View does not cover every node of this target")),
     security(("session" = []), ("cliSession" = [])))]
@@ -74,7 +74,7 @@ pub(crate) async fn subscribe_person(
     ),
     (Path((location_id, target)), headers): (Path<(Uuid, String)>, HeaderMap),
 ) -> Result<Response, ApiError> {
-    let transaction = begin(&store, TransactionMode::Write).await?;
+    let transaction = begin(&store, TransactionMode::Read).await?;
     let (transaction, _) = authorize_listing(
         transaction,
         (&context, principal_id),
@@ -218,9 +218,6 @@ async fn next_event(
                     continue;
                 }
                 let person = matches!(state.subscriber, ChangeSubscriber::Person { .. });
-                if person && matches!(topic, ChangeTopic::Run(_)) {
-                    continue;
-                }
                 if !person
                     && matches!(
                         topic,

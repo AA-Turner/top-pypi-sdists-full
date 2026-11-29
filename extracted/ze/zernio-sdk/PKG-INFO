@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: zernio-sdk
-Version: 1.4.2147
+Version: 1.4.2159
 Summary: The official Python library for the Zernio API
 Project-URL: Homepage, https://zernio.com
 Project-URL: Documentation, https://docs.zernio.com
@@ -518,6 +518,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 | `connect.connect_impact_credentials()` | Connect an Impact program |
 | `connect.connect_klaviyo_credentials()` | Connect a Klaviyo account |
 | `connect.connect_line_credentials()` | Connect LINE Official Account |
+| `connect.connect_mailchimp_credentials()` | Connect a Mailchimp account |
 | `connect.connect_open_ai_ads_credentials()` | Connect an OpenAI Ads account |
 | `connect.connect_outbrain_ads_credentials()` | Connect an Outbrain marketer |
 | `connect.connect_shopify_with_token()` | Connect a Shopify store with a custom-app Admin token |
@@ -562,6 +563,7 @@ Both `from zernio import ...` and `from late import ...` work identically. The `
 ### Account Settings
 | Method | Description |
 |--------|-------------|
+| `account_settings.list_facebook_albums()` | List a Facebook Page's photo albums |
 | `account_settings.list_facebook_blocked_users()` | List the people blocked on a Facebook Page |
 | `account_settings.get_facebook_page_info()` | Get a Facebook Page's public info |
 | `account_settings.get_instagram_ice_breakers()` | Get IG ice breakers |

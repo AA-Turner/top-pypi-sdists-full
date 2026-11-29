@@ -12,15 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
 from abc import ABC, abstractmethod
-from re import compile
-from typing import List
 
 from robot.libraries.BuiltIn import BuiltIn  # type: ignore
 from robot.utils import DotDict  # type: ignore
+from robot.variables import search_variable  # type: ignore
 
 from .ReaderConfig import ReaderConfig, TestCaseData
-from .search import search_variable
 
 built_in = BuiltIn()
 
@@ -45,22 +44,22 @@ class AbstractReaderClass(ABC):
             setattr(self, key, value)
 
         self.test_case_column_id = None
-        self.arguments_column_ids: List = []
+        self.arguments_column_ids: list = []
         self.tags_column_id = None
         self.documentation_column_id = None
-        self.header: List = []
-        self.data_table: List[TestCaseData] = []
+        self.header: list = []
+        self.data_table: list[TestCaseData] = []
 
         self.TESTCASE_TABLE_NAME = ReaderConfig.TEST_CASE_TABLE_NAME
-        self.TEST_CASE_TABLE_PATTERN = compile(r"(?i)^(\*+\s*test ?cases?[\s*].*)")
-        self.TASK_TABLE_PATTERN = compile(r"(?i)^(\*+\s*tasks?[\s*].*)")
-        self.VARIABLE_PATTERN = compile(r"([$@&e]\{)(.*?)(\})")
-        self.TAGS_PATTERN = compile(r"(?i)(\[)(tags)(\])")
-        self.DOCUMENTATION_PATTERN = compile(r"(?i)(\[)(documentation)(\])")
-        self.LIT_EVAL_PATTERN = compile(r"e\{(.+)\}")
+        self.TEST_CASE_TABLE_PATTERN = re.compile(r"(?i)^(\*+\s*test ?cases?[\s*].*)")
+        self.TASK_TABLE_PATTERN = re.compile(r"(?i)^(\*+\s*tasks?[\s*].*)")
+        self.VARIABLE_PATTERN = re.compile(r"([$@&e]\{)(.*?)(\})")
+        self.TAGS_PATTERN = re.compile(r"(?i)(\[)(tags)(\])")
+        self.DOCUMENTATION_PATTERN = re.compile(r"(?i)(\[)(documentation)(\])")
+        self.LIT_EVAL_PATTERN = re.compile(r"e\{(.+)\}")
 
     @abstractmethod
-    def get_data_from_source(self) -> List[TestCaseData]:
+    def get_data_from_source(self) -> list[TestCaseData]:
         """This method must be implemented and return self.data_table ( a List[TestCaseData] )."""
 
     def _is_test_case_header(self, header_string: str):
@@ -103,23 +102,26 @@ class AbstractReaderClass(ABC):
                 variable_value = built_in.replace_variables(variable_value)
                 variable_value = built_in.evaluate(variable_value)
             variable_match = search_variable(variable_string)
-            if variable_match.is_variable:
+            if variable_match.is_variable():
                 arguments.update(
                     self._get_arguments_entry(variable_match, variable_value, arguments)
                 )
         tags = (
-            [t.strip() for t in row[self.tags_column_id].split(",")]
-            if self.tags_column_id
+            # an empty cell is no tag (else DefaultTags would treat the row as tagged)
+            [t.strip() for t in row[self.tags_column_id].split(",") if t.strip()]
+            if self.tags_column_id is not None
             else None
         )
-        documentation = row[self.documentation_column_id] if self.documentation_column_id else None
+        documentation = (
+            row[self.documentation_column_id] if self.documentation_column_id is not None else None
+        )
 
         self.data_table.append(TestCaseData(test_case_name, arguments, tags, documentation))
 
     def _get_arguments_entry(self, variable_match, variable_value, arguments):
         base = variable_match.base
         items = variable_match.items
-        if variable_match.is_list_variable:
+        if variable_match.is_list_variable():
             if not variable_value:
                 variable_value = []
             else:
@@ -127,10 +129,9 @@ class AbstractReaderClass(ABC):
                     built_in.replace_variables(var)
                     for var in (str(variable_value).split(self.list_separator))
                 ]
-        elif variable_match.is_dict_variable:
-            variable_value = built_in.create_dictionary(
-                *(str(variable_value).split(self.list_separator))
-            )
+        elif variable_match.is_dict_variable():
+            dict_items = str(variable_value).split(self.list_separator) if variable_value else []
+            variable_value = built_in.create_dictionary(*dict_items)
         if "." in base:  # is dot notated advanced variable dictionary ${dict.key.subkey}
             base, *items = base.split(".")
             variable_value = self._update_argument_dict(arguments, base, items, variable_value)

@@ -128,7 +128,7 @@ def open_dataset(root: str | Path, mapping: dict | None = None) -> LocalDataset:
     if unsupported is not None:
         raise _invalid(
             f"{unsupported} has a name an upload can't carry",
-            "rename it with letters, digits and ._-+=@,() only, or push the dataset to "
+            "rename it with letters, digits, spaces and ._-+=@,() only, or push the dataset to "
             "Hugging Face and train from hf://owner/name",
             where,
         )

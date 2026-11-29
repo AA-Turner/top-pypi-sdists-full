@@ -37,7 +37,7 @@ from probe.foundation.safe_warn import safe_warn
 from probe.sdk.run import trainer_facts
 
 from . import _checkpoints
-from ._commands import TrainerCommands, apply_resume_overrides, get_save_result
+from ._commands import OptimizerLrSetter, TrainerCommands, apply_resume_overrides, get_save_result
 from .lightning import COMMANDED_OWNER, ProbeLogger
 
 #: Where a checkpoint asked for is saved, under the trainer's root.
@@ -131,7 +131,8 @@ def _apply_stop(commands: TrainerCommands, run: Any, command: dict, trainer: Any
 
 def _apply_config(commands: TrainerCommands, run: Any, command: dict, trainer: Any) -> None:
     schedulers = [config.scheduler for config in getattr(trainer, "lr_scheduler_configs", None) or []]
-    commands.apply_config(run, command, getattr(trainer, "optimizers", None) or [], schedulers)
+    setter = OptimizerLrSetter(getattr(trainer, "optimizers", None) or [], schedulers)
+    commands.apply_config(run, command, setter)
 
 
 def _run_declared(commands: TrainerCommands, run: Any, command: dict, trainer: Any) -> None:

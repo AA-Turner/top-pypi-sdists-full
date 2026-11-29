@@ -3383,6 +3383,7 @@ class RepositoriesApi:
     ) -> ScanNowHistoryPage:
         """Get repository scan history
 
+        Requires trigger:scan_now, Scan now enabled for the tenant, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. Request status, including completed results, remains available without Scan Log access.
 
         :param repository_id: (required)
         :type repository_id: str
@@ -3484,6 +3485,7 @@ class RepositoriesApi:
     ) -> ApiResponse[ScanNowHistoryPage]:
         """Get repository scan history
 
+        Requires trigger:scan_now, Scan now enabled for the tenant, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. Request status, including completed results, remains available without Scan Log access.
 
         :param repository_id: (required)
         :type repository_id: str
@@ -3585,6 +3587,7 @@ class RepositoriesApi:
     ) -> RESTResponseType:
         """Get repository scan history
 
+        Requires trigger:scan_now, Scan now enabled for the tenant, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. Request status, including completed results, remains available without Scan Log access.
 
         :param repository_id: (required)
         :type repository_id: str

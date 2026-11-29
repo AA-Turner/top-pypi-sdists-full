@@ -149,7 +149,7 @@ def test_servers_go_to_the_runtime_and_skills_also_to_the_kernel() -> None:
 def test_the_library_s_crop_monitoring_declares_its_servers_and_skills() -> None:
     from agent_runtimes.routes.agents import get_library_agent_spec
 
-    spec = get_library_agent_spec("worker-crop-monitoring")
+    spec = get_library_agent_spec("crop-monitoring")
     declared = declared_secrets(spec, resolve_agent=get_library_agent_spec)
     # earthdata's bearer and tavily's key. The crawl skill asks no key (agentspecs,
     # 25 November 2026): Tavily's is its MCP server's, sent from this process, and
@@ -238,7 +238,7 @@ def test_on_datalayer_no_harness_declares_a_key(monkeypatch) -> None:
     # On Datalayer, a harness's model calls go through ai-inference, to Bedrock
     # or Alibaba, or it is not offered: the runtime is never given a key.
     monkeypatch.setenv("AGENT_RUNTIMES_INFERENCE_PROVIDER_OVERRIDE", "datalayer")
-    monkeypatch.setenv("DATALAYER_AI_INFERENCE_URL", "https://r1.example")
+    monkeypatch.setenv("DATALAYER_AI_INFERENCE_URL", "https://run1.example")
     for harness, key in (
         ("claude-code", "ANTHROPIC_API_KEY"),
         ("opencode", "ANTHROPIC_API_KEY"),

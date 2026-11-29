@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -423,117 +422,7 @@ class TraceEvent(TraceModel):
         return value
 
 
-class CaseExpectation(TraceModel):
-    model_config = ConfigDict(extra="forbid")
-    description: Annotated[StrictStr, Field(min_length=1, max_length=10000)]
-    basis: Literal["human", "policy", "code", "inferred"] = None
-    reference: Annotated[StrictStr, Field(min_length=1, max_length=2000)] = None
-
-    @field_validator("description", "reference", mode="before")
-    @classmethod
-    def trim(cls, value: Any) -> Any:
-        return value.strip() if isinstance(value, str) else value
-
-
-class CaseContext(TraceModel):
-    case_id: Annotated[StrictStr, Field(min_length=1, max_length=512)]
-    expectation: CaseExpectation = None
-
-    @field_validator("case_id")
-    @classmethod
-    def unpadded_id(cls, value: str) -> str:
-        if value != value.strip():
-            raise ValueError("Case id cannot have surrounding whitespace")
-        return value
-
-
 class Trace(TraceModel):
     origin: Literal["production", "dataset", "simulation", "replay"]
     event: TraceEvent
     entries: list[RichEntry]
-    case_context: CaseContext = None
-
-
-def _nanoseconds(value: Any) -> str:
-    if (
-        not isinstance(value, str)
-        or re.fullmatch(r"[0-9]{1,20}", value) is None
-        or int(value) > 2**64 - 1
-    ):
-        raise ValueError("Nanoseconds must be a UInt64 decimal string")
-    return value
-
-
-Nanoseconds = Annotated[str, BeforeValidator(_nanoseconds)]
-
-
-class SnapshotSpan(TraceModel):
-    model_config = ConfigDict(alias_generator=None, extra="forbid")
-    org_public_id: StrictStr
-    project_id: Annotated[StrictStr, Field(min_length=1)]
-    user_id: StrictStr
-    convo_id: StrictStr
-    event_id: Annotated[StrictStr, Field(min_length=1)]
-    custom_event_id: StrictStr
-    trace_id: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{32}$")]
-    span_id: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{16}$")]
-    parent_span_id: Annotated[StrictStr, Field(pattern=r"^([0-9a-f]{16})?$")]
-    span_type: Literal[
-        "INTERNAL", "LLM_GENERATION", "LLM_GENERATION_STREAM", "TOOL_CALL"
-    ]
-    span_name: StrictStr
-    status: Literal["UNSET", "OK", "ERROR"]
-    input_payload: StrictStr
-    output_payload: StrictStr
-    start_unix_ns: Nanoseconds
-    end_unix_ns: Nanoseconds
-    duration_ns: Nanoseconds
-    timestamp: Annotated[StrictStr, Field(min_length=1)]
-    end_timestamp: Annotated[StrictStr, Field(min_length=1)]
-    inserted_at: Annotated[StrictStr, Field(min_length=1)] = Field(alias="_inserted_at")
-    input_tokens: StrictFloat
-    output_tokens: StrictFloat
-    model: StrictStr
-    provider: StrictStr
-    attributes_string: dict[str, StrictStr]
-    attributes_num: dict[str, StrictFloat]
-
-    @field_validator("org_public_id")
-    @classmethod
-    def uuid_string(cls, value: str) -> str:
-        if not re.fullmatch(
-            r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", value
-        ):
-            raise ValueError("Expected a hyphenated UUID")
-        return value
-
-
-class Snapshot(TraceModel):
-    model_config = ConfigDict(extra="forbid")
-    event: TraceEvent
-    spans: Annotated[list[SnapshotSpan], Field(min_length=1, max_length=500)]
-
-    @model_validator(mode="after")
-    def identities_and_times(self) -> Snapshot:
-        ids = {span.span_id for span in self.spans}
-        if (
-            len(ids) != len(self.spans)
-            or len({span.trace_id for span in self.spans}) != 1
-        ):
-            raise ValueError("Snapshot needs unique spans from one trace")
-        parents = {span.span_id: span.parent_span_id for span in self.spans}
-        for span in self.spans:
-            if span.event_id != self.event.database_id:
-                raise ValueError("Span event identity does not match captured event")
-            if int(span.start_unix_ns) == 0 or int(span.end_unix_ns) < int(
-                span.start_unix_ns
-            ):
-                raise ValueError("Captured span must end at or after its nonzero start")
-            seen = set()
-            current = span.span_id
-            while current:
-                if current in seen:
-                    raise ValueError("Captured span parents cannot contain a cycle")
-                seen.add(current)
-                current = parents.get(current, "")
-        return self

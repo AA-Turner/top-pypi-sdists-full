@@ -15,7 +15,7 @@ server captures its layouts), within 300 s.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 
 from dreamscale_core.isaac05_deploy import (
     CONTEXT_FRAMES,
@@ -26,6 +26,7 @@ from dreamscale_core.isaac05_deploy import (
     MAX_MODEL_HORIZON,
     MAX_PACKAGE_RTC_DELAY,
     MAX_STATE_DIM,
+    PACKAGE_LAYOUT,
     PRESET_FIELDS,
     PRESETS,
     TRAINED_RTC_CONTRACT,
@@ -68,6 +69,8 @@ class Isaac05SessionDeployment:
     gripper_indices: tuple[int, ...] = ()
     # The bundle's layout (a Perceptron package renders some presets under its own camera names).
     bundle_layout: str | None = None
+    # Non-comparing so recorded T1.2 golden deployment snapshots stay byte-identical.
+    image_fit: str = field(default="stretch", compare=False)
 
     @property
     def camera_keys(self) -> tuple[str, ...]:
@@ -117,6 +120,7 @@ class Isaac05SessionDeployment:
                 gripper_unit=data.get("gripper_unit"),
                 gripper_indices=tuple(data.get("gripper_indices") or ()),
                 bundle_layout=data.get("layout"),
+                image_fit=data.get("image_fit", "stretch"),
             )
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError("incomplete Isaac 0.5 deployment contract") from error
@@ -144,6 +148,12 @@ class Isaac05SessionDeployment:
             or result.frame not in ("none", "so101_model_frame_v1")
             or type(result.trained_rtc_max_delay) is not int
             or not 0 <= result.trained_rtc_max_delay <= MAX_PACKAGE_RTC_DELAY
+            or result.image_fit not in ("stretch", "letterbox", "native")
+            or (
+                (result.image_fit != "stretch"
+                 or any(c.image_hw is not None for c in result.cameras))
+                and (result.preset != "custom" or result.bundle_layout == PACKAGE_LAYOUT)
+            )
         ):
             raise ValueError("invalid Isaac 0.5 deployment shape or action contract")
         if result.preset in PRESET_FIELDS and (
@@ -219,7 +229,7 @@ def runtime_contract(resolved, deployment):
 
 
 def catalog_runtime_contract(resolved, deployment):
-    """The isaac-0.5-yam catalog model's contract: its deployment's, run in sync by default
-    (each chunk to its end, as Perceptron's own loop runs it); ``--mode async`` replans with
-    the deployment's training-time RTC."""
-    return replace(runtime_contract(resolved, deployment), default_mode="sync")
+    """An Isaac 0.5 catalog model's contract: identical to its deployment's, running in async
+    mode by default (replanning with training-time RTC; ``--mode sync`` runs each chunk to
+    its end)."""
+    return runtime_contract(resolved, deployment)

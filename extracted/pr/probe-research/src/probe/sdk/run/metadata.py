@@ -132,6 +132,15 @@ class MetadataMixin:
         return data
 
     # -- pinned metrics (T32) --------------------------------------------------
+    def set_chart(self, key: str, *, title: str) -> None:
+        """Name this run's chart. An offline run queues the title for ``probe sync``."""
+        from ..client import normalize_chart_title
+
+        self._client.write(
+            "PUT", path_for(WriteOp.CHART_TITLE, self.id), {"metric_key": key, "title": normalize_chart_title(title)},
+            blocking=False,
+        )
+
     def _send_key_metrics(self, key_metrics: list[dict[str, str]], *, run_type: str | None) -> None:
         """Pin this run type's key metrics (``to_key_metrics``'s pairs) for the project, once. Only when the type is
         declared (``run_type``, else this run's row reading ``sft`` or ``rl``): an undeclared run reads Other, whose

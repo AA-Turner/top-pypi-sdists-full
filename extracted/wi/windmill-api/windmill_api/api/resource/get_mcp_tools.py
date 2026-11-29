@@ -16,7 +16,7 @@ def _get_kwargs(
     pass
 
     return {
-        "method": "get",
+        "method": "post",
         "url": "/w/{workspace}/resources/mcp_tools/{path}".format(
             workspace=workspace,
             path=path,

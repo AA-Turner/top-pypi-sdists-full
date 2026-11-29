@@ -2,6 +2,7 @@
 
 use pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyResult};
 use pyo3::types::{PyDict, PyDictMethods};
+use sqlbuild_discovery::constants::LOAD_DEPENDS_ON_KEY;
 use sqlbuild_load::loads::models::{FilledSource, LoadCheck, LoadDeclaration};
 use sqlbuild_load::warehouses::main::load_warehouse::load_warehouse;
 use sqlbuild_python_base::records::main::fields::field::field as native_field;
@@ -47,7 +48,7 @@ pub(crate) fn declaration(
     let mut settings = toml::Table::new();
     for (key, value) in native_field(load, "settings")?.cast::<PyDict>()?.iter() {
         let key: String = key.str()?.to_string();
-        if key == LOAD_NAME_KEY {
+        if key == LOAD_NAME_KEY || key == LOAD_DEPENDS_ON_KEY {
             continue;
         }
         if let Some(value) = toml_value(&value)? {
@@ -71,13 +72,17 @@ pub(crate) fn declaration(
                 columns.push((native_field(&column, "name")?.extract()?, kind));
             }
         }
+        let name: String = native_field(&entry, "name")?.extract()?;
+        let table: Option<String> = native_field(&entry, "table")?.extract()?;
         sources.push(FilledSource {
-            name: native_field(&entry, "name")?.extract()?,
+            table: table.unwrap_or_else(|| name.clone()),
+            name,
             columns,
             on_schema_change: native_field(&entry, "on_schema_change")?.extract()?,
         });
     }
     Ok(LoadDeclaration {
+        depends_on: native_field(load, "depends_on")?.extract()?,
         name,
         settings,
         sources,

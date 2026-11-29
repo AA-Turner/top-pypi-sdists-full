@@ -2,13 +2,20 @@ import datetime
 import re
 import warnings
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from wfdb.io import _signal, util
-from wfdb.io.header import HeaderSyntaxError, rx_record, rx_segment, rx_signal
+from wfdb.io.header import (
+    HeaderSyntaxError,
+    parse_header_content,
+    rx_record,
+    rx_segment,
+    rx_signal,
+)
 
 """
 Notes
@@ -129,6 +136,67 @@ SEGMENT_SPECS = pd.DataFrame(
 
 # Specifications of all WFDB header fields, except for comments
 FIELD_SPECS = pd.concat((RECORD_SPECS, SIGNAL_SPECS, SEGMENT_SPECS))
+
+
+@dataclass(frozen=True)
+class _ParsedSignalLine:
+    """Fields from one signal line in a single-segment header."""
+
+    file_name: str | None
+    fmt: str | None
+    samps_per_frame: int | None
+    skew: int | None
+    byte_offset: int | None
+    adc_gain: float | None
+    baseline: int | None
+    units: str | None
+    adc_res: int | None
+    adc_zero: int | None
+    init_value: int | None
+    checksum: int | None
+    block_size: int | None
+    sig_name: str | None
+
+
+@dataclass(frozen=True)
+class _ParsedSegmentLine:
+    """Fields from one segment line in a multi-segment header."""
+
+    seg_name: str
+    seg_len: int
+
+
+@dataclass(frozen=True)
+class _ParsedRecordLine:
+    """Fields from the record line shared by both header forms."""
+
+    record_name: str
+    n_seg: int | None
+    n_sig: int
+    fs: float | int
+    counter_freq: float | None
+    base_counter: float | None
+    sig_len: int | None
+    base_time: datetime.time | None
+    base_date: datetime.date | None
+
+
+@dataclass(frozen=True)
+class _ParsedSingleSegmentHeader:
+    """Fields parsed from a header containing signal lines."""
+
+    record_fields: _ParsedRecordLine
+    signals: tuple[_ParsedSignalLine, ...] | None
+    comments: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _ParsedMultiSegmentHeader:
+    """Fields parsed from a header containing segment lines."""
+
+    record_fields: _ParsedRecordLine
+    segments: tuple[_ParsedSegmentLine, ...]
+    comments: tuple[str, ...]
 
 
 class BaseHeaderMixin:
@@ -1134,12 +1202,6 @@ def _parse_record_line(record_line: str) -> dict:
                         fs = int(fs)
                     record_fields["fs"] = fs
 
-    # This is not a standard WFDB field, but is useful to set.
-    if record_fields["base_date"] and record_fields["base_time"]:
-        record_fields["base_datetime"] = datetime.datetime.combine(
-            record_fields["base_date"], record_fields["base_time"]
-        )
-
     return record_fields
 
 
@@ -1211,38 +1273,36 @@ def _parse_signal_lines(signal_lines):
 
 
 def _read_segment_lines(segment_lines):
-    """Extract fields from segment line strings into a dictionary.
-
-    Parameters
-    ----------
-    segment_line : list
-        The name of the segment line that will be used to extact fields.
-
-    Returns
-    -------
-    segment_fields : dict
-        The fields for the given segment line.
-
-    """
-    # Dictionary for segment fields
-    segment_fields = {}
-
-    # Each dictionary field is a list
-    for field in SEGMENT_SPECS.index:
-        segment_fields[field] = [None] * len(segment_lines)
-
-    # Read string fields from signal line
-    for i in range(len(segment_lines)):
-        match = rx_segment.match(segment_lines[i])
+    """Parse segment lines into paired names and lengths."""
+    segments = []
+    for segment_line in segment_lines:
+        match = rx_segment.match(segment_line)
         if match is None:
             raise HeaderSyntaxError("invalid syntax in segment line")
-        (
-            segment_fields["seg_name"][i],
-            segment_fields["seg_len"][i],
-        ) = match.groups()
+        seg_name, seg_len = match.groups()
+        segments.append(_ParsedSegmentLine(seg_name, int(seg_len)))
+    return tuple(segments)
 
-        # Typecast strings for numerical field
-        if field == "seg_len":
-            segment_fields["seg_len"][i] = int(segment_fields["seg_len"][i])
 
-    return segment_fields
+def _parse_header_fields(
+    header_content: str,
+) -> _ParsedSingleSegmentHeader | _ParsedMultiSegmentHeader:
+    """Parse a header into its single- or multi-segment field structure."""
+    header_lines, comment_lines = parse_header_content(header_content)
+    record_fields = _ParsedRecordLine(**_parse_record_line(header_lines[0]))
+    comments = tuple(line.strip(" \t#") for line in comment_lines)
+
+    if record_fields.n_seg is None:
+        signals = None
+        if len(header_lines) > 1:
+            signal_fields = _parse_signal_lines(header_lines[1:])
+            signals = tuple(
+                _ParsedSignalLine(
+                    **{field: signal_fields[field][ch] for field in SIGNAL_SPECS.index}
+                )
+                for ch in range(len(header_lines) - 1)
+            )
+        return _ParsedSingleSegmentHeader(record_fields, signals, comments)
+
+    segments = _read_segment_lines(header_lines[1:])
+    return _ParsedMultiSegmentHeader(record_fields, segments, comments)

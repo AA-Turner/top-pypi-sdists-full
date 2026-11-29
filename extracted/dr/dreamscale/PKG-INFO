@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: dreamscale
-Version: 0.1.0a373
+Version: 0.1.0a389
 Summary: Cloud robot policy inference — one function call.
 Project-URL: Homepage, https://app.dreamscalelabs.com
 Project-URL: Documentation, https://docs.dreamscalelabs.com
@@ -18,8 +18,8 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.11
 Requires-Dist: click<8.5,>=8.1.7
-Requires-Dist: dreamscale-core==0.1.0a19
-Requires-Dist: dreamscale-transport==0.1.1a167
+Requires-Dist: dreamscale-core==0.1.0a31
+Requires-Dist: dreamscale-transport==0.1.1a169
 Requires-Dist: httpx<1,>=0.27
 Requires-Dist: jsonschema<5,>=4.23
 Requires-Dist: numpy<3,>=1.26
@@ -87,7 +87,7 @@ Cloud robot policy inference — one function call.
 Add Dreamscale to a Python 3.11–3.14 project:
 
 ```bash
-uv add "dreamscale==0.1.0a373"
+uv add "dreamscale==0.1.0a389"
 ```
 
 Install the CLI as a standalone tool:
@@ -116,10 +116,10 @@ or 3.13 when a stack needs it.
 To add a stack to your own project for use from Python:
 
 ```bash
-uv add "dreamscale[so101]==0.1.0a373"
-uv add "dreamscale[sim]==0.1.0a373"
-uv add "dreamscale[yam,cameras,realsense]==0.1.0a373"
-uv add "dreamscale[hud]==0.1.0a373"
+uv add "dreamscale[so101]==0.1.0a389"
+uv add "dreamscale[sim]==0.1.0a389"
+uv add "dreamscale[yam,cameras,realsense]==0.1.0a389"
+uv add "dreamscale[hud]==0.1.0a389"
 ```
 
 The base SDK supports Python 3.11 through 3.14. The `so101` extra currently
@@ -807,13 +807,13 @@ with dreamscale.connect(
 | `modal` | `available` | Modal Australia, then us-west |
 
 These are routing groups for Modal, not promises of physical AWS placement.
-Modal uses qualified H100 artifacts and requires `transport="auto"`.
+Modal uses qualified artifacts and requires `transport="auto"`.
 `provider="modal", region="nearest"` is unsupported because AWS HTTPS probes
 do not measure Modal's locations. Exhaustion never relaxes an explicit provider
 or region constraint. Warm reuse respects the same constraints.
 
 For `molmoact2-bimanual-yam`, the qualified us-west launch policy uses AWS
-us-west L4, followed by Modal us-west L4 when AWS cannot start. Select
+us-west, followed by Modal us-west when AWS cannot start. Select
 `region="available", transport="auto", rtc="off"` to use this route. These
 YAM provider controls require SDK 0.1.0a96 or later:
 
@@ -831,10 +831,11 @@ with dreamscale.connect(
 
 For diagnosis, add `provider="aws"` or `provider="modal"`; `region="us-west-2"`
 then limits selection to AWS us-west or the Modal us-west routing group.
-YAM has no Australian or H100 fallback. Modal requires `transport="auto"` and
-uses an authenticated WSS tunnel. Explicit `keep_warm=0` releases the reservation;
-300 seconds is the default and 3,600 seconds the maximum. Fallback happens during
-startup; a running session is never migrated to another provider.
+YAM has no Australian fallback, and no fallback to other hardware. Modal requires
+`transport="auto"` and uses an authenticated WSS tunnel. Explicit `keep_warm=0`
+releases the reservation; 300 seconds is the default and 3,600 seconds the maximum.
+Fallback happens during startup; a running session is never migrated to another
+provider.
 
 The advanced selector checks server support before creating compute. An older
 control plane produces an explicit error; the SDK never drops the selector.
@@ -846,7 +847,7 @@ have this optional argument.
 `pi0.5-bimanualyam` and `pi0.5-so101` are separate π0.5 endpoints with their own contracts.
 
 `pi0.5-bimanualyam` serves the π0.5 train-time-RTC checkpoint (openpi JAX) on Modal
-us-west H100: 30-action chunks at 30 Hz. `rtc="auto"` uses its train-time
+us-west: 30-action chunks at 30 Hz. `rtc="auto"` uses its train-time
 late-bound prefix; `rtc="off"` turns it off. `pi0.5-so101` is the same runtime on
 one SO-101 arm (`dreamscale run so101 --model pi0.5-so101`), with RTC off at
 launch. Both run only on Modal: they reject `provider="aws"` and regions other
@@ -854,21 +855,21 @@ than `nearest`, `available` and `us-west-2`. Use a current SDK
 (`pip install -U dreamscale`): older releases don't know the `pi0.5-*` names.
 
 `speed` selects a hardware tier per connection: `pi0.5-bimanualyam` accepts `speed="fast"`,
-served from the same H100 pool; `pi0.5-so101` has no fast tier.
+served from the same pool; `pi0.5-so101` has no fast tier.
 
 ```python
 with dreamscale.connect("pi0.5-bimanualyam", speed="fast") as policy:
     chunk = policy.predict(observation, instruction="Fold the towel")
 ```
 
-`speed="fast"` never falls back to L4. If no H100 can start, `connect()` fails
-instead of running slower hardware at the fast price. It rejects `provider="aws"`
-and regions other than `available` and `us-west-2`, and `region="nearest"`
-becomes `available`. Fast requires `transport="auto"`. Before creating compute,
-the SDK confirms the server supports fast. A session the server does not report
-as fast is deleted and raises an error, so a fast request is never silently
-downgraded. `speed="fast"` requires SDK 0.1.0a96 or later. Both tiers serve the
-same model; fast shortens each inference, not the action contract.
+`speed="fast"` never falls back to slower hardware. If no fast server can start,
+`connect()` fails instead of running slower hardware at the fast price. It rejects
+`provider="aws"` and regions other than `available` and `us-west-2`, and
+`region="nearest"` becomes `available`. Fast requires `transport="auto"`. Before
+creating compute, the SDK confirms the server supports fast. A session the server
+does not report as fast is deleted and raises an error, so a fast request is never
+silently downgraded. `speed="fast"` requires SDK 0.1.0a96 or later. Both tiers
+serve the same model; fast shortens each inference, not the action contract.
 
 ## MolmoAct2-DROID on Franka
 
@@ -1024,7 +1025,7 @@ uvx --python 3.12 --from 'dreamscale[sim]==0.1.0a96' dreamscale sim libero --mod
 ```
 
 The simulator runs locally at 20 Hz and requests action chunks asynchronously
-from a cloud B200 worker. The 2,400-tick budget allows 120 seconds, including
+from a cloud worker. The 2,400-tick budget allows 120 seconds, including
 inference waits. It holds position while waiting for a new chunk;
 20 Hz simulation does not mean a new inference result every 50 ms. Cold startup
 includes checkpoint loading and compilation. The worker shuts down after idle

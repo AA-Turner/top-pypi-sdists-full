@@ -70,3 +70,5 @@ pub mod ffi;
 
 #[cfg(feature = "python")]
 mod python;
+#[cfg(feature = "python")]
+mod python_archive;

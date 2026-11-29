@@ -6,11 +6,8 @@ import math
 import json
 from typing import Any
 
-from .trace_schema import Snapshot, Trace
+from .trace_schema import Trace
 
-TRACE_PROJECTION_SHA256 = (
-    "243e395493cfac6358d104d6be52e35bf739a0192aed2367fa780b2119f0721c"
-)
 MAX_PAYLOAD_CHARS = 16 * 1024
 
 
@@ -21,6 +18,10 @@ def format_trace(trace: dict[str, Any]) -> str:
 
 def trace_output(trace: dict[str, Any]) -> str | None:
     return trace["event"]["aiData"].get("output")
+
+
+def without_case_context(trace: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in trace.items() if key != "caseContext"}
 
 
 def trace_tool_calls(
@@ -114,10 +115,6 @@ def project_workshop_trace(value: dict[str, Any]) -> dict[str, Any]:
     return validate_trace(
         {"origin": value["origin"], "event": value["event"], "entries": entries}
     )
-
-
-def normalize_reference_snapshot(value: dict[str, Any]) -> dict[str, Any]:
-    return Snapshot.model_validate(value).wire()
 
 
 def validate_trace(value: dict[str, Any]) -> dict[str, Any]:

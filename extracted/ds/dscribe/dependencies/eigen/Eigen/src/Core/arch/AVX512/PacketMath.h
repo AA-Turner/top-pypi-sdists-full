@@ -10,8 +10,6 @@
 #ifndef EIGEN_PACKET_MATH_AVX512_H
 #define EIGEN_PACKET_MATH_AVX512_H
 
-#include "../../InternalHeaderCheck.h"
-
 namespace Eigen {
 
 namespace internal {
@@ -28,6 +26,13 @@ namespace internal {
 #ifndef EIGEN_HAS_SINGLE_INSTRUCTION_MADD
 #define EIGEN_HAS_SINGLE_INSTRUCTION_MADD
 #endif
+#endif
+
+// Disable the code for older versions of gcc that don't support many of the required avx512 math instrinsics.
+#if EIGEN_GNUC_AT_LEAST(5, 3) || EIGEN_COMP_CLANG || EIGEN_COMP_MSVC >= 1923 || EIGEN_COMP_ICC >= 1900
+#define EIGEN_HAS_AVX512_MATH 1
+#else
+#define EIGEN_HAS_AVX512_MATH 0
 #endif
 
 typedef __m512 Packet16f;
@@ -74,12 +79,14 @@ struct packet_traits<half> : default_packet_traits {
     HasMax    = 1,
     HasConj   = 1,
     HasSetLinear = 0,
-    HasLog    = 1,
-    HasLog1p  = 1,
-    HasExpm1  = 1,
-    HasExp    = 1,
-    HasSqrt   = 1,
-    HasRsqrt  = 1,
+    HasLog    = EIGEN_HAS_AVX512_MATH,
+    HasLog1p  = EIGEN_HAS_AVX512_MATH,
+    HasExp    = EIGEN_HAS_AVX512_MATH,
+    HasExpm1  = EIGEN_HAS_AVX512_MATH,
+    HasSqrt   = EIGEN_HAS_AVX512_MATH,
+    HasRsqrt  = EIGEN_HAS_AVX512_MATH,
+    HasBessel = EIGEN_HAS_AVX512_MATH,
+    HasNdtri  = EIGEN_HAS_AVX512_MATH,
     HasSin    = EIGEN_FAST_MATH,
     HasCos    = EIGEN_FAST_MATH,
     HasTanh   = EIGEN_FAST_MATH,
@@ -88,9 +95,7 @@ struct packet_traits<half> : default_packet_traits {
     HasRound  = 1,
     HasFloor  = 1,
     HasCeil   = 1,
-    HasRint   = 1,
-    HasBessel = 1,
-    HasNdtri  = 1
+    HasRint   = 1
   };
 };
 
@@ -111,7 +116,7 @@ template<> struct packet_traits<float>  : default_packet_traits
     HasBlend = 0,
     HasSin = EIGEN_FAST_MATH,
     HasCos = EIGEN_FAST_MATH,
-#if EIGEN_GNUC_AT_LEAST(5, 3) || (!EIGEN_COMP_GNUC_STRICT)
+#if EIGEN_HAS_AVX512_MATH
     HasLog = 1,
     HasLog1p  = 1,
     HasExpm1  = 1,
@@ -140,7 +145,7 @@ template<> struct packet_traits<double> : default_packet_traits
     AlignedOnScalar = 1,
     size = 8,
     HasHalfPacket = 1,
-#if EIGEN_GNUC_AT_LEAST(5, 3) || (!EIGEN_COMP_GNUC_STRICT)
+#if EIGEN_HAS_AVX512_MATH
     HasLog  = 1,
     HasExp = 1,
     HasSqrt = EIGEN_FAST_MATH,
@@ -155,16 +160,17 @@ template<> struct packet_traits<double> : default_packet_traits
   };
 };
 
-template<> struct packet_traits<int> : default_packet_traits
+/* TODO Implement AVX512 for integers
+template<> struct packet_traits<int>    : default_packet_traits
 {
   typedef Packet16i type;
-  typedef Packet8i half;
   enum {
     Vectorizable = 1,
     AlignedOnScalar = 1,
-    size=16
+    size=8
   };
 };
+*/
 
 template <>
 struct unpacket_traits<Packet16f> {
@@ -184,7 +190,7 @@ template <>
 struct unpacket_traits<Packet16i> {
   typedef int type;
   typedef Packet8i half;
-  enum { size = 16, alignment=Aligned64, vectorizable=true, masked_load_available=false, masked_store_available=false };
+  enum { size = 16, alignment=Aligned64, vectorizable=false, masked_load_available=false, masked_store_available=false };
 };
 
 template<>
@@ -255,12 +261,6 @@ EIGEN_STRONG_INLINE Packet8d plset<Packet8d>(const double& a) {
   return _mm512_add_pd(_mm512_set1_pd(a),
                        _mm512_set_pd(7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0));
 }
-template <>
-EIGEN_STRONG_INLINE Packet16i plset<Packet16i>(const int& a) {
-  return _mm512_add_epi32(
-      _mm512_set1_epi32(a),
-      _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0));
-}
 
 template <>
 EIGEN_STRONG_INLINE Packet16f padd<Packet16f>(const Packet16f& a,
@@ -296,15 +296,20 @@ EIGEN_STRONG_INLINE Packet16i psub<Packet16i>(const Packet16i& a,
 
 template <>
 EIGEN_STRONG_INLINE Packet16f pnegate(const Packet16f& a) {
-  return _mm512_sub_ps(_mm512_set1_ps(0.0), a);
+  // NOTE: MSVC seems to struggle with _mm512_set1_epi32, leading to random results.
+  //       The intel docs give it a relatively high latency as well, so we're probably
+  //       better off with using _mm512_set_epi32 directly anyways.
+  const __m512i mask = _mm512_set_epi32(0x80000000,0x80000000,0x80000000,0x80000000,
+                                        0x80000000,0x80000000,0x80000000,0x80000000,
+                                        0x80000000,0x80000000,0x80000000,0x80000000,
+                                        0x80000000,0x80000000,0x80000000,0x80000000);
+  return _mm512_castsi512_ps(_mm512_xor_epi32(_mm512_castps_si512(a), mask));
 }
 template <>
 EIGEN_STRONG_INLINE Packet8d pnegate(const Packet8d& a) {
-  return _mm512_sub_pd(_mm512_set1_pd(0.0), a);
-}
-template <>
-EIGEN_STRONG_INLINE Packet16i pnegate(const Packet16i& a) {
-  return _mm512_sub_epi32(_mm512_set1_epi32(0), a);
+  const __m512i mask = _mm512_set_epi64(0x8000000000000000ULL, 0x8000000000000000ULL, 0x8000000000000000ULL, 0x8000000000000000ULL,
+                                        0x8000000000000000ULL, 0x8000000000000000ULL, 0x8000000000000000ULL, 0x8000000000000000ULL);
+  return _mm512_castsi512_pd(_mm512_xor_epi64(_mm512_castpd_si512(a), mask));
 }
 
 template <>
@@ -390,11 +395,6 @@ EIGEN_STRONG_INLINE Packet8d pmin<Packet8d>(const Packet8d& a,
   // Arguments are reversed to match NaN propagation behavior of std::min.
   return _mm512_min_pd(b, a);
 }
-template <>
-EIGEN_STRONG_INLINE Packet16i pmin<Packet16i>(const Packet16i& a,
-                                              const Packet16i& b) {
-  return _mm512_min_epi32(b, a);
-}
 
 template <>
 EIGEN_STRONG_INLINE Packet16f pmax<Packet16f>(const Packet16f& a,
@@ -407,11 +407,6 @@ EIGEN_STRONG_INLINE Packet8d pmax<Packet8d>(const Packet8d& a,
                                             const Packet8d& b) {
   // Arguments are reversed to match NaN propagation behavior of std::max.
   return _mm512_max_pd(b, a);
-}
-template <>
-EIGEN_STRONG_INLINE Packet16i pmax<Packet16i>(const Packet16i& a,
-                                              const Packet16i& b) {
-  return _mm512_max_epi32(b, a);
 }
 
 // Add specializations for min/max with prescribed NaN progation.
@@ -514,17 +509,10 @@ template<> EIGEN_STRONG_INLINE Packet16f pcmp_lt_or_nan(const Packet16f& a, cons
 }
 
 template<> EIGEN_STRONG_INLINE Packet16i pcmp_eq(const Packet16i& a, const Packet16i& b) {
-  __mmask16 mask = _mm512_cmp_epi32_mask(a, b, _MM_CMPINT_EQ);
+  __mmask16 mask = _mm512_cmp_epi32_mask(a, b, _CMP_EQ_OQ);
   return _mm512_mask_set1_epi32(_mm512_set1_epi32(0), mask, 0xffffffffu);
 }
-template<> EIGEN_STRONG_INLINE Packet16i pcmp_le(const Packet16i& a, const Packet16i& b) {
-  __mmask16 mask = _mm512_cmp_epi32_mask(a, b, _MM_CMPINT_LE);
-  return _mm512_mask_set1_epi32(_mm512_set1_epi32(0), mask, 0xffffffffu);
-}
-template<> EIGEN_STRONG_INLINE Packet16i pcmp_lt(const Packet16i& a, const Packet16i& b) {
-  __mmask16 mask = _mm512_cmp_epi32_mask(a, b, _MM_CMPINT_LT);
-  return _mm512_mask_set1_epi32(_mm512_set1_epi32(0), mask, 0xffffffffu);
-}
+
 
 template <>
 EIGEN_STRONG_INLINE Packet8d pcmp_eq(const Packet8d& a, const Packet8d& b) {
@@ -714,7 +702,7 @@ EIGEN_STRONG_INLINE Packet8d pload<Packet8d>(const double* from) {
 template <>
 EIGEN_STRONG_INLINE Packet16i pload<Packet16i>(const int* from) {
   EIGEN_DEBUG_ALIGNED_LOAD return _mm512_load_si512(
-      reinterpret_cast<const __m512i*>(from));
+    reinterpret_cast<const __m512i*>(from));
 }
 
 template <>
@@ -774,16 +762,6 @@ EIGEN_STRONG_INLINE Packet8d ploaddup<Packet8d>(const double* from) {
 }
 #endif
 
-// Loads 8 integers from memory and returns the packet
-// {a0, a0  a1, a1, a2, a2, a3, a3, a4, a4, a5, a5, a6, a6, a7, a7}
-template <>
-EIGEN_STRONG_INLINE Packet16i ploaddup<Packet16i>(const int* from) {
-  __m256i low_half = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(from));
-  __m512 even_elements = _mm512_castsi512_ps(_mm512_cvtepu32_epi64(low_half));
-  __m512 pairs = _mm512_permute_ps(even_elements, _MM_SHUFFLE(2, 2, 0, 0));
-  return _mm512_castps_si512(pairs);
-}
-
 // Loads 4 floats from memory a returns the packet
 // {a0, a0  a0, a0, a1, a1, a1, a1, a2, a2, a2, a2, a3, a3, a3, a3}
 template <>
@@ -802,15 +780,6 @@ EIGEN_STRONG_INLINE Packet8d ploadquad<Packet8d>(const double* from) {
   __m512d tmp = _mm512_undefined_pd();
   tmp = _mm512_insertf64x4(tmp, lane0, 0);
   return _mm512_insertf64x4(tmp, lane1, 1);
-}
-
-// Loads 4 integers from memory and returns the packet
-// {a0, a0  a0, a0, a1, a1, a1, a1, a2, a2, a2, a2, a3, a3, a3, a3}
-template <>
-EIGEN_STRONG_INLINE Packet16i ploadquad<Packet16i>(const int* from) {
-  Packet16i tmp = _mm512_castsi128_si512(ploadu<Packet4i>(from));
-  const Packet16i scatter_mask = _mm512_set_epi32(3,3,3,3, 2,2,2,2, 1,1,1,1, 0,0,0,0);
-  return _mm512_permutexvar_epi32(scatter_mask, tmp);
 }
 
 template <>
@@ -865,15 +834,6 @@ EIGEN_DEVICE_FUNC inline Packet8d pgather<double, Packet8d>(const double* from,
 
   return _mm512_i32gather_pd(indices, from, 8);
 }
-template <>
-EIGEN_DEVICE_FUNC inline Packet16i pgather<int, Packet16i>(const int* from,
-                                                           Index stride) {
-  Packet16i stride_vector = _mm512_set1_epi32(convert_index<int>(stride));
-  Packet16i stride_multiplier =
-      _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
-  Packet16i indices = _mm512_mullo_epi32(stride_vector, stride_multiplier);
-  return _mm512_i32gather_epi32(indices, from, 4);
-}
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<float, Packet16f>(float* to,
@@ -893,16 +853,6 @@ EIGEN_DEVICE_FUNC inline void pscatter<double, Packet8d>(double* to,
   Packet8i stride_multiplier = _mm256_set_epi32(7, 6, 5, 4, 3, 2, 1, 0);
   Packet8i indices = _mm256_mullo_epi32(stride_vector, stride_multiplier);
   _mm512_i32scatter_pd(to, indices, from, 8);
-}
-template <>
-EIGEN_DEVICE_FUNC inline void pscatter<int, Packet16i>(int* to,
-                                                       const Packet16i& from,
-                                                       Index stride) {
-  Packet16i stride_vector = _mm512_set1_epi32(convert_index<int>(stride));
-  Packet16i stride_multiplier =
-      _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
-  Packet16i indices = _mm512_mullo_epi32(stride_vector, stride_multiplier);
-  _mm512_i32scatter_epi32(to, indices, from, 4);
 }
 
 template <>
@@ -948,11 +898,6 @@ template<> EIGEN_STRONG_INLINE Packet8d preverse(const Packet8d& a)
   return _mm512_permutexvar_pd(_mm512_set_epi32(0, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7), a);
 }
 
-template<> EIGEN_STRONG_INLINE Packet16i preverse(const Packet16i& a)
-{
-  return _mm512_permutexvar_epi32(_mm512_set_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), a);
-}
-
 template<> EIGEN_STRONG_INLINE Packet16f pabs(const Packet16f& a)
 {
   // _mm512_abs_ps intrinsic not found, so hack around it
@@ -963,10 +908,6 @@ EIGEN_STRONG_INLINE Packet8d pabs(const Packet8d& a) {
   // _mm512_abs_ps intrinsic not found, so hack around it
   return _mm512_castsi512_pd(_mm512_and_si512(_mm512_castpd_si512(a),
                                    _mm512_set1_epi64(0x7fffffffffffffff)));
-}
-template<> EIGEN_STRONG_INLINE Packet16i pabs(const Packet16i& a)
-{
-  return _mm512_abs_epi32(a);
 }
 
 template<>
@@ -1027,11 +968,6 @@ template<> EIGEN_STRONG_INLINE Packet8d pldexp<Packet8d>(const Packet8d& a, cons
 #define EIGEN_EXTRACT_8f_FROM_16f(INPUT, OUTPUT)                           \
   __m256 OUTPUT##_0 = _mm512_extractf32x8_ps(INPUT, 0);                    \
   __m256 OUTPUT##_1 = _mm512_extractf32x8_ps(INPUT, 1)
-
-// AVX512F does not define _mm512_extracti32x8_epi32 to extract _m256i from _m512i
-#define EIGEN_EXTRACT_8i_FROM_16i(INPUT, OUTPUT)                           \
-  __m256i OUTPUT##_0 = _mm512_extracti32x8_epi32(INPUT, 0);                \
-  __m256i OUTPUT##_1 = _mm512_extracti32x8_epi32(INPUT, 1) 
 #else
 #define EIGEN_EXTRACT_8f_FROM_16f(INPUT, OUTPUT)                \
   __m256 OUTPUT##_0 = _mm256_insertf128_ps(                     \
@@ -1039,23 +975,12 @@ template<> EIGEN_STRONG_INLINE Packet8d pldexp<Packet8d>(const Packet8d& a, cons
       _mm512_extractf32x4_ps(INPUT, 1), 1);                     \
   __m256 OUTPUT##_1 = _mm256_insertf128_ps(                     \
       _mm256_castps128_ps256(_mm512_extractf32x4_ps(INPUT, 2)), \
-      _mm512_extractf32x4_ps(INPUT, 3), 1)
-
-#define EIGEN_EXTRACT_8i_FROM_16i(INPUT, OUTPUT)                    \
-  __m256i OUTPUT##_0 = _mm256_insertf128_si256(                     \
-      _mm256_castsi128_si256(_mm512_extracti32x4_epi32(INPUT, 0)),  \
-      _mm512_extracti32x4_epi32(INPUT, 1), 1);                      \
-  __m256i OUTPUT##_1 = _mm256_insertf128_si256(                     \
-      _mm256_castsi128_si256(_mm512_extracti32x4_epi32(INPUT, 2)),  \
-      _mm512_extracti32x4_epi32(INPUT, 3), 1)
+      _mm512_extractf32x4_ps(INPUT, 3), 1);
 #endif
 
 #ifdef EIGEN_VECTORIZE_AVX512DQ
 #define EIGEN_INSERT_8f_INTO_16f(OUTPUT, INPUTA, INPUTB) \
   OUTPUT = _mm512_insertf32x8(_mm512_castps256_ps512(INPUTA), INPUTB, 1);
-
-#define EIGEN_INSERT_8i_INTO_16i(OUTPUT, INPUTA, INPUTB) \
-  OUTPUT = _mm512_inserti32x8(_mm512_castsi256_si512(INPUTA), INPUTB, 1);
 #else
 #define EIGEN_INSERT_8f_INTO_16f(OUTPUT, INPUTA, INPUTB)                    \
   OUTPUT = _mm512_undefined_ps();                                           \
@@ -1063,13 +988,6 @@ template<> EIGEN_STRONG_INLINE Packet8d pldexp<Packet8d>(const Packet8d& a, cons
   OUTPUT = _mm512_insertf32x4(OUTPUT, _mm256_extractf128_ps(INPUTA, 1), 1); \
   OUTPUT = _mm512_insertf32x4(OUTPUT, _mm256_extractf128_ps(INPUTB, 0), 2); \
   OUTPUT = _mm512_insertf32x4(OUTPUT, _mm256_extractf128_ps(INPUTB, 1), 3);
-
-#define EIGEN_INSERT_8i_INTO_16i(OUTPUT, INPUTA, INPUTB)                    \
-  OUTPUT = _mm512_undefined_epi32();                                           \
-  OUTPUT = _mm512_inserti32x4(OUTPUT, _mm256_extractf128_si256(INPUTA, 0), 0); \
-  OUTPUT = _mm512_inserti32x4(OUTPUT, _mm256_extractf128_si256(INPUTA, 1), 1); \
-  OUTPUT = _mm512_inserti32x4(OUTPUT, _mm256_extractf128_si256(INPUTB, 0), 2); \
-  OUTPUT = _mm512_inserti32x4(OUTPUT, _mm256_extractf128_si256(INPUTB, 1), 3);
 #endif
 
 template <>
@@ -1098,24 +1016,6 @@ EIGEN_STRONG_INLINE double predux<Packet8d>(const Packet8d& a) {
   __m256d tmp0 = _mm256_hadd_pd(sum, _mm256_permute2f128_pd(sum, sum, 1));
   return _mm_cvtsd_f64(_mm256_castpd256_pd128(_mm256_hadd_pd(tmp0, tmp0)));
 }
-template <>
-EIGEN_STRONG_INLINE int predux<Packet16i>(const Packet16i& a) {
-#ifdef EIGEN_VECTORIZE_AVX512DQ
-  __m256i lane0 = _mm512_extracti32x8_epi32(a, 0);
-  __m256i lane1 = _mm512_extracti32x8_epi32(a, 1);
-  Packet8i x = _mm256_add_epi32(lane0, lane1);
-  return predux<Packet8i>(x);
-#else
-  __m128i lane0 = _mm512_extracti32x4_epi32(a, 0);
-  __m128i lane1 = _mm512_extracti32x4_epi32(a, 1);
-  __m128i lane2 = _mm512_extracti32x4_epi32(a, 2);
-  __m128i lane3 = _mm512_extracti32x4_epi32(a, 3);
-  __m128i sum = _mm_add_epi32(_mm_add_epi32(lane0, lane1), _mm_add_epi32(lane2, lane3));
-  sum = _mm_hadd_epi32(sum, sum);
-  sum = _mm_hadd_epi32(sum, _mm_castps_si128(_mm_permute_ps(_mm_castsi128_ps(sum), 1)));
-  return _mm_cvtsi128_si32(sum);
-#endif
-}
 
 template <>
 EIGEN_STRONG_INLINE Packet8f predux_half_dowto4<Packet16f>(const Packet16f& a) {
@@ -1138,22 +1038,6 @@ EIGEN_STRONG_INLINE Packet4d predux_half_dowto4<Packet8d>(const Packet8d& a) {
   __m256d lane0 = _mm512_extractf64x4_pd(a, 0);
   __m256d lane1 = _mm512_extractf64x4_pd(a, 1);
   return _mm256_add_pd(lane0, lane1);
-}
-template <>
-EIGEN_STRONG_INLINE Packet8i predux_half_dowto4<Packet16i>(const Packet16i& a) {
-#ifdef EIGEN_VECTORIZE_AVX512DQ
-  __m256i lane0 = _mm512_extracti32x8_epi32(a, 0);
-  __m256i lane1 = _mm512_extracti32x8_epi32(a, 1);
-  return _mm256_add_epi32(lane0, lane1);
-#else
-  __m128i lane0 = _mm512_extracti32x4_epi32(a, 0);
-  __m128i lane1 = _mm512_extracti32x4_epi32(a, 1);
-  __m128i lane2 = _mm512_extracti32x4_epi32(a, 2);
-  __m128i lane3 = _mm512_extracti32x4_epi32(a, 3);
-  __m128i sum0 = _mm_add_epi32(lane0, lane2);
-  __m128i sum1 = _mm_add_epi32(lane1, lane3);
-  return _mm256_inserti128_si256(_mm256_castsi128_si256(sum0), sum1, 1);
-#endif
 }
 
 template <>
@@ -1484,163 +1368,6 @@ EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet8d, 8>& kernel) {
   PACK_OUTPUT_SQ_D(kernel.packet, tmp.packet, 6, 8);
   PACK_OUTPUT_SQ_D(kernel.packet, tmp.packet, 7, 8);
 }
-
-#define PACK_OUTPUT_I32(OUTPUT, INPUT, INDEX, STRIDE) \
-  EIGEN_INSERT_8i_INTO_16i(OUTPUT[INDEX], INPUT[INDEX], INPUT[INDEX + STRIDE]);
-
-#define PACK_OUTPUT_I32_2(OUTPUT, INPUT, INDEX, STRIDE)     \
-  EIGEN_INSERT_8i_INTO_16i(OUTPUT[INDEX], INPUT[2 * INDEX], \
-                           INPUT[2 * INDEX + STRIDE]);
-
-#define SHUFFLE_EPI32(A, B, M) \
-  _mm512_castps_si512(_mm512_shuffle_ps(_mm512_castsi512_ps(A), _mm512_castsi512_ps(B), M))
-
-EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet16i, 16>& kernel) {
-  __m512i T0 = _mm512_unpacklo_epi32(kernel.packet[0], kernel.packet[1]);
-  __m512i T1 = _mm512_unpackhi_epi32(kernel.packet[0], kernel.packet[1]);
-  __m512i T2 = _mm512_unpacklo_epi32(kernel.packet[2], kernel.packet[3]);
-  __m512i T3 = _mm512_unpackhi_epi32(kernel.packet[2], kernel.packet[3]);
-  __m512i T4 = _mm512_unpacklo_epi32(kernel.packet[4], kernel.packet[5]);
-  __m512i T5 = _mm512_unpackhi_epi32(kernel.packet[4], kernel.packet[5]);
-  __m512i T6 = _mm512_unpacklo_epi32(kernel.packet[6], kernel.packet[7]);
-  __m512i T7 = _mm512_unpackhi_epi32(kernel.packet[6], kernel.packet[7]);
-  __m512i T8 = _mm512_unpacklo_epi32(kernel.packet[8], kernel.packet[9]);
-  __m512i T9 = _mm512_unpackhi_epi32(kernel.packet[8], kernel.packet[9]);
-  __m512i T10 = _mm512_unpacklo_epi32(kernel.packet[10], kernel.packet[11]);
-  __m512i T11 = _mm512_unpackhi_epi32(kernel.packet[10], kernel.packet[11]);
-  __m512i T12 = _mm512_unpacklo_epi32(kernel.packet[12], kernel.packet[13]);
-  __m512i T13 = _mm512_unpackhi_epi32(kernel.packet[12], kernel.packet[13]);
-  __m512i T14 = _mm512_unpacklo_epi32(kernel.packet[14], kernel.packet[15]);
-  __m512i T15 = _mm512_unpackhi_epi32(kernel.packet[14], kernel.packet[15]);
-  __m512i S0 = SHUFFLE_EPI32(T0, T2, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S1 = SHUFFLE_EPI32(T0, T2, _MM_SHUFFLE(3, 2, 3, 2));
-  __m512i S2 = SHUFFLE_EPI32(T1, T3, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S3 = SHUFFLE_EPI32(T1, T3, _MM_SHUFFLE(3, 2, 3, 2));
-  __m512i S4 = SHUFFLE_EPI32(T4, T6, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S5 = SHUFFLE_EPI32(T4, T6, _MM_SHUFFLE(3, 2, 3, 2));
-  __m512i S6 = SHUFFLE_EPI32(T5, T7, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S7 = SHUFFLE_EPI32(T5, T7, _MM_SHUFFLE(3, 2, 3, 2));
-  __m512i S8 = SHUFFLE_EPI32(T8, T10, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S9 = SHUFFLE_EPI32(T8, T10, _MM_SHUFFLE(3, 2, 3, 2));
-  __m512i S10 = SHUFFLE_EPI32(T9, T11, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S11 = SHUFFLE_EPI32(T9, T11, _MM_SHUFFLE(3, 2, 3, 2));
-  __m512i S12 = SHUFFLE_EPI32(T12, T14, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S13 = SHUFFLE_EPI32(T12, T14, _MM_SHUFFLE(3, 2, 3, 2));
-  __m512i S14 = SHUFFLE_EPI32(T13, T15, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S15 = SHUFFLE_EPI32(T13, T15, _MM_SHUFFLE(3, 2, 3, 2));
-
-  EIGEN_EXTRACT_8i_FROM_16i(S0, S0);
-  EIGEN_EXTRACT_8i_FROM_16i(S1, S1);
-  EIGEN_EXTRACT_8i_FROM_16i(S2, S2);
-  EIGEN_EXTRACT_8i_FROM_16i(S3, S3);
-  EIGEN_EXTRACT_8i_FROM_16i(S4, S4);
-  EIGEN_EXTRACT_8i_FROM_16i(S5, S5);
-  EIGEN_EXTRACT_8i_FROM_16i(S6, S6);
-  EIGEN_EXTRACT_8i_FROM_16i(S7, S7);
-  EIGEN_EXTRACT_8i_FROM_16i(S8, S8);
-  EIGEN_EXTRACT_8i_FROM_16i(S9, S9);
-  EIGEN_EXTRACT_8i_FROM_16i(S10, S10);
-  EIGEN_EXTRACT_8i_FROM_16i(S11, S11);
-  EIGEN_EXTRACT_8i_FROM_16i(S12, S12);
-  EIGEN_EXTRACT_8i_FROM_16i(S13, S13);
-  EIGEN_EXTRACT_8i_FROM_16i(S14, S14);
-  EIGEN_EXTRACT_8i_FROM_16i(S15, S15);
-
-  PacketBlock<Packet8i, 32> tmp;
-
-  tmp.packet[0] = _mm256_permute2f128_si256(S0_0, S4_0, 0x20);
-  tmp.packet[1] = _mm256_permute2f128_si256(S1_0, S5_0, 0x20);
-  tmp.packet[2] = _mm256_permute2f128_si256(S2_0, S6_0, 0x20);
-  tmp.packet[3] = _mm256_permute2f128_si256(S3_0, S7_0, 0x20);
-  tmp.packet[4] = _mm256_permute2f128_si256(S0_0, S4_0, 0x31);
-  tmp.packet[5] = _mm256_permute2f128_si256(S1_0, S5_0, 0x31);
-  tmp.packet[6] = _mm256_permute2f128_si256(S2_0, S6_0, 0x31);
-  tmp.packet[7] = _mm256_permute2f128_si256(S3_0, S7_0, 0x31);
-
-  tmp.packet[8] = _mm256_permute2f128_si256(S0_1, S4_1, 0x20);
-  tmp.packet[9] = _mm256_permute2f128_si256(S1_1, S5_1, 0x20);
-  tmp.packet[10] = _mm256_permute2f128_si256(S2_1, S6_1, 0x20);
-  tmp.packet[11] = _mm256_permute2f128_si256(S3_1, S7_1, 0x20);
-  tmp.packet[12] = _mm256_permute2f128_si256(S0_1, S4_1, 0x31);
-  tmp.packet[13] = _mm256_permute2f128_si256(S1_1, S5_1, 0x31);
-  tmp.packet[14] = _mm256_permute2f128_si256(S2_1, S6_1, 0x31);
-  tmp.packet[15] = _mm256_permute2f128_si256(S3_1, S7_1, 0x31);
-
-  // Second set of _m256 outputs
-  tmp.packet[16] = _mm256_permute2f128_si256(S8_0, S12_0, 0x20);
-  tmp.packet[17] = _mm256_permute2f128_si256(S9_0, S13_0, 0x20);
-  tmp.packet[18] = _mm256_permute2f128_si256(S10_0, S14_0, 0x20);
-  tmp.packet[19] = _mm256_permute2f128_si256(S11_0, S15_0, 0x20);
-  tmp.packet[20] = _mm256_permute2f128_si256(S8_0, S12_0, 0x31);
-  tmp.packet[21] = _mm256_permute2f128_si256(S9_0, S13_0, 0x31);
-  tmp.packet[22] = _mm256_permute2f128_si256(S10_0, S14_0, 0x31);
-  tmp.packet[23] = _mm256_permute2f128_si256(S11_0, S15_0, 0x31);
-
-  tmp.packet[24] = _mm256_permute2f128_si256(S8_1, S12_1, 0x20);
-  tmp.packet[25] = _mm256_permute2f128_si256(S9_1, S13_1, 0x20);
-  tmp.packet[26] = _mm256_permute2f128_si256(S10_1, S14_1, 0x20);
-  tmp.packet[27] = _mm256_permute2f128_si256(S11_1, S15_1, 0x20);
-  tmp.packet[28] = _mm256_permute2f128_si256(S8_1, S12_1, 0x31);
-  tmp.packet[29] = _mm256_permute2f128_si256(S9_1, S13_1, 0x31);
-  tmp.packet[30] = _mm256_permute2f128_si256(S10_1, S14_1, 0x31);
-  tmp.packet[31] = _mm256_permute2f128_si256(S11_1, S15_1, 0x31);
-
-  // Pack them into the output
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 0, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 1, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 2, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 3, 16);
-
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 4, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 5, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 6, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 7, 16);
-
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 8, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 9, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 10, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 11, 16);
-
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 12, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 13, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 14, 16);
-  PACK_OUTPUT_I32(kernel.packet, tmp.packet, 15, 16);
-}
-
-EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet16i, 4>& kernel) {
-  __m512i T0 = _mm512_unpacklo_epi32(kernel.packet[0], kernel.packet[1]);
-  __m512i T1 = _mm512_unpackhi_epi32(kernel.packet[0], kernel.packet[1]);
-  __m512i T2 = _mm512_unpacklo_epi32(kernel.packet[2], kernel.packet[3]);
-  __m512i T3 = _mm512_unpackhi_epi32(kernel.packet[2], kernel.packet[3]);
-
-  __m512i S0 = SHUFFLE_EPI32(T0, T2, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S1 = SHUFFLE_EPI32(T0, T2, _MM_SHUFFLE(3, 2, 3, 2));
-  __m512i S2 = SHUFFLE_EPI32(T1, T3, _MM_SHUFFLE(1, 0, 1, 0));
-  __m512i S3 = SHUFFLE_EPI32(T1, T3, _MM_SHUFFLE(3, 2, 3, 2));
-
-  EIGEN_EXTRACT_8i_FROM_16i(S0, S0);
-  EIGEN_EXTRACT_8i_FROM_16i(S1, S1);
-  EIGEN_EXTRACT_8i_FROM_16i(S2, S2);
-  EIGEN_EXTRACT_8i_FROM_16i(S3, S3);
-
-  PacketBlock<Packet8i, 8> tmp;
-
-  tmp.packet[0] = _mm256_permute2f128_si256(S0_0, S1_0, 0x20);
-  tmp.packet[1] = _mm256_permute2f128_si256(S2_0, S3_0, 0x20);
-  tmp.packet[2] = _mm256_permute2f128_si256(S0_0, S1_0, 0x31);
-  tmp.packet[3] = _mm256_permute2f128_si256(S2_0, S3_0, 0x31);
-
-  tmp.packet[4] = _mm256_permute2f128_si256(S0_1, S1_1, 0x20);
-  tmp.packet[5] = _mm256_permute2f128_si256(S2_1, S3_1, 0x20);
-  tmp.packet[6] = _mm256_permute2f128_si256(S0_1, S1_1, 0x31);
-  tmp.packet[7] = _mm256_permute2f128_si256(S2_1, S3_1, 0x31);
-
-  PACK_OUTPUT_I32_2(kernel.packet, tmp.packet, 0, 1);
-  PACK_OUTPUT_I32_2(kernel.packet, tmp.packet, 1, 1);
-  PACK_OUTPUT_I32_2(kernel.packet, tmp.packet, 2, 1);
-  PACK_OUTPUT_I32_2(kernel.packet, tmp.packet, 3, 1);
-}
-
 template <>
 EIGEN_STRONG_INLINE Packet16f pblend(const Selector<16>& /*ifPacket*/,
                                      const Packet16f& /*thenPacket*/,
@@ -1715,60 +1442,11 @@ ploadquad(const Eigen::half* from) {
 }
 
 EIGEN_STRONG_INLINE Packet16f half2float(const Packet16h& a) {
-#ifdef EIGEN_HAS_FP16_C
   return _mm512_cvtph_ps(a);
-#else
-  EIGEN_ALIGN64 half aux[16];
-  pstore(aux, a);
-  float f0(aux[0]);
-  float f1(aux[1]);
-  float f2(aux[2]);
-  float f3(aux[3]);
-  float f4(aux[4]);
-  float f5(aux[5]);
-  float f6(aux[6]);
-  float f7(aux[7]);
-  float f8(aux[8]);
-  float f9(aux[9]);
-  float fa(aux[10]);
-  float fb(aux[11]);
-  float fc(aux[12]);
-  float fd(aux[13]);
-  float fe(aux[14]);
-  float ff(aux[15]);
-
-  return _mm512_set_ps(
-      ff, fe, fd, fc, fb, fa, f9, f8, f7, f6, f5, f4, f3, f2, f1, f0);
-#endif
 }
 
 EIGEN_STRONG_INLINE Packet16h float2half(const Packet16f& a) {
-#ifdef EIGEN_HAS_FP16_C
   return _mm512_cvtps_ph(a, _MM_FROUND_TO_NEAREST_INT|_MM_FROUND_NO_EXC);
-#else
-  EIGEN_ALIGN64 float aux[16];
-  pstore(aux, a);
-  half h0(aux[0]);
-  half h1(aux[1]);
-  half h2(aux[2]);
-  half h3(aux[3]);
-  half h4(aux[4]);
-  half h5(aux[5]);
-  half h6(aux[6]);
-  half h7(aux[7]);
-  half h8(aux[8]);
-  half h9(aux[9]);
-  half ha(aux[10]);
-  half hb(aux[11]);
-  half hc(aux[12]);
-  half hd(aux[13]);
-  half he(aux[14]);
-  half hf(aux[15]);
-
-  return _mm256_set_epi16(
-      hf.x, he.x, hd.x, hc.x, hb.x, ha.x, h9.x, h8.x,
-      h7.x, h6.x, h5.x, h4.x, h3.x, h2.x, h1.x, h0.x);
-#endif
 }
 
 template<> EIGEN_STRONG_INLINE Packet16h ptrue(const Packet16h& a) {
@@ -2141,7 +1819,7 @@ struct packet_traits<bfloat16> : default_packet_traits {
     HasInsert = 1,
     HasSin = EIGEN_FAST_MATH,
     HasCos = EIGEN_FAST_MATH,
-#if EIGEN_GNUC_AT_LEAST(5, 3) || (!EIGEN_COMP_GNUC_STRICT)
+#if EIGEN_HAS_AVX512_MATH
 #ifdef EIGEN_VECTORIZE_AVX512DQ
     HasLog = 1,  // Currently fails test with bad accuracy.
     HasLog1p  = 1,
@@ -2204,6 +1882,7 @@ EIGEN_STRONG_INLINE void pstoreu<bfloat16>(bfloat16* to,
 
 template<> EIGEN_STRONG_INLINE Packet16bf
 ploaddup<Packet16bf>(const bfloat16* from) {
+  Packet16bf r;
   unsigned short a = from[0].value;
   unsigned short b = from[1].value;
   unsigned short c = from[2].value;
@@ -2217,6 +1896,7 @@ ploaddup<Packet16bf>(const bfloat16* from) {
 
 template<> EIGEN_STRONG_INLINE Packet16bf
 ploadquad(const bfloat16* from) {
+  Packet16bf r;
   unsigned short a = from[0].value;
   unsigned short b = from[1].value;
   unsigned short c = from[2].value;
@@ -2234,7 +1914,7 @@ EIGEN_STRONG_INLINE Packet16bf F32ToBf16(const Packet16f& a) {
 
 #if defined(EIGEN_VECTORIZE_AVX512BF16) && EIGEN_GNUC_AT_LEAST(10, 1)
   // Since GCC 10.1 supports avx512bf16 and C style explicit cast
-  // (C++ static_cast is not supported yet), do conversion via intrinsic
+  // (C++ static_cast is not supported yet), do converion via intrinsic
   // and register path for performance.
   r = (__m256i)(_mm512_cvtneps_pbh(a));
 

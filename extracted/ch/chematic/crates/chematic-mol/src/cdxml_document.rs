@@ -931,7 +931,7 @@ fn check_attribute_budget(
     Ok(())
 }
 
-fn is_open_tag(line: &str, name: &str) -> bool {
+pub(crate) fn is_open_tag(line: &str, name: &str) -> bool {
     let Some(rest) = line.strip_prefix('<') else {
         return false;
     };
@@ -945,7 +945,7 @@ fn is_open_tag(line: &str, name: &str) -> bool {
             .is_some_and(|ch| ch.is_whitespace() || ch == '>' || ch == '/')
 }
 
-fn is_close_tag(line: &str, name: &str) -> bool {
+pub(crate) fn is_close_tag(line: &str, name: &str) -> bool {
     let Some(rest) = line.strip_prefix("</") else {
         return false;
     };

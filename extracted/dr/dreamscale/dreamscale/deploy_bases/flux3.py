@@ -8,7 +8,19 @@ import time
 from typing import Any
 
 from dreamscale.control import ControlPlaneClient
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Rtc,
+    Session,
+    Show,
+    cli,
+    cmd,
+    create_flags,
+)
 
 NAME = "flux-3-action-base"
 CLI = Base({"custom": "Custom"}, (
@@ -33,16 +45,16 @@ def flux3_robot_line(checkpoint: dict) -> str:
     line = " · ".join(parts)
     # The build settles RTC (trained where the checkpoint trained it); before a build,
     # what Detect read from the checkpoint.
-    if checkpoint.get("rtc_method") and checkpoint.get("status") != "building":
-        line += f" · RTC {flux3_rtc(checkpoint)}"
+    if checkpoint.get("status") != "building" and (rtc := flux3_rtc(checkpoint)):
+        line += f" · RTC {rtc}"
     elif not checkpoint.get("rtc_method") and spec.get("trained_rtc_max_delay"):
         line += (f" · trained with RTC (up to {spec['trained_rtc_max_delay']} actions), "
                  "experimental")
     return line
 
 
-def flux3_rtc(checkpoint: dict) -> str:
-    """`trained, experimental (prefix up to 15 of 21 actions)` or `off`."""
+def flux3_rtc(checkpoint: dict) -> str | None:
+    """`trained, experimental (prefix up to 15 of 21 actions)` or `off` (``prefix_rtc``)."""
     return cmd.prefix_rtc(checkpoint, note="experimental")
 
 
@@ -208,14 +220,11 @@ def _flux3_runner_model(embodiment: Any, checkpoint_id: str, row: dict) -> str:
 def _create_flux3(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit, rtc,
                   rtc_prefix, revision, name, hf_token, region, wait, keep_warm, slug,
                   region_fallback=None) -> None:
-    unsupported = {key: value for key, value in given.items() if key != "path"}
-    if camera or hz is not None or joint_unit is not None or any(
-        value is not None for value in unsupported.values()
-    ):
-        raise cli.typer.BadParameter(
-            "FLUX reads its robot shape and sampler from the policy export; "
-            "omit robot, geometry and RTC flags."
-        )
+    if rtc is not None or rtc_prefix is not None or given.get("rtc_max_delay") is not None:
+        raise cli.typer.BadParameter("FLUX reads its sampler from the policy export; omit --rtc, "
+                                     "--rtc-prefix and --rtc-max-delay.")
+    create_flags.embodiment(BASE, given, preset=preset, camera=camera, hz=hz, executed=executed,
+                            steps=steps, joint_unit=joint_unit)
     if preset not in (None, XARM7_PRESET):
         raise cli.typer.BadParameter(
             f"FLUX reads its robot shape from the policy export; its only preset is "
@@ -261,12 +270,17 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="flux3", name=NAME, label="FLUX 3 Action", cli=CLI, listed_as=NAME,
+    # `--preset bimanual_xarm7`: the SDK's own robot, the xArm 7 rig's joints (``_check_xarm7``).
+    create=Create(command=_create_flux3, own_flags=("--preset",)),
+    show=Show(robot_line=flux3_robot_line, describe_rtc=flux3_rtc, lists_rtc=True),
     # Rows that carry only the model they serve are FLUX's.
-    claims_model=True, robot_line=flux3_robot_line, describe_rtc=flux3_rtc, shows_rtc=True,
-    runner=runner, set_rtc=set_rtc, detects_as_base=True, create=_create_flux3,
-    exported=EXPORTED, run_command=run_command,
-    # Its exports of bimanual xArm 7 recordings (--preset bimanual_xarm7); SO-101 and YAM
-    # runs pick FLUX deployments by their own runner checks.
-    robots=("xarm7",),
-    robot_observe={"xarm7": "dreamscale.policy.flux3_deployment:xarm7_deployment_observe"},
+    detect=Detect(as_itself=True, claims_model=True),
+    rtc=Rtc(set=set_rtc),
+    session=Session(
+        exported=EXPORTED, runner=runner, run_command=run_command,
+        # Its exports of bimanual xArm 7 recordings (--preset bimanual_xarm7); SO-101 and YAM
+        # runs pick FLUX deployments by their own runner checks.
+        robots=("xarm7",),
+        robot_observe={"xarm7": "dreamscale.policy.flux3_deployment:xarm7_deployment_observe"},
+    ),
 )

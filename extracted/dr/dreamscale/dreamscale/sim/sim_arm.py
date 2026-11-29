@@ -1342,7 +1342,7 @@ class SimArm:
         with compute_progress(self._on_line, ready_message="Task ready.") as progress:
             progress("Preparing task…: 0s elapsed")
             # A new Xiaomi instruction can compile a new attention shape (~148s
-            # observed on H100). This happens outside the timed physics loop.
+            # observed). This happens outside the timed physics loop.
             kwargs = {"timeout_s": runtime_contract_for_model(self.model).task_prepare_timeout_s}
             self._runner.run(self._transport.prepare_task(self._env.task_description, **kwargs))
 

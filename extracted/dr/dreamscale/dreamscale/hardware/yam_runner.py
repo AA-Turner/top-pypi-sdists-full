@@ -1,7 +1,7 @@
 """`dreamscale run yam`: the attended runner over the bimanual YAM rig.
 
 YAM contributes its models, its calibrated end-effector bindings (Rho), the end-effector
-adapters deployment bases declare for it (DeployBase.robot_adapters) and its CAN preflight;
+adapters deployment bases declare for it (DeployBase.session.robot_adapters) and its CAN preflight;
 everything else is dreamscale.attended.
 """
 
@@ -98,9 +98,9 @@ def load_end_effector_adapter(
 
 def _adapter_module(model):
     """The module of the end-effector adapter a base's deployments run through on this rig
-    (DeployBase.robot_adapters: pose rows turned into joint targets), else None."""
+    (DeployBase.session.robot_adapters: pose rows turned into joint targets), else None."""
     base = deploy_bases.of_model(model)
-    path = base.robot_adapters.get(YAM.name) if base is not None else None
+    path = base.session.robot_adapters.get(YAM.name) if base is not None else None
     return importlib.import_module(path) if path is not None else None
 
 

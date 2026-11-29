@@ -9,6 +9,7 @@ import inspect
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import sys
@@ -19,6 +20,7 @@ from subprocess import PIPE, Popen, SubprocessError, run
 from urllib.parse import urlparse
 
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from fhempy.lib import utils
 
@@ -163,8 +165,19 @@ def piwheels_compatible():
     release which ships it (cp311 on Bookworm, cp313 on Trixie). If fhempy runs
     with another Python (e.g. Python 3.13 from uv on Bookworm), those wheels were
     built for another release and might need a newer glibc, so skip piwheels.
+
+    piwheels only builds for 32-bit ARM. On 64-bit systems PyPI has all wheels
+    and the pure Python wheels of piwheels are rejected by newer uv versions
+    (Invalid Wheel-Version in WHEEL file), so skip piwheels there too.
     """
-    return system_python_version() == tuple(sys.version_info[:2])
+    return is_32bit_arm() and system_python_version() == tuple(sys.version_info[:2])
+
+
+def is_32bit_arm():
+    """Return if Python runs as 32-bit ARM process (armv6l/armv7l)."""
+    machine = platform.machine().lower()
+    # a 32-bit userland on a 64-bit kernel reports aarch64
+    return sys.maxsize <= 2**32 and (machine.startswith("arm") or machine == "aarch64")
 
 
 def usable_indexes():
@@ -359,6 +372,38 @@ def invalidate_dependency_cache():
     _pygobject_import_ok.cache_clear()
 
 
+def _module_manifest(module):
+    if module not in _MANIFEST_CACHE:
+        path = os.path.join(utils.get_fhempy_root(), module, "manifest.json")
+        try:
+            _MANIFEST_CACHE[module] = _read_json(path)
+        except (OSError, ValueError):
+            return {}
+    return _MANIFEST_CACHE[module]
+
+
+def unsupported_python(module, python_version=None):
+    """Error message if the module doesn't run on this Python version.
+
+    A module declares it in its manifest.json, e.g. "requires_python": "<3.15"
+    if a requirement has no wheels for newer Python versions yet."""
+    spec = _module_manifest(module).get("requires_python")
+    if not spec:
+        return None
+    if python_version is None:
+        python_version = platform.python_version()
+    try:
+        if SpecifierSet(spec).contains(python_version, prereleases=True):
+            return None
+    except InvalidSpecifier:
+        logger.warning("Invalid requires_python %r in %s manifest", spec, module)
+        return None
+    return (
+        f"{module} doesn't run on Python {python_version} yet "
+        f"(requires Python {spec})"
+    )
+
+
 def failed_requirements(module):
     """Return the requirements of module which failed to install."""
     manifest = _MANIFEST_CACHE.get(module, {})
@@ -446,13 +491,9 @@ async def check_and_install_dependencies(module):
                         inst_tries = 0
                         while inst_tries < max_tries:
                             with concurrent.futures.ThreadPoolExecutor() as pool:
-                                ret = (
-                                    await asyncio.get_event_loop().run_in_executor(
-                                        pool,
-                                        functools.partial(
-                                            install_package, req, **kwargs
-                                        ),
-                                    )
+                                ret = await asyncio.get_event_loop().run_in_executor(
+                                    pool,
+                                    functools.partial(install_package, req, **kwargs),
                                 )
                             if ret:
                                 break

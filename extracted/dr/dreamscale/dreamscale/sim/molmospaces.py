@@ -7,7 +7,7 @@ import random
 from pathlib import Path
 from time import monotonic
 
-from dreamscale_transport.cosmos3 import MODEL_ID
+from dreamscale_core.cosmos3 import MODEL_ID
 
 from dreamscale import errors
 from dreamscale.config import load_config

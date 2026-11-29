@@ -78,6 +78,10 @@ class ProcessRun:
                     logger.warning("Probe could not join the run from this Miles process; Miles continues: %s", exc)
         return self._handle
 
+    def find_handle(self) -> Any:
+        """The handle only when the run is already open here: never opens it."""
+        return self._handle
+
     def find_samples(self, producer: str) -> Any:
         """``get_samples`` only when the run is already open here: never opens it (a caller on an event loop)."""
         handle = self._handle

@@ -13,6 +13,7 @@ from functools import cached_property
 from io import StringIO
 from typing import (
     Any,
+    Callable,
     ClassVar,
     IO,
     Iterable,
@@ -21,6 +22,7 @@ from typing import (
     Mapping,
     Optional,
     Tuple,
+    TypeVar,
     Union,
 )
 
@@ -31,6 +33,7 @@ from apple_symbols import (
     UserlandSymbolSource,
     find_device_support_symbols,
 )
+from apple_symbols.remote import RemoteQuery
 from rich.console import Console
 from rich.text import Text
 
@@ -40,6 +43,7 @@ from pycrashreport.symbols import KernelSymbolChain, UserlandSymbolChain
 
 
 logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 #: URL of the symbolicator server every report asks for symbols, unless told otherwise
 SERVER_ENVVAR = "PYCRASHREPORT_SERVER"
@@ -569,22 +573,63 @@ class CrashReportBase:
             return None
         return _server.connect(self.symbol_server)
 
+    #: The userland and the kernel symbols of the symbolicator server, for the frames last read
+    _server_symbols: Tuple[
+        Optional[UserlandSymbolSource], Optional[KernelSymbolSource]
+    ] = (None, None)
+    #: Whether frames are read only for the server's symbols to note what they are asked
+    _noting = False
+
     @cached_property
     def _userland_symbols(self) -> Optional[UserlandSymbolSource]:
         """What names userland frames: the symbolicator server first, then this host."""
-        sources: List[UserlandSymbolSource] = []
-        client = self._symbol_client
-        if client is not None and self.product_type and self.build_version:
-            remote = _server.userland_symbols(
-                client, self.product_type, self.build_version
-            )
-            if remote is not None:
-                sources.append(remote)
+        remote = self._server_symbols[0]
+        if self._noting:
+            return remote
+        sources: List[UserlandSymbolSource] = [] if remote is None else [remote]
         if self.device_support_symbols is not None:
             sources.append(self.device_support_symbols)
         if len(sources) > 1:
             return UserlandSymbolChain(sources)
         return sources[0] if sources else None
+
+    def _set_server_symbols(
+        self,
+        userland: Optional[UserlandSymbolSource],
+        kernel: Optional[KernelSymbolSource],
+        noting: bool = False,
+    ) -> None:
+        self._server_symbols = (userland, kernel)
+        self._noting = noting
+        # what names frames is made of them
+        for name in (
+            "_userland_symbols",
+            "_kernel_symbol_source",
+            "_kernel_images_by_address",
+        ):
+            self.__dict__.pop(name, None)
+
+    def _server_query(self, client: Any) -> RemoteQuery:
+        """What asks the symbolicator server for the names of the frames of the report."""
+        return RemoteQuery(client, self.product_type, self.build_version)
+
+    def _named(self, read: Callable[[], _T]) -> _T:
+        """Read frames with ``read``, asking a symbolicator server for all their names at once.
+
+        The frames are read twice then: once with symbols which only note what they are asked,
+        which the server is asked for in one request, and once to name them with its answer.
+        """
+        client = self._symbol_client
+        if client is not None:
+            query = self._server_query(client)
+            symbols: tuple = (None, None)
+            self._set_server_symbols(query.userland, query.kernel, noting=True)
+            try:
+                read()
+                symbols = _server.fetch(query)
+            finally:
+                self._set_server_symbols(*symbols)
+        return read()
 
     def _symbolicate_user_frame(
         self, image: SymbolImage, offset: int, innermost: bool
@@ -606,7 +651,8 @@ class CrashReportBase:
 
     def __rich__(self) -> Text:
         text = Text()
-        text.append(f"{self.incident_id} ", style=STYLE_INCIDENT)
+        if self.incident_id:
+            text.append(f"{self.incident_id} ", style=STYLE_INCIDENT)
         text.append(f"{self.timestamp}\n", style=STYLE_TIMESTAMP)
         text.append(f"{self.filename or ''}\n\n", style=STYLE_FILENAME)
         self._render_details(text)
@@ -737,6 +783,11 @@ class UserModeCrashReport(CrashReportBase):
         """Every thread of the process, with its call stack. Empty for a report in the text format."""
         if not self._is_json:
             return []
+        # read on its own, before the stacks of the other threads are
+        faulting_frames = self.frames
+        return self._named(lambda: self._read_threads(faulting_frames))
+
+    def _read_threads(self, faulting_frames: List[Frame]) -> List[CrashThread]:
         return [
             CrashThread(
                 index=index,
@@ -746,7 +797,7 @@ class UserModeCrashReport(CrashReportBase):
                 crashed=bool(thread.get("triggered")),
                 # the stack of the faulting thread is `frames`, and is not read twice
                 frames=(
-                    self.frames
+                    faulting_frames
                     if index == self.faulting_thread
                     else self._json_frames(thread)
                 ),
@@ -818,7 +869,8 @@ class UserModeCrashReport(CrashReportBase):
     def frames(self) -> List[Frame]:
         result = []
         if self._is_json:
-            return self._json_frames(self._data["threads"][self.faulting_thread])
+            thread = self._data["threads"][self.faulting_thread]
+            return self._named(lambda: self._json_frames(thread))
         else:
             for line in self._text_section(f"Thread {self.faulting_thread} Crashed:"):
                 splitted = line.split()
@@ -998,22 +1050,10 @@ class StackshotReportBase(ProcessesReport):
     @cached_property
     def _kernel_symbol_source(self) -> Optional[KernelSymbolSource]:
         """What names kernel frames: the symbolicator server first, then this host."""
-        sources: List[KernelSymbolSource] = []
-        client = self._symbol_client
-        if client is not None:
-            remote = None
-            if self.kernelcache_uuid is not None:
-                remote = _server.kernel_symbols(client, self.kernelcache_uuid)
-            elif self.product_type and self.build_version:
-                # a stackshot does not tell its kernelcache, only its kernel images
-                remote = _server.kernel_symbols_of_build(
-                    client,
-                    self.product_type,
-                    self.build_version,
-                    self._kernel_image_uuids,
-                )
-            if remote is not None:
-                sources.append(remote)
+        remote = self._server_symbols[1]
+        if self._noting:
+            return remote
+        sources: List[KernelSymbolSource] = [] if remote is None else [remote]
         if self.kernel_symbols is not None:
             sources.append(self.kernel_symbols)
         if len(sources) > 1:
@@ -1028,14 +1068,12 @@ class StackshotReportBase(ProcessesReport):
                 return image[0].lower()
         return None
 
-    @property
-    def _kernel_image_uuids(self) -> List[str]:
-        """UUID of every kernel image the report tells."""
-        return [
-            image[0]
-            for image in self._report_field("binaryImages") or []
-            if image[2] in IMAGE_KINDS_KERNEL
-        ]
+    def _server_query(self, client: Any) -> RemoteQuery:
+        # a stackshot does not tell its kernelcache: the server takes the one of the build
+        # which holds the kernel images of its frames
+        return RemoteQuery(
+            client, self.product_type, self.build_version, self.kernelcache_uuid
+        )
 
     def _report_field(self, name: str) -> Any:
         if self._is_json and isinstance(self._data, dict):
@@ -1205,6 +1243,9 @@ class StackshotReportBase(ProcessesReport):
     @cached_property
     def processes(self) -> List[StackshotProcess]:
         """Every process the report holds, with the call stack of each of its threads."""
+        return self._named(self._read_processes)
+
+    def _read_processes(self) -> List[StackshotProcess]:
         result = []
         for pid, process in (self._report_field("processByPid") or {}).items():
             stackshot_process = StackshotProcess(
@@ -1480,6 +1521,9 @@ class KernelModeCrashReport(StackshotReportBase):
     @cached_property
     def register_frames(self) -> List[Tuple[str, StackshotFrame]]:
         """Where ``pc`` and ``lr`` of `registers` point, of the ones the kernel symbols name."""
+        return self._named(self._read_register_frames)
+
+    def _read_register_frames(self) -> List[Tuple[str, StackshotFrame]]:
         values = {register.name: register.value for register in self.registers}
         result = []
         for name in ("pc", "lr"):
@@ -1750,6 +1794,9 @@ class SpindumpFrame:
     symbol_offset: Optional[int] = None
     #: The text of a line which is not a frame
     note: Optional[str] = None
+    kernel: bool = False
+    #: What the thread was at this frame when the report tells, e.g. ``running`` or ``suspended``
+    state: Optional[str] = None
     children: List["SpindumpFrame"] = field(default_factory=list)
 
     def walk(self, depth: int = 0) -> Iterator[Tuple[int, "SpindumpFrame"]]:
@@ -1760,6 +1807,31 @@ class SpindumpFrame:
 
 
 @dataclass
+class SpindumpThread:
+    """A thread of a process of a spindump of the whole system, with the call tree its samples make."""
+
+    tid: int
+    name: Optional[str] = None
+    queue: Optional[str] = None
+    #: Threads of a queue which did the same share a call tree: all of them, ``tid`` first
+    tids: List[int] = field(default_factory=list)
+    #: What else the report tells of the thread, e.g. ``8 samples (1-8)`` or ``priority 4 (base 4)``
+    details: List[str] = field(default_factory=list)
+    #: The outermost frames
+    frames: List[SpindumpFrame] = field(default_factory=list)
+
+    def walk(self) -> Iterator[Tuple[int, SpindumpFrame]]:
+        """Go over every frame of the call tree, each with its depth."""
+        for frame in self.frames:
+            yield from frame.walk()
+
+    @property
+    def running(self) -> bool:
+        """Whether a sample caught the thread on a CPU."""
+        return any("running" in (frame.state or "") for _depth, frame in self.walk())
+
+
+@dataclass
 class SpindumpProcess:
     """A process of a spindump report, with the call tree its samples make."""
 
@@ -1767,8 +1839,10 @@ class SpindumpProcess:
     pid: Optional[int] = None
     #: What the report tells of the process, e.g. ``Footprint`` or ``Num samples``
     fields: Mapping[str, str] = field(default_factory=dict)
-    #: The outermost frames
+    #: The outermost frames, of a report which does not tell the threads apart
     frames: List[SpindumpFrame] = field(default_factory=list)
+    #: The threads, of a report which tells them apart
+    threads: List[SpindumpThread] = field(default_factory=list)
     images: List[SpindumpImage] = field(default_factory=list)
 
     @property
@@ -1793,13 +1867,16 @@ class SpindumpProcess:
         """Go over every frame of the call tree, each with its depth."""
         for frame in self.frames:
             yield from frame.walk()
+        for thread in self.threads:
+            yield from thread.walk()
 
 
-class SpindumpCrashReport(ProcessesReport):
-    """A report of what processes were doing over a while, as spindump writes for a resource limit.
+class SpindumpCrashReport(StackshotReportBase):
+    """A report of what processes were doing over a while, as spindump writes it.
 
-    A process went over its limit of disk writes, CPU or wakeups, and the samples taken of it
-    meanwhile make a call tree for each process involved.
+    Either for a process which went over its limit of disk writes, CPU or wakeups, where the
+    samples taken of it meanwhile make a call tree for each process involved, or of the whole
+    system as sysdiagnose takes it (``spindump-nosymbols.txt``), with a call tree for each thread.
     """
 
     BUG_TYPES = (
@@ -1810,21 +1887,30 @@ class SpindumpCrashReport(ProcessesReport):
     )
 
     _FIELD = re.compile(r"^([^:\s][^:]*):\s*(.*)$")
-    _STACK_LINE = re.compile(r"^( +)(\d+)\s+(.+)$")
+    #: A kernel frame is starred
+    _STACK_LINE = re.compile(r"^( +\*?)(\d+)\s+(.+)$")
     _FRAME = re.compile(
         r"^(?:\?\?\?|(?P<symbol>.+?)(?: \+ (?P<symbol_offset>\d+))?) "
-        r"\((?P<image>.+) \+ (?P<image_offset>\d+)\) \[(?P<address>0x[0-9a-fA-F]+)\]$"
+        r"\((?P<image>.+) \+ (?P<image_offset>\d+)\) \[(?P<address>0x[0-9a-fA-F]+)\]"
+        r"(?: \((?P<state>.+)\))?$"
     )
     _IMAGE = re.compile(
         r"^\s+(0x[0-9a-fA-F]+) -\s+(0x[0-9a-fA-F]+|\?\?\?)\s+(.+?)\s+<([0-9A-Fa-f-]{36})>(?:\s+(.*))?$"
     )
     _PROCESS = re.compile(
-        r"^Powerstats for:\s+(.+?)(?: \[(\d+)\])?(?: \[unique pid \d+\])?$"
+        r"^(?:Powerstats for|Process):\s+(.+?)(?: \[(\d+)\])?(?: \[unique pid \d+\])?$"
     )
+    _THREAD = re.compile(
+        r"^  Thread (0x[0-9a-fA-F]+(?:,0x[0-9a-fA-F]+)*)(?:\s{4}(.*))?$"
+    )
+    _KERNEL_IMAGE = re.compile(r"^<([0-9A-Fa-f-]{36})>$")
+    #: What follows the text of a spindump of the whole system: its samples, serialized
+    _BINARY_FORMAT = "\nSpindump binary format\n"
     _HEAVIEST_STACK = "Heaviest stack for the target process:"
 
     def _text(self) -> str:
-        return self._data if isinstance(self._data, str) else ""
+        text = self._data if isinstance(self._data, str) else ""
+        return text.partition(self._BINARY_FORMAT)[0]
 
     @cached_property
     def _sections(self) -> List[List[str]]:
@@ -1847,13 +1933,15 @@ class SpindumpCrashReport(ProcessesReport):
         return fields
 
     @classmethod
-    def _parse_frame(cls, count: int, text: str) -> SpindumpFrame:
+    def _parse_frame(cls, count: int, text: str, kernel: bool = False) -> SpindumpFrame:
         match = cls._FRAME.match(text)
         if match is None:
-            return SpindumpFrame(count=count, note=text)
+            return SpindumpFrame(count=count, note=text, kernel=kernel)
         symbol_offset = match.group("symbol_offset")
         return SpindumpFrame(
             count=count,
+            kernel=kernel,
+            state=match.group("state"),
             address=int(match.group("address"), 16),
             image=match.group("image"),
             image_offset=int(match.group("image_offset")),
@@ -1873,7 +1961,9 @@ class SpindumpCrashReport(ProcessesReport):
             if match is None:
                 continue
             indent = len(match.group(1))
-            frame = cls._parse_frame(int(match.group(2)), match.group(3))
+            frame = cls._parse_frame(
+                int(match.group(2)), match.group(3), match.group(1).endswith("*")
+            )
             while path and path[-1][0] >= indent:
                 path.pop()
             (path[-1][1].children if path else roots).append(frame)
@@ -1920,10 +2010,27 @@ class SpindumpCrashReport(ProcessesReport):
     ) -> None:
         """Name the frames the report left unnamed, using the symbols of the images of the process."""
         symbols = self._userland_symbols
-        if symbols is None:
-            return
         for frame in frames:
             if frame.address is None or frame.symbol is not None:
+                continue
+            # only where a sample ended is the address not one to return to
+            innermost = not any(child.address is not None for child in frame.children)
+            kernel_image = self._KERNEL_IMAGE.match(frame.image or "")
+            if frame.kernel and kernel_image and frame.image_offset is not None:
+                # located as a stackshot does: by the UUID of a kernel image and the offset in
+                # its `__TEXT_EXEC`
+                uuid = kernel_image.group(1)
+                named = self._kernel_frame(
+                    uuid,
+                    frame.address - frame.image_offset,
+                    frame.image_offset,
+                    innermost,
+                )
+                if named.image != uuid:
+                    frame.image = named.image
+                frame.symbol, frame.symbol_offset = named.symbol, named.symbol_offset
+                continue
+            if symbols is None or frame.kernel:
                 continue
             image = process.image_at(frame.address)
             if image is None:
@@ -1931,8 +2038,6 @@ class SpindumpCrashReport(ProcessesReport):
             symbol_image = symbols.image_by_uuid(image.uuid)
             if symbol_image is None:
                 continue
-            # only where a sample ended is the address not one to return to
-            innermost = not any(child.address is not None for child in frame.children)
             symbol = self._symbolicate_user_frame(
                 symbol_image, frame.address - image.start, innermost
             )
@@ -1942,6 +2047,9 @@ class SpindumpCrashReport(ProcessesReport):
     @cached_property
     def processes(self) -> List[SpindumpProcess]:
         """Every process the report holds, with the call tree of its samples."""
+        return self._named(self._read_processes)
+
+    def _read_processes(self) -> List[SpindumpProcess]:
         result = []
         for lines in self._sections[1:]:
             match = self._PROCESS.match(lines[0])
@@ -1953,12 +2061,38 @@ class SpindumpCrashReport(ProcessesReport):
                 (i for i, line in enumerate(lines) if line.strip() == "Binary Images:"),
                 len(lines),
             )
+            thread_starts = [
+                i
+                for i, line in enumerate(lines[:images_start])
+                if self._THREAD.match(line)
+            ]
             process = SpindumpProcess(
                 name=match.group(1),
                 pid=int(match.group(2)) if match.group(2) else None,
                 fields=self._parse_fields(lines[1:stack_start]),
-                frames=self._parse_tree(lines[stack_start:images_start]),
+                frames=[]
+                if thread_starts
+                else self._parse_tree(lines[stack_start:images_start]),
             )
+            for start, end in zip(thread_starts, thread_starts[1:] + [images_start]):
+                thread = self._THREAD.match(lines[start])
+                tids = [int(tid, 16) for tid in thread.group(1).split(",")]
+                process.threads.append(
+                    SpindumpThread(
+                        tid=tids[0],
+                        tids=tids,
+                        frames=self._parse_tree(lines[start + 1 : end]),
+                    )
+                )
+                for detail in re.split(r"\s{4,}", thread.group(2) or ""):
+                    name = re.fullmatch(r'Thread name "(.*)"', detail)
+                    queue = re.fullmatch(r'DispatchQueue "(.*)"\(\d+\)', detail)
+                    if name:
+                        process.threads[-1].name = name.group(1)
+                    elif queue:
+                        process.threads[-1].queue = queue.group(1)
+                    elif detail:
+                        process.threads[-1].details.append(detail)
             for line in lines[images_start:]:
                 image = self._IMAGE.match(line)
                 if image:
@@ -2026,6 +2160,17 @@ class SpindumpCrashReport(ProcessesReport):
         if self.product_type:
             text.append("Device: ", style=STYLE_LABEL)
             text.append(f"{self.product_type}, {self.fields.get('OS Version')}\n")
+        if not self.event:
+            # of the whole system: read off the report itself, as listing `processes` names
+            # every frame of every thread
+            for name in ("Duration", "Steps"):
+                if name in self.fields:
+                    _render_field(text, name, self.fields[name])
+            _render_field(text, "Processes", str(len(self._sections) - 1))
+            text.append(
+                "\tCall stacks are printed for the processes asked for, by name or pid.\n",
+                style=STYLE_IDENTIFIER,
+            )
         if self.heaviest_stack:
             text.append("Heaviest stack:\n", style=STYLE_LABEL)
             for frame in self.heaviest_stack:
@@ -2049,8 +2194,23 @@ class SpindumpCrashReport(ProcessesReport):
             if process.fields.get("Num samples"):
                 details.append(f"samples: {process.fields['Num samples']}")
             text.append(f" ({', '.join(details)})\n" if details else "\n")
-            for depth, frame in process.walk():
-                self._render_frame(text, frame, indent="\t" + "  " * depth)
+            for frame in process.frames:
+                for depth, child in frame.walk():
+                    self._render_frame(text, child, indent="\t" + "  " * depth)
+            for thread in process.threads:
+                text.append("\tThread: ", style=STYLE_LABEL)
+                text.append("tid " + ", ".join(f"0x{tid:x}" for tid in thread.tids))
+                if thread.name:
+                    text.append(f" {thread.name}", style=STYLE_DETAIL)
+                text.append("\n")
+                if thread.queue:
+                    _render_field(text, "\t\tQueue", thread.queue, STYLE_DETAIL)
+                if thread.details:
+                    text.append(
+                        f"\t\t{', '.join(thread.details)}\n", style=STYLE_IDENTIFIER
+                    )
+                for depth, frame in thread.walk():
+                    self._render_frame(text, frame, indent="\t\t" + "  " * depth)
         return text
 
     @staticmethod
@@ -2059,6 +2219,8 @@ class SpindumpCrashReport(ProcessesReport):
         if frame.address is None:
             text.append(f"{frame.note}\n", style=STYLE_IDENTIFIER)
             return
+        if frame.kernel:
+            text.append("kernel ", style=STYLE_IDENTIFIER)
         _render_location(
             text,
             frame.image,
@@ -2067,6 +2229,9 @@ class SpindumpCrashReport(ProcessesReport):
             frame.symbol_offset,
             frame.image_offset,
         )
+        if frame.state:
+            text.right_crop(1)
+            text.append(f" ({frame.state})\n", style=STYLE_FAILURE)
 
 
 def render_processes(
@@ -2098,7 +2263,9 @@ def render_processes(
             "--process, --all and --running apply to crash, panic, stackshot and spindump reports only"
         )
     if running and not isinstance(report, StackshotReportBase):
-        raise ValueError("--running applies to panic and stackshot reports only")
+        raise ValueError(
+            "--running applies to panic, stackshot and spindump reports only"
+        )
     selected: list = []
     if all_processes:
         selected = list(report.processes)
@@ -2114,7 +2281,18 @@ def render_processes(
 
 def get_crash_report_from_file(crash_report_file: IO) -> CrashReportBase:
     """Parse a report, its metadata line first, with the class dedicated to its bug type."""
-    header = json.loads(crash_report_file.readline())
+    first = crash_report_file.readline()
+    try:
+        header = json.loads(first)
+    except json.JSONDecodeError:
+        # a spindump as sysdiagnose stores it is the text alone, with no metadata line
+        if not first.startswith("Date/Time:"):
+            raise
+        return SpindumpCrashReport(
+            {"timestamp": first.split(":", 1)[1].strip(), "name": "spindump"},
+            first + crash_report_file.read(),
+            crash_report_file.name,
+        )
     report_class = CrashReportBase.parser_for(header["bug_type"])
     return report_class(header, crash_report_file.read(), crash_report_file.name)
 

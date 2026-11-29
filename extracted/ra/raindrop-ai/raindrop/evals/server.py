@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, StrictInt, ValidationError
 
 from .agents import DefinedEvalAgent, EvalParameterError
 from .client import EvalClient
-from .datasets import read_eval_dataset
+from .datasets import read_dataset
 from .models import Destination, EvalSuite
 from .runner import EvalSuiteRunSession, read_details
 
@@ -75,7 +75,7 @@ class EvalHandler:
                 }
             if replay["status"] != "queued":
                 return 409, {"error": "Run is already claimed"}
-            dataset = await read_eval_dataset(
+            dataset = await read_dataset(
                 self.client,
                 replay["dataset_id"],
                 version_id=replay["dataset_version_id"],
@@ -84,8 +84,8 @@ class EvalHandler:
             # UI endpoint execution captures rows. Grading is scheduled by the caller separately.
             suite = EvalSuite.model_construct(
                 name=agent.name,
-                dataset=dataset.dataset.slug,
-                dataset_version_id=dataset.version.id,
+                dataset=dataset.dataset.id,
+                dataset_version_id=dataset.dataset.version_id,
                 evaluators=[],
                 agent=agent,
                 concurrency=invocation.concurrency,

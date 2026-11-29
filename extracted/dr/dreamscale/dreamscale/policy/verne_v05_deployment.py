@@ -10,7 +10,8 @@ progress, absolute in the robot frame; the robot side turns them into joint targ
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 from dreamscale_core.verne_v05_deploy import (
@@ -75,6 +76,47 @@ class VerneV05SessionDeployment:
         """Arm ``arm``'s returned jaw (0 closed, 1 open) in your gripper's units."""
         return raw_gripper(self.gripper_range[arm] if self.gripper_range else None, value)
 
+    @property
+    def maps_grippers(self) -> bool:
+        """Whether your grippers' units are not the wire's: a custom robot's gripper_range. The
+        bimanual YAM preset's rig reads the wire's 0-1 itself (its adapter's gripper profile)."""
+        return bool(self.gripper_range) and self.preset != PRESET
+
+    def wire_observation(self, observation: Any) -> Any:
+        """Your observation as the session sends it: each arm's gripper reading as the wire's
+        jaw (``jaw``: by the gripper range, clipped to 0-1)."""
+        from dreamscale import errors
+        from dreamscale.robot import RobotObservation
+
+        if not isinstance(observation, RobotObservation):
+            raise errors.observation_error(
+                "observation", f"a {type(observation).__name__}",
+                "an observation from dreamscale.robot.observation, whose grippers this "
+                "deployment's gripper_range maps",
+            )
+        if len(observation.state) != self.state_dim:
+            return observation  # not this robot's state: refused before it is sent
+        state = list(observation.state)
+        for arm, index in enumerate(gripper_indices(self.arms)):
+            state[index] = self.jaw(arm, state[index])
+        return replace(observation, state=tuple(state))
+
+    def robot_action(self, row: Sequence[float]) -> tuple[float, ...]:
+        """A returned row with each arm's jaw (0 closed, 1 open) in your gripper's units."""
+        values = [float(value) for value in row]
+        for arm, index in enumerate(gripper_indices(self.arms)):
+            values[index] = self.raw_gripper(arm, values[index])
+        return tuple(values)
+
+    def wire_action(self, row: Sequence[float]) -> tuple[float, ...]:
+        """``robot_action``'s inverse, unclipped: a committed row in your gripper's units as the
+        wire's, so the server pins the jaw it returned."""
+        values = [float(value) for value in row]
+        for (closed, opened), index in zip(self.gripper_range, gripper_indices(self.arms),
+                                           strict=True):
+            values[index] = (values[index] - closed) / (opened - closed)
+        return tuple(values)
+
     @classmethod
     def from_json(cls, data: Any) -> VerneV05SessionDeployment:
         """Strict on what it reads, tolerant of fields it doesn't."""
@@ -123,6 +165,9 @@ class VerneV05SessionDeployment:
             or not features or features != sorted(set(features))
             or len(set(result.camera_keys)) != len(result.cameras)
             or (result.arms == SINGLE_ARM and "camera_0" in features)
+            or (result.gripper_range is not None and (
+                len(result.gripper_range) != len(result.arms)
+                or any(len(span) != 2 or span[0] == span[1] for span in result.gripper_range)))
         ):
             raise ValueError("invalid Verne V0.5 deployment shape or action contract")
         if result.preset == PRESET and (

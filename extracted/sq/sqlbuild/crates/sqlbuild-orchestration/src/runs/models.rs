@@ -490,7 +490,7 @@ pub struct RunEventRecord {
     /// A summary of what an event names, such as a member retry, the command a worker started or why an audit was not run; never error or SQL text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// For a check's result: its name as declared, its ID and this result's, and the rows it found; never its SQL or rows.
+    /// For a check's result: its name as declared, its ID and this result's, and how many rows it found; never its SQL or rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -499,6 +499,12 @@ pub struct RunEventRecord {
     pub check_result_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_rows: Option<i64>,
+    /// What `check_rows` counts, agreeing with it, such as `duplicated values` or `rows with a null`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_rows_are: Option<String>,
+    /// How many of those rows the run kept, which `view.evidence` reads; absent when it kept none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_evidence_rows: Option<i64>,
     /// For a phase of a worker's command, such as `compiled` or `planned`: what it counted, what it is about and its sub-steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
@@ -830,6 +836,22 @@ pub struct SinkDelivery {
 }
 
 impl RunChange {
+    /// Work inside the run moved on, leaving the run's own status as it was.
+    pub(crate) const fn is_progress(&self) -> bool {
+        matches!(
+            self,
+            Self::NodeStarted { .. }
+                | Self::NodeProgress { .. }
+                | Self::NodeLog { .. }
+                | Self::NodeFinished { .. }
+                | Self::CheckStarted { .. }
+                | Self::CheckFinished { .. }
+                | Self::Compiled { .. }
+                | Self::AuditFailuresIgnored { .. }
+                | Self::SinkDeliveries { .. }
+        )
+    }
+
     pub(crate) const fn event_type(&self) -> &'static str {
         match self {
             Self::Launched { .. } => RUN_LAUNCHED_EVENT,
@@ -1055,6 +1077,26 @@ pub struct CommandPlan {
     pub job_settings: BTreeMap<String, serde_json::Value>,
 }
 
+/// How an ad-hoc build fits a rerun of the runs its selectors name, which decides whether `run.rerun` authorizes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RerunFit {
+    /// It names no past run: an ad-hoc build under `run.adhoc`.
+    NotRerun,
+    /// It reruns within the runs it names, under `run.rerun`.
+    Within,
+    /// It names runs but goes beyond them, so it needs `run.adhoc`, and this says how.
+    Beyond(String),
+}
+
+/// A frozen ad-hoc request with its verb, how it fits a rerun of the runs it names, and which of those are still under way.
+#[derive(Debug)]
+pub(crate) struct FrozenAdhoc {
+    pub verb: String,
+    pub request: RunRequest,
+    pub fit: RerunFit,
+    pub still_running: Vec<RunSoFar>,
+}
+
 /// One permission the run needs and whether the person holds it on every resolved node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AdhocPermission {
@@ -1076,6 +1118,20 @@ pub struct AdhocCheck {
     /// Why the command cannot run regardless of permissions, such as a refused flag or an unknown selector.
     pub error: Option<String>,
     pub launchable: bool,
+    /// The runs the selection names that are still under way, whose `failed:` and `skipped:` take only what ended before the request.
+    #[serde(default)]
+    pub still_running: Vec<RunSoFar>,
+}
+
+/// A run a selection names that is still under way: the launch freezes what it had failed and skipped by then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RunSoFar {
+    /// The run's ID as the selection wrote it.
+    pub run: String,
+    /// Its nodes and audits that had failed, which `failed:` takes.
+    pub failed: usize,
+    /// Its nodes those failures block: skipped, or still to run but never to be built because of them; `skipped:` takes them.
+    pub skipped: usize,
 }
 
 /// A person's change to the run queue: a published job, a command the planner resolves on the server, or a cancellation.
@@ -1200,7 +1256,7 @@ pub struct PastRunResults {
     pub selected: BTreeSet<String>,
     /// Its failed, cancelled and never-reached nodes, and its failed audits.
     pub failed: BTreeSet<String>,
-    /// The nodes it skipped because something they depend on failed.
+    /// The nodes it skipped because something they depend on failed; for a run still under way, also those its failures keep it from building.
     pub skipped: BTreeSet<String>,
 }
 

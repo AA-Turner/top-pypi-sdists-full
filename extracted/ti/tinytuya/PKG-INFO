@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tinytuya
-Version: 1.21.1
+Version: 1.21.2
 Summary: Python module to interface with Tuya WiFi smart devices
 Home-page: https://github.com/jasonacox/tinytuya
 Author: Jason Cox

@@ -186,12 +186,14 @@ def run_episode(env: Any, policy: Any, *, instruction: str, max_steps: int,
     obs = env.reset()
     controller = Controller(obs)
     cameras = policy.deployment.cameras
-    clock = ModelClock(lambda o: policy.next_action(o, instruction=instruction))
+    clock = ModelClock(lambda o: policy.next_action(o, instruction=instruction, pace=False))
+    agent_key = next((c.key for c in cameras if c.feature == "camera_2"), None)
     started = time.monotonic()
     for step in range(max_steps):
         model_obs = observation(env, obs, controller, cameras)
         if frames is not None:
-            frames.append(np.asarray(env.agent_frame(obs))[::-1])
+            agent = dict(model_obs.cameras).get(agent_key) if agent_key else None
+            frames.append(agent if agent is not None else np.asarray(env.agent_frame(obs))[::-1])
         if show is not None:
             show(obs)
         pose, jaw = clock.target(step, model_obs)

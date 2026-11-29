@@ -83,6 +83,8 @@ pub(crate) struct ControlTransaction {
     /// The store it began on, for reads that run in their own short transactions, such as a whole snapshot's nodes.
     pub(crate) store: ControlStore,
     pub(crate) now: DateTime<Utc>,
+    /// How it began: a read transaction never writes, and takes no turn on the writer gate.
+    pub(crate) mode: TransactionMode,
     pub(crate) changes: BTreeSet<Change>,
     pub(crate) notifications: Option<broadcast::Sender<ChangeMessage>>,
     /// This process's turn to write a SQLite store, held until the transaction ends.
@@ -109,7 +111,10 @@ impl ControlTransaction {
 /// Transaction-local invalidations, not another durable lifecycle or event log.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Change {
+    /// The run itself changed: queued, claimed, started, ended, cancelled, retried or acknowledged.
     Run(Uuid),
+    /// Work inside the run moved on, such as a node finishing; run listings never hear of it.
+    RunProgress(Uuid),
     Trigger(Uuid),
     Snapshot(Uuid, String),
     NodeStatus(Uuid, String),

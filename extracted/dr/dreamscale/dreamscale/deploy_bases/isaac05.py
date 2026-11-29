@@ -8,8 +8,22 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from dreamscale_core.isaac05_deploy import CONTEXT_FRAMES, MAX_MODEL_HORIZON
+
 from dreamscale.control import ControlPlaneClient
-from dreamscale.deploy_bases import Base, DeployBase, ExportedBase, cli, cmd
+from dreamscale.deploy_bases import (
+    Base,
+    Create,
+    DeployBase,
+    Detect,
+    ExportedBase,
+    Fact,
+    Rtc,
+    Session,
+    Show,
+    cli,
+    cmd,
+)
 
 NAME = "isaac05-base"
 PUBLIC = "isaac0.5"
@@ -22,7 +36,6 @@ CLI = Base({"bimanual_yam": "Bimanual YAM", "so101": "SO-101", "custom": "Custom
     ("Saving", ("validating", "sealing", "built")),
     ("Testing on a server", ("qualifying", "ready", "failed")),
 ), "usually about 15 min")
-CONTEXT_FRAMES = (1, 3)
 # The robots `dreamscale run <robot>` drives, by the preset each one is.
 _RUNNERS = {"bimanual_yam": "yam", "so101": "so101"}
 
@@ -42,42 +55,21 @@ def isaac05_robot_line(checkpoint: dict) -> str:
     if spec.get("n_obs_steps") is not None:
         frames = spec["n_obs_steps"]
         parts.append(f"{frames} frame{'s' if frames != 1 else ''} per camera")
-    if checkpoint.get("rtc_method") and checkpoint.get("status") != "building":
-        parts.append(f"RTC {cmd.prefix_rtc(checkpoint)}")
+    if checkpoint.get("status") != "building" and (rtc := cmd.prefix_rtc(checkpoint)):
+        parts.append(f"RTC {rtc}")
     elif not checkpoint.get("rtc_method") and spec.get("trained_rtc_max_delay"):
         parts.append(f"trained with RTC (up to {spec['trained_rtc_max_delay']} actions)")
     return " · ".join(parts)
 
 
-def _describe_isaac05(checkpoint: dict) -> list[str]:
-    source = checkpoint.get("source") or {}
-    revision = source.get("resolved_revision") or source.get("revision") or "main"
+def _isaac05_facts(checkpoint: dict) -> list[Fact]:
     spec = checkpoint.get("embodiment") or {}
-    where = f"hf://{source.get('repo')}@{revision}"
-    if source.get("kind") == "training":
-        where = f"training run {source.get('repo')}"
     cameras = ", ".join(f"{c.get('key')} → {c.get('view')}" for c in spec.get("cameras") or [])
-    lines = [
-        f"{cmd._title(checkpoint)}  (Isaac 0.5)",
-        *cmd._id_line(checkpoint),
-        f"  robot:    {isaac05_robot_line(checkpoint)}",
-        *([f"  cameras:  {cameras}"] if cameras else []),
-        f"  actions:  {spec.get('action_space') or 'model_defined'}"
-        + (f" ({spec['joint_unit']})" if spec.get("joint_unit") else ""),
-        f"  rtc:      {cmd.prefix_rtc(checkpoint)}",
-        f"  region:   {cmd.region_line(checkpoint)}",
-        f"  status:   {checkpoint['status']}",
-        f"  source:   {where}",
-        f"  size:     {cmd._gb(checkpoint.get('size_bytes'))}",
+    return [
+        *([Fact("cameras", "cameras", cameras)] if cameras else []),
+        Fact("actions", "actions", f"{spec.get('action_space') or 'model_defined'}"
+             + (f" ({spec['joint_unit']})" if spec.get("joint_unit") else "")),
     ]
-    if cmd.autoscaling(checkpoint):
-        lines.append(f"  robots:   {cmd.robots_line(checkpoint)} (scales automatically)")
-    if checkpoint.get("keep_warm") is not None:
-        lines.append(f"  warm:     {cmd.keep_warm_line(checkpoint)}")
-    error = checkpoint.get("error")
-    if error:
-        lines += [f"  error:    {error['code']}: {error['message']}", f"  fix:      {error['fix']}"]
-    return lines
 
 
 def _trained(found: dict) -> int:
@@ -133,9 +125,10 @@ def run_add_isaac05(*, repo: str, revision=None, name=None, hf_token=None, prese
                     sleep=time.sleep):
     """Read an Isaac 0.5 export on the Hub, pin the resolved commit, and deploy it on a robot:
     a preset (Bimanual YAM, SO-101) or a custom robot's cameras (key=view) and statistics'
-    dataset. The deployment seals its context frames (1 or 3; default 3), the actions it
-    executes per chunk (1-50; default 30) and its RTC (default: trained where the export
-    trained it, with every prefix row it trained, else off)."""
+    dataset. The deployment seals its context frames (1 or 3; default follows the export),
+    the actions it executes per chunk (1 to the export's horizon, up to 64; default follows
+    the export) and its RTC (default: trained where the export trained it, with every prefix
+    row it trained, else off)."""
     folder = cmd._local_source(repo, NAME)
     if folder and (revision or hf_token):
         raise cmd._invalid("a local folder has no Hub revision or token",
@@ -152,8 +145,11 @@ def run_add_isaac05(*, repo: str, revision=None, name=None, hf_token=None, prese
     if context is not None and context not in CONTEXT_FRAMES:
         raise cmd._invalid("--context is 1 or 3 frames per camera",
                            "pass --context 3 (the default) or --context 1")
-    if executed is not None and not 1 <= executed <= 50:
-        raise cmd._invalid("--executed is 1-50 actions per chunk", "pass --executed 30")
+    if executed is not None and not 1 <= executed <= MAX_MODEL_HORIZON:
+        raise cmd._invalid(
+            f"--executed is 1-{MAX_MODEL_HORIZON} actions per chunk",
+            f"pass --executed 1-{MAX_MODEL_HORIZON}",
+        )
     token = None if folder else cmd.hugging_face.token(hf_token)
     if folder:
         found = cmd._inspect_local(client_factory, folder, print_fn, base=NAME)
@@ -166,6 +162,17 @@ def run_add_isaac05(*, repo: str, revision=None, name=None, hf_token=None, prese
                            "update the SDK and retry")
     for line in isaac05_found_lines(found):
         print_fn(line)
+    horizon = (found.get("detected") or {}).get("model_horizon")
+    if (
+        executed is not None
+        and type(horizon) is int
+        and horizon > 0
+        and executed > horizon
+    ):
+        raise cmd._invalid(
+            f"this export outputs {horizon} actions per chunk, so --executed must be 1-{horizon}",
+            f"pass --executed 1-{horizon}",
+        )
     trained = _trained(found)
     method = rtc or ("trained" if rtc_prefix is not None else None)
     if method == "trained" and not trained:
@@ -296,7 +303,7 @@ EXPORTED = ExportedBase(
     "dreamscale.policy.isaac05_deployment:Isaac05SessionDeployment",
     "dreamscale.policy.isaac05_deployment:runtime_contract",
 )
-# The catalog model runs in sync unless a run asks for async (its RTC is training-time).
+# The catalog models run async by default, matching deployments on the base (DSL-617).
 CATALOG_EXPORTED = ExportedBase(
     "Isaac 0.5",
     "dreamscale.policy.isaac05_deployment:Isaac05SessionDeployment",
@@ -305,12 +312,16 @@ CATALOG_EXPORTED = ExportedBase(
 BASE = DeployBase(
     family="isaac05", name=NAME, label="Isaac 0.5", cli=CLI,
     aliases=(PUBLIC, "isaac05"), creates_as=PUBLIC,
-    robot_line=isaac05_robot_line, describe=_describe_isaac05, shows_rtc=True, runner=runner,
-    set_rtc=set_rtc, detects_as_base=True, found_lines=isaac05_found_lines,
-    create=_create_isaac05, exported=EXPORTED,
-    # Perceptron's Isaac-0.5-YAM, -SO100_101 and -LIBERO as catalog models on Dreamscale Labs'
-    # deployments: a session carries its deployment's block, run in sync by default (each chunk
-    # to its end; `--mode async` replans with a package's training-time RTC; DSL-457).
-    catalog_exports={"isaac05-yam": CATALOG_EXPORTED, "isaac05-so101": CATALOG_EXPORTED,
-                     "isaac05-libero": CATALOG_EXPORTED},
+    create=Create(command=_create_isaac05),
+    show=Show(robot_line=isaac05_robot_line, facts=_isaac05_facts, lists_rtc=True),
+    detect=Detect(as_itself=True, found_lines=isaac05_found_lines),
+    rtc=Rtc(set=set_rtc),
+    session=Session(
+        exported=EXPORTED, runner=runner,
+        # Perceptron's Isaac-0.5-YAM, -SO100_101 and -LIBERO as catalog models on Dreamscale
+        # Labs' deployments: a session carries its deployment's block and runs async by default
+        # (replanning with training-time RTC; `--mode sync` runs each chunk to its end; DSL-617).
+        catalog_exports={"isaac05-yam": CATALOG_EXPORTED, "isaac05-so101": CATALOG_EXPORTED,
+                         "isaac05-libero": CATALOG_EXPORTED},
+    ),
 )

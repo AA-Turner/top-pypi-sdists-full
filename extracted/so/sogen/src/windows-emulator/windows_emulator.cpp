@@ -857,6 +857,23 @@ namespace sogen
             return settings.use_instruction_precision && emu.get_guest_cpu(0).supports_instruction_counting() &&
                    emu.supports_global_memory_execution_hooks();
         }
+
+        std::unique_ptr<guest_machine> validate_machine(std::unique_ptr<guest_machine> emu, const emulator_settings& settings,
+                                                        const bool custom_clock)
+        {
+            const auto precision = runs_with_instruction_precision(settings, *emu);
+            if (emu->guest_sees_host_shared_data() &&
+                (precision || settings.use_relative_time || custom_clock || settings.keep_guest_time_across_snapshots ||
+                 intercepts_kusd(settings, precision, *emu)))
+            {
+                throw std::invalid_argument("The " + emu->get_name() +
+                                            " backend shows the guest the host's KUSER_SHARED_DATA and time: instruction precision, "
+                                            "relative time, a custom clock, guest time kept across snapshots and an intercepted KUSD "
+                                            "are unavailable");
+            }
+
+            return emu;
+        }
     }
 
     PEMachineType get_application_machine(const emulator_settings& settings, application_settings app_settings)
@@ -906,7 +923,7 @@ namespace sogen
 
     windows_emulator::windows_emulator(std::unique_ptr<guest_machine> emu, const emulator_settings& settings, emulator_callbacks callbacks,
                                        emulator_interfaces interfaces)
-        : emu_(std::move(emu)),
+        : emu_(validate_machine(std::move(emu), settings, interfaces.clock != nullptr)),
           use_native_timestamp_counter_(!interfaces.clock && !settings.use_relative_time &&
                                         this->emu_->supports_native_timestamp_counter()),
           clock_(std::make_unique<scheduler_clock>(get_clock(interfaces, this->executed_instructions_, settings.use_relative_time))),
@@ -953,6 +970,7 @@ namespace sogen
           spoof_gpu_features_(settings.spoof_gpu_features),
           steam_app_tickets_(settings.steam_app_tickets),
           elevated_(settings.elevated),
+          allow_child_processes_(settings.allow_child_processes),
           max_display_mode_(settings.max_display_mode),
           vcpu_count_(static_cast<uint32_t>(this->emu_->vcpu_count()))
     {
@@ -2771,6 +2789,16 @@ namespace sogen
             }
         }
 
+        // win32kfull's xxxMouseActivate.
+        const auto activate_from_input = [&] {
+            if (thread->active_window != event.window)
+            {
+                thread->foreground_activation_allowed = false;
+                this->process.foreground_activation_allowed = false;
+            }
+            this->set_foreground_window(event.window);
+        };
+
         if (is_pointer_message(event.message))
         {
             // Track the cursor in screen coordinates (client origin + client-local position) so GetCursorPos
@@ -2823,7 +2851,7 @@ namespace sogen
             // CMouseProcessor::UpdateForegroundForInput does: motion, releases and the wheel leave it.
             if (is_mouse_button_down_message(event.message))
             {
-                this->set_foreground_window(event.window);
+                activate_from_input();
             }
 
             const auto target = route_pointer(this->process, event.window, point_x(l_param), point_y(l_param));
@@ -2842,7 +2870,7 @@ namespace sogen
         {
             // The window just became active/focused: make it the foreground window so polling APIs
             // (GetForegroundWindow/GetActiveWindow) agree with the activation the game just received.
-            this->set_foreground_window(event.window);
+            activate_from_input();
         }
         else if ((event.message == WM_ACTIVATE && event.wParam == 0) && this->process.foreground_window == event.window)
         {

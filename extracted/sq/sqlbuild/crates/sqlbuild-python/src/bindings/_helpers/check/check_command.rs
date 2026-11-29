@@ -1,5 +1,7 @@
 //! `sqb check`: run the selected Python checks after their Python dependencies.
 
+use std::collections::BTreeSet;
+
 use sqlbuild_host::entries::models::{ExecutorHost, UserCodeHost};
 use sqlbuild_python_base::records::main::construct::new_error::new_error;
 
@@ -313,7 +315,7 @@ fn prepare<'py>(
         ],
     )?;
     let lifecycle_plan: Bound<'py, PyAny> =
-        build_python_sql_run_lifecycle(&selection, &python_graph)?;
+        build_python_sql_run_lifecycle(&selection, &python_graph, BTreeSet::new())?;
     let relation_refs: Bound<'py, PyAny> = call_with(
         &native_field(&python_graph, "selected_sql_refs")?,
         &[("selected_names", check_names.clone().into_any())],
@@ -410,7 +412,7 @@ fn record_run_state<'py>(
     )
 }
 
-/// Run ingress loaders and read-side dependencies, then the checks themselves.
+/// Run ingress loaders and read-side dependencies, then the checks themselves; `sqb check` takes no cursor window, so it names no SQL-stage sources for the window refusal.
 fn run_checks<'py>(
     invocation: &Bound<'py, PyAny>,
     prepared: &Prepared<'py>,
@@ -440,6 +442,7 @@ fn run_checks<'py>(
                 native_field(invocation, "discovered_inputs")?.getattr("loader_functions")?,
             ),
             ("source_map", source_map.clone()),
+            ("sql_stage_sources", PyTuple::empty(py).into_any()),
             (
                 "runtime",
                 node_runtime(invocation, prepared, (connection, providers, false))?,

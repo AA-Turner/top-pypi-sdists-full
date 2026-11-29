@@ -29,8 +29,8 @@ except ImportError:
     pytz = Pytz  # keeps quantifiedcode happy
 
 from . import behavior
-from .base import (VERSION, VObjectError, NativeError, ValidateError, ParseError,
-                   Component, ContentLine, logger, registerBehavior,
+from .base import (VObjectError, NativeError, ValidateError, ParseError,
+                   Component, ContentLine, get_prodid, logger, registerBehavior,
                    backslashEscape, foldOneLine)
 
 
@@ -38,7 +38,6 @@ from .base import (VERSION, VObjectError, NativeError, ValidateError, ParseError
 DATENAMES = ("rdate", "exdate")
 RULENAMES = ("exrule", "rrule")
 DATESANDRULES = ("exrule", "rrule", "rdate", "exdate")
-PRODID = u"-//PYVOBJECT//NONSGML Version %s//EN" % VERSION
 
 WEEKDAYS = "MO", "TU", "WE", "TH", "FR", "SA", "SU"
 FREQUENCIES = ('YEARLY', 'MONTHLY', 'WEEKLY', 'DAILY', 'HOURLY', 'MINUTELY',
@@ -80,7 +79,7 @@ def getTzid(tzid, smart=True):
                 tz = timezone(tzid)
                 registerTzid(toUnicode(tzid), tz)
             except UnknownTimeZoneError as e:
-                logging.error(e)
+                logging.error("Unknown Timezone: %r", e.args[0])
         except ImportError as e:
             logging.error(e)
     return tz
@@ -136,8 +135,10 @@ class TimezoneComponent(Component):
                       'tzoffsetto', 'tzid')
         # serialize encodes as utf-8, cStringIO will leave utf-8 alone
         buffer = six.StringIO()
-        # allow empty VTIMEZONEs
-        if len(self.contents) == 0:
+        # allow empty VTIMEZONEs, and ones without any STANDARD or DAYLIGHT
+        # observance: RFC 5545 requires one, but some clients write only a
+        # TZID.  Properties using that TZID are then resolved by name.
+        if 'standard' not in self.contents and 'daylight' not in self.contents:
             return None
 
         def customSerialize(obj):
@@ -335,6 +336,10 @@ class TimezoneComponent(Component):
         if tzinfo is None or (not allowUTC and tzinfo_eq(tzinfo, utc)):
             return None
 
+        # Try a zoneinfo (CPython 3.9+) first.
+        if hasattr(tzinfo, 'key'):
+            return toUnicode(tzinfo.key)
+
         # Try pytz tzid key
         if hasattr(tzinfo, 'tzid'):
             return toUnicode(tzinfo.tzid)
@@ -363,7 +368,7 @@ class TimezoneComponent(Component):
     def __repr__(self):
         return self.__str__()
 
-    def prettyPrint(self, level, tabwidth):
+    def prettyPrint(self, level=0, tabwidth=3):
         pre = ' ' * level * tabwidth
         print(pre, self.name)
         print(pre, "TZID:", self.tzid)
@@ -396,7 +401,7 @@ class RecurringComponent(Component):
 
     def getrruleset(self, addRDate=False):
         """
-        Get an rruleset created from self.
+        Get an rruleset created from this component.
 
         If addRDate is True, add an RDATE for dtstart if it's not included in
         an RRULE or RDATE, and count is decremented if it exists.
@@ -438,9 +443,17 @@ class RecurringComponent(Component):
                     elif type(line.value[0]) == datetime.date:
                         for dt in line.value:
                             addfunc(datetime.datetime(dt.year, dt.month, dt.day))
+                    elif type(line.value[0] == type(tuple())):
+                        # PERIOD can be (datetime,datetime) or (datetime,duration)
+                        period = line.value[0]
+                        if type(period[1]) == datetime.datetime:
+                            addfunc(period[0])
+                        elif type(period[1]) == datetime.timedelta:
+                            addfunc(period[0])
+                        else:
+                            raise TypeError("Failed to convert PERIOD value")
                     else:
-                        # ignore RDATEs with PERIOD values for now
-                        pass
+                        raise TypeError("Failed to convert RDATE value")
                 elif name in RULENAMES:
                     # a Ruby iCalendar library escapes semi-colons in rrules,
                     # so also remove any backslashes
@@ -872,14 +885,20 @@ class MultiDateBehavior(behavior.Behavior):
             obj.value_param = 'DATE'
             obj.value = ','.join([dateToString(val) for val in obj.value])
             return obj
-        # Fixme: handle PERIOD case
         else:
             if obj.isNative:
                 obj.isNative = False
                 transformed = []
                 tzid = None
                 for val in obj.value:
-                    if tzid is None and type(val) == datetime.datetime:
+                    if getattr(obj, "value_param", "DATE-TIME").upper() == "PERIOD":
+                        if type(val[0]) is datetime.datetime and type(val[1]) is datetime.timedelta:
+                            transformed.append(periodToString(val))
+                            continue
+                        if type(val[0]) is datetime.datetime and type(val[1]) is datetime.datetime:
+                            transformed.append(dateTimeToString(val[0]) + '/' + dateTimeToString(val[1]))
+                            continue
+                    if tzid is None and type(val) is datetime.datetime:
                         tzid = TimezoneComponent.registerTzinfo(val.tzinfo)
                         if tzid is not None:
                             obj.tzid_param = tzid
@@ -955,7 +974,7 @@ class VCalendar2_0(VCalendarComponentBehavior):
             if comp.behavior is not None:
                 comp.behavior.generateImplicitParameters(comp)
         if not hasattr(obj, 'prodid'):
-            obj.add(ContentLine('PRODID', [], PRODID))
+            obj.add(ContentLine('PRODID', [], get_prodid()))
         if not hasattr(obj, 'version'):
             obj.add(ContentLine('VERSION', [], cls.versionString))
         tzidsUsed = {}

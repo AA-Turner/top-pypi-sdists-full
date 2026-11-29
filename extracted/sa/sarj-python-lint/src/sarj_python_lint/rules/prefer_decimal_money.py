@@ -17,6 +17,8 @@ from sarj_python_lint.rule_base import (
 )
 from sarj_python_lint.rules._annotation_origins import AnnotationOrigins
 from sarj_python_lint.rules._declared_contracts import DeclaredClass, DeclaredContracts
+from sarj_python_lint.rules._imports import TYPING_SOURCES
+from sarj_python_lint.rules._paths import is_test_path
 from sarj_python_lint.rules._value_models import value_model
 
 
@@ -61,9 +63,10 @@ class PreferDecimalMoney(ProjectRule):
         category=RuleCategory.CORRECTNESS,
         autofix=AutofixPolicy.NONE,
         limitations=(
-            "Checks annotated function parameters and returns, plus fields on module-level classes proven to be Pydantic models, dataclasses or TypedDicts. Monetary role names and currency suffixes are a naming heuristic, so ambiguous names and generated files are excluded.",
+            "Checks annotated function parameters and returns, plus fields on module-level classes proven to be Pydantic models, dataclasses or TypedDicts. Monetary role names and currency suffixes are a naming heuristic, so ambiguous names and generated files and tests are excluded.",
             "Looks for builtin float through transparent annotation wrappers, including Optional and Annotated. It does not infer monetary roles from values or change arithmetic and serialization automatically.",
             "At the same field, this warning takes precedence over the generic SARJ530 numeric advice. An exact suppression of the money warning preserves the generic advice.",
+            "Skips parameters and returns of `@override` methods, whose signature belongs to the overridden base API.",
         ),
         examples=(
             RuleExample(
@@ -102,7 +105,13 @@ class PreferDecimalMoney(ProjectRule):
     @override
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
         tree = context.tree
-        if tree is None or "float" not in context.source or context.generated or context.has_wildcard_import:
+        if (
+            tree is None
+            or "float" not in context.source
+            or context.generated
+            or context.has_wildcard_import
+            or is_test_path(context.path)
+        ):
             return []
         annotations = list(_monetary_annotations(tree, context))
         if not annotations:
@@ -124,11 +133,22 @@ class PreferDecimalMoney(ProjectRule):
 
 
 def _monetary_annotations(tree: ast.Module, context: PythonFileContext) -> Iterator[ast.AnnAssign | ast.expr]:
+    overrides = {
+        function
+        for function in context.nodes(ast.FunctionDef, ast.AsyncFunctionDef)
+        if any(
+            context.imports.resolves(item, sources=TYPING_SOURCES, symbol="override")
+            for item in function.decorator_list
+        )
+    }
+    inherited = {
+        argument for function in overrides for argument in ast.walk(function.args) if isinstance(argument, ast.arg)
+    }
     for argument in context.nodes(ast.arg):
-        if argument.annotation is not None and _monetary_role(argument.arg):
+        if argument.annotation is not None and _monetary_role(argument.arg) and argument not in inherited:
             yield argument.annotation
     for function in context.nodes(ast.FunctionDef, ast.AsyncFunctionDef):
-        if function.returns is not None and _monetary_role(function.name):
+        if function.returns is not None and _monetary_role(function.name) and function not in overrides:
             yield function.returns
     yield from _monetary_model_fields(tree, context)
 

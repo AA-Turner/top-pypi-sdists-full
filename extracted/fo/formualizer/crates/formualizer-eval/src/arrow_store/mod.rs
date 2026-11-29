@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use arrow_array::builder::{BooleanBuilder, Float64Builder, StringBuilder, UInt8Builder};
 use arrow_array::{ArrayRef, BooleanArray, Float64Array, StringArray, UInt8Array, UInt32Array};
-use once_cell::sync::OnceCell;
+use std::sync::OnceLock;
 
 use crate::format::FormatId;
 use formualizer_common::{ExcelError, ExcelErrorKind, LiteralValue};
@@ -78,6 +78,22 @@ pub struct FormatRuns {
 }
 
 impl FormatRuns {
+    /// Extends the lane to `new_len` offsets, the new ones General. O(1).
+    fn grow_to(&mut self, new_len: usize) {
+        let Some(last_end) = self.run_ends.last_mut() else {
+            return;
+        };
+        if new_len as u32 <= *last_end {
+            return;
+        }
+        if self.format_ids.last().copied() == Some(FormatId::GENERAL.0) {
+            *last_end = new_len as u32;
+        } else {
+            self.format_ids.push(FormatId::GENERAL.0);
+            self.run_ends.push(new_len as u32);
+        }
+    }
+
     pub fn from_ids(ids: &[u16]) -> Option<Self> {
         if ids.iter().all(|id| *id == FormatId::GENERAL.0) {
             return None;
@@ -144,6 +160,314 @@ impl FormatRuns {
             .map(|i| self.get(i).0)
             .collect();
         Self::from_ids(&ids)
+    }
+
+    #[inline]
+    fn push_run(run_ends: &mut Vec<u32>, format_ids: &mut Vec<u16>, end: u32, fmt: u16) {
+        if let Some(&last_end) = run_ends.last()
+            && end <= last_end
+        {
+            return;
+        }
+        if format_ids.last().copied() == Some(fmt) {
+            *run_ends.last_mut().unwrap() = end;
+        } else {
+            run_ends.push(end);
+            format_ids.push(fmt);
+        }
+    }
+
+    /// Replace `[start, end)` with a uniform format id `fmt` in O(num_runs).
+    /// Returns `None` if the resulting lane is entirely GENERAL.
+    pub(crate) fn replace_uniform_range(
+        existing: Option<&Self>,
+        chunk_len: usize,
+        start: usize,
+        end: usize,
+        fmt: u16,
+    ) -> Option<Self> {
+        let end = end.min(chunk_len);
+        if chunk_len == 0 || start >= end {
+            return existing.cloned();
+        }
+        let Some(runs) = existing else {
+            if fmt == FormatId::GENERAL.0 {
+                return None;
+            }
+            let mut run_ends = Vec::with_capacity(3);
+            let mut format_ids = Vec::with_capacity(3);
+            if start > 0 {
+                Self::push_run(
+                    &mut run_ends,
+                    &mut format_ids,
+                    start as u32,
+                    FormatId::GENERAL.0,
+                );
+            }
+            Self::push_run(&mut run_ends, &mut format_ids, end as u32, fmt);
+            if end < chunk_len {
+                Self::push_run(
+                    &mut run_ends,
+                    &mut format_ids,
+                    chunk_len as u32,
+                    FormatId::GENERAL.0,
+                );
+            }
+            return Some(Self {
+                run_ends,
+                format_ids,
+            });
+        };
+
+        let mut run_ends = Vec::with_capacity(runs.run_ends.len() + 2);
+        let mut format_ids = Vec::with_capacity(runs.format_ids.len() + 2);
+        let mut prev = 0usize;
+        let mut inserted_mid = false;
+        let mut any_non_general = false;
+
+        for (&r_end_u32, &r_fmt) in runs.run_ends.iter().zip(runs.format_ids.iter()) {
+            let r_end = (r_end_u32 as usize).min(chunk_len);
+            if r_end <= prev {
+                continue;
+            }
+            // Prefix strictly before `start`.
+            if prev < start {
+                let seg_end = r_end.min(start);
+                if r_fmt != FormatId::GENERAL.0 {
+                    any_non_general = true;
+                }
+                Self::push_run(&mut run_ends, &mut format_ids, seg_end as u32, r_fmt);
+            }
+            // Emit replacement once we reach/cross `start`.
+            if !inserted_mid && r_end >= start {
+                if fmt != FormatId::GENERAL.0 {
+                    any_non_general = true;
+                }
+                Self::push_run(&mut run_ends, &mut format_ids, end as u32, fmt);
+                inserted_mid = true;
+            }
+            // Suffix strictly after `end`.
+            if r_end > end {
+                if r_fmt != FormatId::GENERAL.0 {
+                    any_non_general = true;
+                }
+                Self::push_run(&mut run_ends, &mut format_ids, r_end as u32, r_fmt);
+            }
+            prev = r_end;
+        }
+        if prev < chunk_len {
+            if prev < start {
+                Self::push_run(
+                    &mut run_ends,
+                    &mut format_ids,
+                    start as u32,
+                    FormatId::GENERAL.0,
+                );
+            }
+            if !inserted_mid {
+                if fmt != FormatId::GENERAL.0 {
+                    any_non_general = true;
+                }
+                Self::push_run(&mut run_ends, &mut format_ids, end as u32, fmt);
+            }
+            if end < chunk_len {
+                Self::push_run(
+                    &mut run_ends,
+                    &mut format_ids,
+                    chunk_len as u32,
+                    FormatId::GENERAL.0,
+                );
+            }
+        }
+        if !any_non_general {
+            return None;
+        }
+        Some(Self {
+            run_ends,
+            format_ids,
+        })
+    }
+
+    /// Clear base formats in `[start, end)` to GENERAL in O(num_runs).
+    pub(crate) fn clear_range(&self, start: usize, end: usize) -> Option<Self> {
+        let len = self.run_ends.last().copied().unwrap_or(0) as usize;
+        if len == 0 || start >= end || start >= len {
+            return Some(self.clone());
+        }
+        Self::replace_uniform_range(Some(self), len, start, end.min(len), FormatId::GENERAL.0)
+    }
+
+    /// Clear base formats at sorted (possibly duplicated) offsets in a single
+    /// O(num_runs + offsets.len()) pass by coalescing contiguous offset intervals.
+    pub(crate) fn clear_offsets(&self, sorted_offsets: &[usize]) -> Option<Self> {
+        let len = self.run_ends.last().copied().unwrap_or(0) as usize;
+        if len == 0 || sorted_offsets.is_empty() {
+            return Some(self.clone());
+        }
+        // Build maximal contiguous [start, end) clear intervals within 0..len.
+        let mut intervals: Vec<(usize, usize)> = Vec::new();
+        for &off in sorted_offsets {
+            if off >= len {
+                break;
+            }
+            if let Some(last) = intervals.last_mut()
+                && off <= last.1
+            {
+                last.1 = last.1.max(off + 1);
+                continue;
+            }
+            intervals.push((off, off + 1));
+        }
+        if intervals.is_empty() {
+            return Some(self.clone());
+        }
+
+        let mut run_ends = Vec::with_capacity(self.run_ends.len() + intervals.len());
+        let mut format_ids = Vec::with_capacity(self.format_ids.len() + intervals.len());
+        let mut any_non_general = false;
+        let mut iv_idx = 0usize;
+        let mut prev = 0usize;
+
+        for (&r_end_u32, &r_fmt) in self.run_ends.iter().zip(self.format_ids.iter()) {
+            let r_end = (r_end_u32 as usize).min(len);
+            let mut cur = prev;
+            while cur < r_end {
+                while iv_idx < intervals.len() && intervals[iv_idx].1 <= cur {
+                    iv_idx += 1;
+                }
+                if iv_idx >= intervals.len() || intervals[iv_idx].0 >= r_end {
+                    if r_fmt != FormatId::GENERAL.0 {
+                        any_non_general = true;
+                    }
+                    Self::push_run(&mut run_ends, &mut format_ids, r_end as u32, r_fmt);
+                    cur = r_end;
+                } else {
+                    let (iv_s, iv_e) = intervals[iv_idx];
+                    if cur < iv_s {
+                        if r_fmt != FormatId::GENERAL.0 {
+                            any_non_general = true;
+                        }
+                        Self::push_run(&mut run_ends, &mut format_ids, iv_s as u32, r_fmt);
+                    }
+                    let clr_end = iv_e.min(r_end);
+                    Self::push_run(
+                        &mut run_ends,
+                        &mut format_ids,
+                        clr_end as u32,
+                        FormatId::GENERAL.0,
+                    );
+                    cur = clr_end;
+                }
+            }
+            prev = r_end;
+        }
+        if !any_non_general {
+            return None;
+        }
+        Some(Self {
+            run_ends,
+            format_ids,
+        })
+    }
+
+    /// Replace `[start, start + new_formats.len())` with explicit per-row format ids
+    /// while preserving untouched runs verbatim.
+    pub(crate) fn replace_range(
+        existing: Option<&Self>,
+        chunk_len: usize,
+        start: usize,
+        new_formats: &[u16],
+    ) -> Option<Self> {
+        let end = start.saturating_add(new_formats.len()).min(chunk_len);
+        if chunk_len == 0 || start >= end {
+            return existing.cloned();
+        }
+        let mut run_ends = Vec::new();
+        let mut format_ids = Vec::new();
+        let mut any_non_general = false;
+
+        // 1. Prefix [0..start) from existing (or GENERAL).
+        if start > 0 {
+            if let Some(runs) = existing {
+                let mut prev = 0usize;
+                for (&r_end_u32, &r_fmt) in runs.run_ends.iter().zip(runs.format_ids.iter()) {
+                    let r_end = (r_end_u32 as usize).min(start);
+                    if r_end > prev {
+                        if r_fmt != FormatId::GENERAL.0 {
+                            any_non_general = true;
+                        }
+                        Self::push_run(&mut run_ends, &mut format_ids, r_end as u32, r_fmt);
+                        prev = r_end;
+                    }
+                    if r_end >= start {
+                        break;
+                    }
+                }
+                if prev < start {
+                    Self::push_run(
+                        &mut run_ends,
+                        &mut format_ids,
+                        start as u32,
+                        FormatId::GENERAL.0,
+                    );
+                }
+            } else {
+                Self::push_run(
+                    &mut run_ends,
+                    &mut format_ids,
+                    start as u32,
+                    FormatId::GENERAL.0,
+                );
+            }
+        }
+
+        // 2. Replaced slice [start..end).
+        for (i, &fmt) in new_formats[..end - start].iter().enumerate() {
+            if fmt != FormatId::GENERAL.0 {
+                any_non_general = true;
+            }
+            Self::push_run(&mut run_ends, &mut format_ids, (start + i + 1) as u32, fmt);
+        }
+
+        // 3. Suffix [end..chunk_len) from existing (or GENERAL).
+        if end < chunk_len {
+            if let Some(runs) = existing {
+                let mut prev = end;
+                for (&r_end_u32, &r_fmt) in runs.run_ends.iter().zip(runs.format_ids.iter()) {
+                    let r_end = (r_end_u32 as usize).min(chunk_len);
+                    if r_end > prev {
+                        if r_fmt != FormatId::GENERAL.0 {
+                            any_non_general = true;
+                        }
+                        Self::push_run(&mut run_ends, &mut format_ids, r_end as u32, r_fmt);
+                        prev = r_end;
+                    }
+                }
+                if prev < chunk_len {
+                    Self::push_run(
+                        &mut run_ends,
+                        &mut format_ids,
+                        chunk_len as u32,
+                        FormatId::GENERAL.0,
+                    );
+                }
+            } else {
+                Self::push_run(
+                    &mut run_ends,
+                    &mut format_ids,
+                    chunk_len as u32,
+                    FormatId::GENERAL.0,
+                );
+            }
+        }
+
+        if !any_non_general {
+            return None;
+        }
+        Some(Self {
+            run_ends,
+            format_ids,
+        })
     }
 }
 
@@ -230,22 +554,182 @@ pub struct ColumnChunk {
     pub format: Option<FormatRuns>,
     pub meta: ColumnChunkMeta,
     // Lazy null providers (per-chunk)
-    lazy_null_numbers: OnceCell<Arc<Float64Array>>,
-    lazy_null_booleans: OnceCell<Arc<BooleanArray>>,
-    lazy_null_text: OnceCell<ArrayRef>,
-    lazy_null_errors: OnceCell<Arc<UInt8Array>>,
+    lazy_null_numbers: OnceLock<Arc<Float64Array>>,
+    lazy_null_booleans: OnceLock<Arc<BooleanArray>>,
+    lazy_null_text: OnceLock<ArrayRef>,
+    lazy_null_errors: OnceLock<Arc<UInt8Array>>,
     // Cache: lowered text lane, nulls preserved
-    lowered_text: OnceCell<ArrayRef>,
+    lowered_text: OnceLock<ArrayRef>,
     // Whole-chunk merged (base + overlays) lanes, reused across range reads
     // until either overlay or the base changes (decision 20.3).
     merged: MergedLaneCache,
+    // Pre-grown backing of the base lanes while the chunk is still growing
+    // row by row (see `ChunkReserve`).
+    reserve: Option<Box<ChunkReserve>>,
     // Phase C: per-chunk overlay (delta edits since last compaction)
     pub overlay: Overlay,
     // Phase 0/1: separate computed overlay (formula/spill outputs)
     pub computed_overlay: Overlay,
 }
 
+/// Physical capacity behind a chunk's base lanes, kept while the sheet's last
+/// chunk grows a row at a time.
+///
+/// A chunk's lanes are immutable Arrow arrays whose length is the chunk's
+/// logical length, an invariant the whole store reads (`ColumnChunk::len`,
+/// range slicing, chunk alignment). Growing such a chunk by one row used to
+/// rebuild every lane, so appending `n` rows one at a time copied `O(n^2)`
+/// cells per column. The reserve holds the same lanes at a geometrically grown
+/// length whose tail is already padded (`Empty` tags, null values); the lanes
+/// the chunk exposes are zero-copy prefixes of them. Growing inside the
+/// reserve re-slices in O(1) and the logical-length invariant never changes.
+///
+/// The reserve is self-validating: it is used only while the exposed lanes
+/// still point into it (`ColumnChunk::reserve_backs_lanes`), so any code that
+/// replaces a lane simply orphans it and the next growth rebuilds.
+#[derive(Debug, Clone)]
+struct ChunkReserve {
+    type_tag: UInt8Array,
+    numbers: Option<Float64Array>,
+    booleans: Option<BooleanArray>,
+    errors: Option<UInt8Array>,
+    text: Option<StringArray>,
+    /// The exact lane arrays the chunk exposed from this reserve. Holding
+    /// them makes identity unambiguous: the chunk's lanes are the reserve's
+    /// prefixes if and only if they are still these `Arc`s.
+    exposed: ExposedLanes,
+}
+
+#[derive(Debug, Clone)]
+struct ExposedLanes {
+    type_tag: Arc<UInt8Array>,
+    numbers: Option<Arc<Float64Array>>,
+    booleans: Option<Arc<BooleanArray>>,
+    errors: Option<Arc<UInt8Array>>,
+    text: Option<ArrayRef>,
+}
+
+/// Smallest physical capacity of a growing chunk, in rows.
+const CHUNK_RESERVE_MIN_ROWS: usize = 16;
+
 impl ColumnChunk {
+    /// Whether the exposed base lanes are the prefixes this chunk last took
+    /// from its reserve, i.e. nothing replaced a lane since.
+    fn reserve_backs_lanes(&self) -> bool {
+        let Some(reserve) = self.reserve.as_deref() else {
+            return false;
+        };
+        fn same<T: ?Sized>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+            match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+        }
+        let exposed = &reserve.exposed;
+        Arc::ptr_eq(&self.type_tag, &exposed.type_tag)
+            && same(&self.numbers, &exposed.numbers)
+            && same(&self.booleans, &exposed.booleans)
+            && same(&self.errors, &exposed.errors)
+            && same(&self.text, &exposed.text)
+    }
+
+    /// Releases the growth reserve. Code that replaces the base lanes calls
+    /// this so the retired lanes are freed now rather than at the next growth
+    /// (a full chunk never grows again).
+    pub(crate) fn drop_growth_reserve(&mut self) {
+        self.reserve = None;
+    }
+
+    /// Exposes the first `len` rows of the reserve as the chunk's base lanes.
+    fn expose_reserve_prefix(&mut self, len: usize) {
+        let Some(reserve) = self.reserve.as_deref_mut() else {
+            return;
+        };
+        self.type_tag = Arc::new(reserve.type_tag.slice(0, len));
+        self.numbers = reserve.numbers.as_ref().map(|a| Arc::new(a.slice(0, len)));
+        self.booleans = reserve.booleans.as_ref().map(|a| Arc::new(a.slice(0, len)));
+        self.errors = reserve.errors.as_ref().map(|a| Arc::new(a.slice(0, len)));
+        self.text = reserve
+            .text
+            .as_ref()
+            .map(|a| Arc::new(a.slice(0, len)) as ArrayRef);
+        reserve.exposed = ExposedLanes {
+            type_tag: Arc::clone(&self.type_tag),
+            numbers: self.numbers.clone(),
+            booleans: self.booleans.clone(),
+            errors: self.errors.clone(),
+            text: self.text.clone(),
+        };
+        // A reserve with no room left cannot serve another growth; the
+        // exposed lanes already own the storage.
+        if len >= reserve.type_tag.len() {
+            self.reserve = None;
+        }
+    }
+
+    /// Grow the chunk to `new_len` rows like [`Self::grow_len_to`], reserving
+    /// physical capacity geometrically (never beyond `max_len`, the length of
+    /// a full chunk) so that growing a row at a time is amortised O(1) per
+    /// row instead of a rebuild of every lane.
+    pub(crate) fn grow_len_reserving(&mut self, new_len: usize, max_len: usize) {
+        let old_len = self.len();
+        if new_len <= old_len {
+            return;
+        }
+        let within_reserve = self.reserve_backs_lanes()
+            && self
+                .reserve
+                .as_deref()
+                .is_some_and(|reserve| new_len <= reserve.type_tag.len());
+        // The format lane is run-end encoded: grow it in O(1) and keep it at
+        // the logical length rather than padding it to the capacity.
+        let mut format = self.format.take();
+        if !within_reserve {
+            let capacity = new_len
+                .max(CHUNK_RESERVE_MIN_ROWS)
+                .next_power_of_two()
+                .min(max_len)
+                .max(new_len);
+            self.reserve = None;
+            // Rebuild the lanes once at the padded capacity, keep them as the
+            // reserve, and expose the logical prefix.
+            self.grow_len_to(capacity);
+            self.reserve = Some(Box::new(ChunkReserve {
+                type_tag: self.type_tag.as_ref().clone(),
+                numbers: self.numbers.as_deref().cloned(),
+                booleans: self.booleans.as_deref().cloned(),
+                errors: self.errors.as_deref().cloned(),
+                text: self
+                    .text
+                    .as_ref()
+                    .and_then(|a| a.as_any().downcast_ref::<StringArray>().cloned()),
+                exposed: ExposedLanes {
+                    type_tag: Arc::clone(&self.type_tag),
+                    numbers: self.numbers.clone(),
+                    booleans: self.booleans.clone(),
+                    errors: self.errors.clone(),
+                    text: self.text.clone(),
+                },
+            }));
+        }
+        self.expose_reserve_prefix(new_len);
+        if let Some(format) = format.as_mut() {
+            format.grow_to(new_len);
+        }
+        self.format = format;
+        self.reset_length_caches();
+        self.meta.len = new_len;
+    }
+
+    fn reset_length_caches(&mut self) {
+        self.lazy_null_numbers = OnceLock::new();
+        self.lazy_null_booleans = OnceLock::new();
+        self.lazy_null_text = OnceLock::new();
+        self.lazy_null_errors = OnceLock::new();
+        self.lowered_text = OnceLock::new();
+    }
+
     /// Value generations for exact derived products; includes same-layer writes.
     pub(crate) fn criteria_overlay_epochs(&self) -> (u64, u64) {
         (self.overlay.epoch, self.computed_overlay.epoch)
@@ -484,11 +968,11 @@ impl ColumnChunk {
         }
 
         // Length-dependent caches must be dropped.
-        self.lazy_null_numbers = OnceCell::new();
-        self.lazy_null_booleans = OnceCell::new();
-        self.lazy_null_text = OnceCell::new();
-        self.lazy_null_errors = OnceCell::new();
-        self.lowered_text = OnceCell::new();
+        self.lazy_null_numbers = OnceLock::new();
+        self.lazy_null_booleans = OnceLock::new();
+        self.lazy_null_text = OnceLock::new();
+        self.lazy_null_errors = OnceLock::new();
+        self.lowered_text = OnceLock::new();
 
         self.meta.len = new_len;
     }
@@ -918,7 +1402,7 @@ impl IngestBuilder {
                     self.err_builders[c].append_null();
                 }
                 LiteralValue::Duration(dur) => {
-                    let serial = dur.num_seconds() as f64 / 86_400.0;
+                    let serial = formualizer_common::duration_to_days_fraction(dur);
                     self.num_builders[c].append_value(serial);
                     self.lane_counts[c].n_num += 1;
                     self.bool_builders[c].append_null();
@@ -1039,12 +1523,13 @@ impl IngestBuilder {
                     non_null_text: self.lane_counts[c].n_text,
                     non_null_err: self.lane_counts[c].n_err,
                 },
-                lazy_null_numbers: OnceCell::new(),
-                lazy_null_booleans: OnceCell::new(),
-                lazy_null_text: OnceCell::new(),
-                lazy_null_errors: OnceCell::new(),
-                lowered_text: OnceCell::new(),
+                lazy_null_numbers: OnceLock::new(),
+                lazy_null_booleans: OnceLock::new(),
+                lazy_null_text: OnceLock::new(),
+                lazy_null_errors: OnceLock::new(),
+                lowered_text: OnceLock::new(),
                 merged: MergedLaneCache::default(),
+                reserve: None,
                 overlay: Overlay::new(),
                 computed_overlay: Overlay::new(),
             };
@@ -1208,7 +1693,9 @@ impl OverlayValue {
             LiteralValue::Time(t) => {
                 OverlayValue::DateTime(formualizer_common::time_to_fraction(t))
             }
-            LiteralValue::Duration(d) => OverlayValue::Duration(d.num_seconds() as f64 / 86_400.0),
+            LiteralValue::Duration(d) => {
+                OverlayValue::Duration(formualizer_common::duration_to_days_fraction(d))
+            }
             LiteralValue::Pending => OverlayValue::Pending,
             LiteralValue::Array(_) => OverlayValue::Error(map_error_code(ExcelErrorKind::Value)),
         }
@@ -4410,7 +4897,7 @@ impl ArrowSheet {
         let Some((ch_idx, in_off)) = self.chunk_of_row(abs_row) else {
             return 0;
         };
-        let Some(ch) = self.ensure_column_chunk_mut(abs_col, ch_idx) else {
+        let Some(ch) = self.ensure_sparse_column_chunk_mut(abs_col, ch_idx) else {
             return 0;
         };
         ch.overlay.set(in_off, value)
@@ -4428,7 +4915,7 @@ impl ArrowSheet {
         let Some((ch_idx, in_off)) = self.chunk_of_row(abs_row) else {
             return;
         };
-        if let Some(ch) = self.ensure_column_chunk_mut(abs_col, ch_idx) {
+        if let Some(ch) = self.ensure_sparse_column_chunk_mut(abs_col, ch_idx) {
             ch.overlay.set_format(in_off, format);
         }
     }
@@ -4441,15 +4928,13 @@ impl ArrowSheet {
         let Some((ch_idx, in_off)) = self.chunk_of_row(abs_row) else {
             return;
         };
-        let Some(ch) = self.ensure_column_chunk_mut(abs_col, ch_idx) else {
+        let Some(ch) = self.columns[abs_col].chunk_mut(ch_idx) else {
             return;
         };
         ch.overlay.set_format(in_off, None);
         ch.computed_overlay.set_format(in_off, None);
         if let Some(runs) = &ch.format {
-            let mut ids = runs.to_ids(ch.len());
-            ids[in_off] = FormatId::GENERAL.0;
-            ch.format = FormatRuns::from_ids(&ids);
+            ch.format = runs.clear_range(in_off, in_off + 1);
         }
     }
 
@@ -4618,6 +5103,60 @@ impl ArrowSheet {
         }
     }
 
+    /// Start of the chunk that follows the current last one once the sheet
+    /// grows: a full `chunk_rows` after the last start, and never inside rows
+    /// the sheet already has (a structural row insert can leave the last
+    /// chunk longer than `chunk_rows`).
+    #[inline]
+    fn next_chunk_start_after_growth(&self) -> usize {
+        self.chunk_starts
+            .last()
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(self.chunk_rows.max(1))
+            .max(self.nrows as usize)
+    }
+
+    /// Start row of chunk `ch_idx`, for an existing chunk or for one
+    /// [`Self::ensure_row_capacity`] would create.
+    pub(crate) fn chunk_start_after_growth(&self, ch_idx: usize) -> usize {
+        if let Some(start) = self.chunk_starts.get(ch_idx) {
+            return *start;
+        }
+        let chunk_rows = self.chunk_rows.max(1);
+        if self.chunk_starts.is_empty() {
+            return ch_idx.saturating_mul(chunk_rows);
+        }
+        let beyond = ch_idx - self.chunk_starts.len();
+        self.next_chunk_start_after_growth()
+            .saturating_add(beyond.saturating_mul(chunk_rows))
+    }
+
+    /// `(chunk index, chunk start)` of `abs_row`, for a row the sheet has or
+    /// one it would have after [`Self::ensure_row_capacity`]. Planning code
+    /// uses this so that it names the same chunk the store will create.
+    pub(crate) fn chunk_of_row_after_growth(&self, abs_row: usize) -> (usize, usize) {
+        let chunk_rows = self.chunk_rows.max(1);
+        if self.chunk_starts.is_empty() {
+            let idx = abs_row / chunk_rows;
+            return (idx, idx * chunk_rows);
+        }
+        let first_new = self.next_chunk_start_after_growth();
+        if abs_row < first_new {
+            let idx = match self.chunk_starts.binary_search(&abs_row) {
+                Ok(i) => i,
+                Err(0) => 0,
+                Err(i) => i - 1,
+            };
+            return (idx, self.chunk_starts[idx]);
+        }
+        let beyond = (abs_row - first_new) / chunk_rows;
+        (
+            self.chunk_starts.len() + beyond,
+            first_new + beyond * chunk_rows,
+        )
+    }
+
     /// Ensure capacity to address at least `target_rows` rows by extending the row chunk map.
     ///
     /// This updates `chunk_starts`/`nrows` but does **not** eagerly densify all columns with
@@ -4635,21 +5174,29 @@ impl ArrowSheet {
         if self.chunk_starts.is_empty() {
             self.chunk_starts.push(0);
         }
+        let chunks_before = self.chunk_starts.len();
 
         // Extend chunk starts only when `target_rows` crosses a chunk boundary.
         // Example: chunk_size=3, target_rows=6 => chunk_starts=[0,3]
-        let mut next_start = self
-            .chunk_starts
-            .last()
-            .copied()
-            .unwrap_or(0)
-            .saturating_add(chunk_size);
+        //
+        // A structural row insert can leave the last chunk longer than
+        // `chunk_rows`. Its rows stay in it: the next chunk starts after the
+        // rows the sheet already has, never inside them (which would orphan
+        // the chunk's tail and misalign every later row).
+        let mut next_start = self.next_chunk_start_after_growth();
         while next_start < target_rows {
             self.chunk_starts.push(next_start);
             next_start = next_start.saturating_add(chunk_size);
         }
 
         self.nrows = target_rows as u32;
+        // Growing inside the last chunk can only change that chunk. Crossing
+        // a chunk boundary is rare, so it re-checks every materialized chunk.
+        let first_affected = if self.chunk_starts.len() == chunks_before {
+            chunks_before - 1
+        } else {
+            0
+        };
 
         // Any previously-materialized chunk may have been created when the sheet had fewer rows.
         // When `chunk_starts` extends, chunks that used to be "last" can become interior chunks
@@ -4663,29 +5210,29 @@ impl ArrowSheet {
             Some(end.saturating_sub(start))
         };
 
+        // Chunks grow with reserved capacity so a row-at-a-time caller is not
+        // quadratic.
         for col in &mut self.columns {
-            for (idx, ch) in col.chunks.iter_mut().enumerate() {
+            for (idx, ch) in col.chunks.iter_mut().enumerate().skip(first_affected) {
                 if let Some(req) = required_len_for(idx) {
-                    ch.grow_len_to(req);
+                    ch.grow_len_reserving(req, chunk_size.max(req));
                 }
             }
             if !col.sparse_chunks.is_empty() {
-                let keys: Vec<usize> = col.sparse_chunks.keys().copied().collect();
-                for idx in keys {
-                    if let (Some(req), Some(ch)) =
-                        (required_len_for(idx), col.sparse_chunks.get_mut(&idx))
+                for (&idx, ch) in col.sparse_chunks.iter_mut() {
+                    if idx >= first_affected
+                        && let Some(req) = required_len_for(idx)
                     {
-                        ch.grow_len_to(req);
+                        ch.grow_len_reserving(req, chunk_size);
                     }
                 }
             }
         }
     }
 
-    /// Ensure a mutable chunk for a given column/chunk index.
-    ///
-    /// If the chunk is beyond the column's dense chunk vector, it is stored in `sparse_chunks`.
-    pub fn ensure_column_chunk_mut(
+    /// Ensure a mutable chunk for sparse initial ingest, storing chunks beyond
+    /// `col.chunks.len()` in `sparse_chunks` without promoting to the dense prefix.
+    fn ensure_sparse_column_chunk_mut(
         &mut self,
         col_idx: usize,
         ch_idx: usize,
@@ -4707,6 +5254,93 @@ impl ArrowSheet {
                 .entry(ch_idx)
                 .or_insert_with(|| Self::make_empty_chunk(len)),
         )
+    }
+
+    /// Ensure a mutable chunk for a given column/chunk index.
+    ///
+    /// When `ch_idx == col.chunks.len()`, the chunk is appended to the column's
+    /// dense prefix (and any immediately contiguous `sparse_chunks` entries are
+    /// pulled forward) so columns written from row 0 stay dense and eligible for
+    /// dense read/cache fast paths without densifying untouched neighbor columns.
+    /// Non-contiguous chunks beyond `col.chunks.len()` are stored in `sparse_chunks`.
+    pub fn ensure_column_chunk_mut(
+        &mut self,
+        col_idx: usize,
+        ch_idx: usize,
+    ) -> Option<&mut ColumnChunk> {
+        let start = *self.chunk_starts.get(ch_idx)?;
+        let end = self
+            .chunk_starts
+            .get(ch_idx + 1)
+            .copied()
+            .unwrap_or(self.nrows as usize);
+        let len = end.saturating_sub(start);
+
+        let col = self.columns.get_mut(col_idx)?;
+        if ch_idx < col.chunks.len() {
+            return Some(&mut col.chunks[ch_idx]);
+        }
+        if ch_idx == col.chunks.len() {
+            let chunk = col
+                .sparse_chunks
+                .remove(&ch_idx)
+                .unwrap_or_else(|| Self::make_empty_chunk(len));
+            col.chunks.push(chunk);
+            let mut next_idx = ch_idx + 1;
+            while let Some(next_chunk) = col.sparse_chunks.remove(&next_idx) {
+                col.chunks.push(next_chunk);
+                next_idx += 1;
+            }
+            return Some(&mut col.chunks[ch_idx]);
+        }
+        Some(
+            col.sparse_chunks
+                .entry(ch_idx)
+                .or_insert_with(|| Self::make_empty_chunk(len)),
+        )
+    }
+
+    /// Derive `(chunk_start_row0, chunk_len)` strictly from `chunk_starts` and `nrows`
+    /// (never from `ColumnChunk::len()`).
+    #[inline]
+    pub(crate) fn chunk_extent(&self, ch_idx: usize) -> Option<(usize, usize)> {
+        let start = *self.chunk_starts.get(ch_idx)?;
+        let end = self
+            .chunk_starts
+            .get(ch_idx + 1)
+            .copied()
+            .unwrap_or(self.nrows as usize);
+        Some((start, end.saturating_sub(start)))
+    }
+
+    /// Install a freshly built chunk at `(col_idx, ch_idx)`, promoting onto the
+    /// contiguous dense prefix `col.chunks` (and pulling forward contiguous
+    /// `sparse_chunks`) whenever `ch_idx == col.chunks.len()`, so `CriteriaMaskCache`
+    /// stays active on write-built columns.
+    pub(crate) fn install_column_chunk(
+        &mut self,
+        col_idx: usize,
+        ch_idx: usize,
+        chunk: ColumnChunk,
+    ) {
+        let Some(col) = self.columns.get_mut(col_idx) else {
+            return;
+        };
+        if ch_idx < col.chunks.len() {
+            col.chunks[ch_idx] = chunk;
+            return;
+        }
+        if ch_idx == col.chunks.len() {
+            col.sparse_chunks.remove(&ch_idx);
+            col.chunks.push(chunk);
+            let mut next_idx = ch_idx + 1;
+            while let Some(next_chunk) = col.sparse_chunks.remove(&next_idx) {
+                col.chunks.push(next_chunk);
+                next_idx += 1;
+            }
+            return;
+        }
+        col.sparse_chunks.insert(ch_idx, chunk);
     }
 
     /// Return (chunk_idx, in_chunk_offset) for absolute 0-based row.
@@ -4734,7 +5368,7 @@ impl ArrowSheet {
         }
     }
 
-    fn make_empty_chunk(len: usize) -> ColumnChunk {
+    pub(crate) fn make_empty_chunk(len: usize) -> ColumnChunk {
         ColumnChunk {
             numbers: None,
             booleans: None,
@@ -4750,14 +5384,48 @@ impl ArrowSheet {
                 non_null_text: 0,
                 non_null_err: 0,
             },
-            lazy_null_numbers: OnceCell::new(),
-            lazy_null_booleans: OnceCell::new(),
-            lazy_null_text: OnceCell::new(),
-            lazy_null_errors: OnceCell::new(),
-            lowered_text: OnceCell::new(),
+            lazy_null_numbers: OnceLock::new(),
+            lazy_null_booleans: OnceLock::new(),
+            lazy_null_text: OnceLock::new(),
+            lazy_null_errors: OnceLock::new(),
+            lowered_text: OnceLock::new(),
             merged: MergedLaneCache::default(),
+            reserve: None,
             overlay: Overlay::new(),
             computed_overlay: Overlay::new(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_chunk(
+        type_tag: Arc<UInt8Array>,
+        numbers: Option<Arc<Float64Array>>,
+        booleans: Option<Arc<BooleanArray>>,
+        text: Option<ArrayRef>,
+        errors: Option<Arc<UInt8Array>>,
+        format: Option<FormatRuns>,
+        meta: ColumnChunkMeta,
+        overlay: Overlay,
+        computed_overlay: Overlay,
+    ) -> ColumnChunk {
+        ColumnChunk {
+            numbers,
+            booleans,
+            text,
+            errors,
+            type_tag,
+            formula_id: None,
+            format,
+            meta,
+            lazy_null_numbers: OnceLock::new(),
+            lazy_null_booleans: OnceLock::new(),
+            lazy_null_text: OnceLock::new(),
+            lazy_null_errors: OnceLock::new(),
+            lowered_text: OnceLock::new(),
+            merged: MergedLaneCache::default(),
+            reserve: None,
+            overlay,
+            computed_overlay,
         }
     }
 
@@ -4822,12 +5490,13 @@ impl ArrowSheet {
                 non_null_text,
                 non_null_err,
             },
-            lazy_null_numbers: OnceCell::new(),
-            lazy_null_booleans: OnceCell::new(),
-            lazy_null_text: OnceCell::new(),
-            lazy_null_errors: OnceCell::new(),
-            lowered_text: OnceCell::new(),
+            lazy_null_numbers: OnceLock::new(),
+            lazy_null_booleans: OnceLock::new(),
+            lazy_null_text: OnceLock::new(),
+            lazy_null_errors: OnceLock::new(),
+            lowered_text: OnceLock::new(),
             merged: MergedLaneCache::default(),
+            reserve: None,
             overlay,
             computed_overlay,
         }
@@ -5024,13 +5693,14 @@ impl ArrowSheet {
             return 0;
         };
 
+        ch_mut.drop_growth_reserve();
         ch_mut.type_tag = tags;
         ch_mut.numbers = numbers;
         ch_mut.booleans = booleans;
         ch_mut.text = text;
         ch_mut.errors = errors;
         let freed = ch_mut.overlay.clear();
-        ch_mut.lowered_text = OnceCell::new();
+        ch_mut.lowered_text = OnceLock::new();
         ch_mut.meta.len = len;
         ch_mut.meta.non_null_num = non_num;
         ch_mut.meta.non_null_bool = non_bool;
@@ -5220,13 +5890,14 @@ impl ArrowSheet {
             return 0;
         };
 
+        ch_mut.drop_growth_reserve();
         ch_mut.type_tag = tags;
         ch_mut.numbers = numbers;
         ch_mut.booleans = booleans;
         ch_mut.text = text;
         ch_mut.errors = errors;
         let freed = ch_mut.computed_overlay.clear();
-        ch_mut.lowered_text = OnceCell::new();
+        ch_mut.lowered_text = OnceLock::new();
         ch_mut.meta.len = len;
         ch_mut.meta.non_null_num = non_num;
         ch_mut.meta.non_null_bool = non_bool;
@@ -5268,10 +5939,11 @@ impl ArrowSheet {
         }
 
         // "Dense" mode: every column has every chunk (legacy invariant).
-        let dense_aligned = self
-            .columns
-            .iter()
-            .all(|c| c.sparse_chunks.is_empty() && c.chunks.len() == self.chunk_starts.len());
+        let dense_aligned = !self.columns.is_empty()
+            && self
+                .columns
+                .iter()
+                .all(|c| c.sparse_chunks.is_empty() && c.chunks.len() == self.chunk_starts.len());
 
         let insert_at = before.min(total_rows);
         let (split_idx, split_off) = if insert_at == total_rows {
@@ -5288,11 +5960,10 @@ impl ArrowSheet {
             // Rebuild chunks for each column (including inserted empty chunk) and recompute starts.
             for col in &mut self.columns {
                 let mut new_chunks: Vec<ColumnChunk> = Vec::with_capacity(col.chunks.len() + 2);
-                for i in 0..col.chunks.len() {
+                for (i, orig) in col.chunks.iter().enumerate() {
                     if i != split_idx {
-                        new_chunks.push(col.chunks[i].clone());
+                        new_chunks.push(orig.clone());
                     } else {
-                        let orig = &col.chunks[i];
                         let len = orig.type_tag.len();
                         if split_off > 0 {
                             new_chunks.push(Self::slice_chunk(orig, 0, split_off));
@@ -5455,10 +6126,11 @@ impl ArrowSheet {
         }
 
         // "Dense" mode: every column has every chunk (legacy invariant).
-        let dense_aligned = self
-            .columns
-            .iter()
-            .all(|c| c.sparse_chunks.is_empty() && c.chunks.len() == self.chunk_starts.len());
+        let dense_aligned = !self.columns.is_empty()
+            && self
+                .columns
+                .iter()
+                .all(|c| c.sparse_chunks.is_empty() && c.chunks.len() == self.chunk_starts.len());
 
         if dense_aligned {
             // Dense rebuild by slicing out the deleted window.
@@ -5621,6 +6293,20 @@ impl ArrowSheet {
         }
     }
 
+    /// Ensure at least `min_cols` columns exist without eagerly allocating dense
+    /// empty chunks for intermediate untouched columns (B5).
+    pub(crate) fn ensure_column_capacity_lazy(&mut self, min_cols: usize) {
+        if min_cols > self.columns.len() {
+            let start = self.columns.len();
+            self.columns
+                .extend((start..min_cols).map(|idx| ArrowColumn {
+                    chunks: Vec::new(),
+                    sparse_chunks: FxHashMap::default(),
+                    index: idx as u32,
+                }));
+        }
+    }
+
     /// Insert `count` columns before absolute 0-based column `before` with empty chunks.
     pub fn insert_columns(&mut self, before: usize, count: usize) {
         if count == 0 {
@@ -5651,9 +6337,20 @@ impl ArrowSheet {
                 .map(|c| c.type_tag.len())
                 .collect()
         } else if self.columns.is_empty() {
-            // No columns: single chunk matching nrows if any
+            // Derive chunk lengths from chunk_starts so chunks always align with
+            // chunk boundaries instead of collapsing into one oversized chunk (E1).
             if self.nrows > 0 {
-                vec![self.nrows as usize]
+                if self.chunk_starts.is_empty() {
+                    self.chunk_starts.push(0);
+                }
+                let nrows = self.nrows as usize;
+                (0..self.chunk_starts.len())
+                    .map(|i| {
+                        let start = self.chunk_starts[i];
+                        let end = self.chunk_starts.get(i + 1).copied().unwrap_or(nrows);
+                        end.saturating_sub(start)
+                    })
+                    .collect()
             } else {
                 Vec::new()
             }
@@ -5710,6 +6407,9 @@ pub struct ColumnShape {
     pub has_text: bool,
     pub has_err: bool,
 }
+
+#[cfg(test)]
+mod growth_tests;
 
 #[cfg(test)]
 mod tests {
@@ -7620,34 +8320,34 @@ mod tests {
     fn points_only_patch_matches_per_offset_layering() {
         use rand::{Rng, SeedableRng, rngs::SmallRng};
         let mut rng = SmallRng::seed_from_u64(0x5eed);
-        let pick = |rng: &mut SmallRng| match rng.gen_range(0..7) {
-            0 => OverlayValue::Number(rng.gen_range(-5.0..5.0)),
-            1 => OverlayValue::DateTime(rng.gen_range(0.0..5.0)),
+        let pick = |rng: &mut SmallRng| match rng.random_range(0..7) {
+            0 => OverlayValue::Number(rng.random_range(-5.0..5.0)),
+            1 => OverlayValue::DateTime(rng.random_range(0.0..5.0)),
             2 => OverlayValue::Text(Arc::from("t")),
             3 => OverlayValue::Empty,
-            4 => OverlayValue::Error(rng.gen_range(1..8)),
-            5 => OverlayValue::Boolean(rng.gen_bool(0.5)),
+            4 => OverlayValue::Error(rng.random_range(1..8)),
+            5 => OverlayValue::Boolean(rng.random_bool(0.5)),
             _ => OverlayValue::Number(-0.0),
         };
         reset_overlay_select_stats();
         for case in 0..400 {
-            let n = rng.gen_range(17..300);
+            let n = rng.random_range(17..300);
             let total = n + 10;
             let base_nulls = case % 2 == 0;
             let nums: Vec<Option<f64>> = (0..total)
-                .map(|i| (!base_nulls || !rng.gen_bool(0.3)).then_some(i as f64 + 0.5))
+                .map(|i| (!base_nulls || !rng.random_bool(0.3)).then_some(i as f64 + 0.5))
                 .collect();
             let errs: Vec<Option<u8>> = (0..total)
-                .map(|i| (!base_nulls || rng.gen_bool(0.3)).then_some((i % 7) as u8 + 1))
+                .map(|i| (!base_nulls || rng.random_bool(0.3)).then_some((i % 7) as u8 + 1))
                 .collect();
             let (nums, errs) = (Float64Array::from(nums), UInt8Array::from(errs));
-            let start = rng.gen_range(0..10);
+            let start = rng.random_range(0..10);
             let range = start..start + n;
             let (mut user, mut computed) = (Overlay::new(), Overlay::new());
-            for _ in 0..rng.gen_range(1..40) {
-                let off = rng.gen_range(0..total);
+            for _ in 0..rng.random_range(1..40) {
+                let off = rng.random_range(0..total);
                 let v = pick(&mut rng);
-                if rng.gen_bool(0.5) {
+                if rng.random_bool(0.5) {
                     user.set_scalar(off, v);
                 } else {
                     computed.set_scalar(off, v);
@@ -8411,5 +9111,124 @@ mod tests {
         }
         assert_eq!(errs[4], Some(map_error_code(ExcelErrorKind::Div)));
         assert!(errs[3].is_none());
+    }
+
+    #[test]
+    fn insert_columns_on_zero_column_multi_chunk_sheet_matches_chunk_starts() {
+        let mut sheet = ArrowSheet {
+            name: Arc::from("S"),
+            date_system: crate::engine::DateSystem::Excel1900,
+            columns: Vec::new(),
+            nrows: 0,
+            chunk_starts: Vec::new(),
+            chunk_rows: 4,
+        };
+        sheet.ensure_row_capacity(10);
+        assert_eq!(sheet.chunk_starts, vec![0, 4, 8]);
+
+        sheet.insert_columns(0, 2);
+        assert_eq!(sheet.columns.len(), 2);
+        for col in &sheet.columns {
+            let lens: Vec<usize> = col.chunks.iter().map(|ch| ch.type_tag.len()).collect();
+            assert_eq!(lens, vec![4, 4, 2]);
+        }
+        assert_eq!(sheet.chunk_starts, vec![0, 4, 8]);
+    }
+
+    #[test]
+    fn ensure_column_capacity_lazy_works_with_row_structural_ops() {
+        let mut b = IngestBuilder::new("S", 1, 4, crate::engine::DateSystem::Excel1900);
+        for i in 0..8 {
+            b.append_row(&[LiteralValue::Number(i as f64)]).unwrap();
+        }
+        let mut sheet = b.finish();
+        sheet.ensure_column_capacity_lazy(50);
+        assert_eq!(sheet.columns.len(), 50);
+        for col in &sheet.columns[1..] {
+            assert_eq!(col.total_chunk_count(), 0);
+        }
+
+        // Write a single far-right cell and apply row insert/delete across mixed dense+lazy columns.
+        let (ch_idx, off) = sheet.chunk_of_row(5).unwrap();
+        sheet
+            .ensure_column_chunk_mut(49, ch_idx)
+            .unwrap()
+            .overlay
+            .set(off, OverlayValue::Number(99.0));
+        assert_eq!(sheet.get_cell_value(5, 49), LiteralValue::Number(99.0));
+
+        sheet.insert_rows(2, 3);
+        assert_eq!(sheet.get_cell_value(8, 49), LiteralValue::Number(99.0));
+        assert_eq!(sheet.get_cell_value(5, 0), LiteralValue::Number(2.0));
+
+        sheet.delete_rows(2, 3);
+        assert_eq!(sheet.get_cell_value(5, 49), LiteralValue::Number(99.0));
+        assert_eq!(sheet.get_cell_value(5, 0), LiteralValue::Number(5.0));
+
+        // Untouched intermediate columns stay completely lazy through structural row ops.
+        for col in &sheet.columns[1..49] {
+            assert_eq!(col.total_chunk_count(), 0);
+        }
+    }
+
+    #[test]
+    fn ensure_column_chunk_mut_promotes_contiguous_prefix_and_pulls_forward_sparse_chunks() {
+        let mut sheet = ArrowSheet {
+            name: Arc::from("S"),
+            date_system: crate::engine::DateSystem::Excel1900,
+            columns: Vec::new(),
+            nrows: 0,
+            chunk_starts: Vec::new(),
+            chunk_rows: 4,
+        };
+        sheet.ensure_row_capacity(14);
+        sheet.ensure_column_capacity_lazy(5);
+        assert_eq!(sheet.chunk_starts, vec![0, 4, 8, 12]);
+
+        // Writing chunks 1 and 2 out of order parks them in sparse_chunks while chunk 0 is missing.
+        sheet
+            .ensure_column_chunk_mut(0, 1)
+            .unwrap()
+            .overlay
+            .set(1, OverlayValue::Number(11.0));
+        sheet
+            .ensure_column_chunk_mut(0, 2)
+            .unwrap()
+            .overlay
+            .set(2, OverlayValue::Number(22.0));
+        assert!(sheet.columns[0].chunks.is_empty());
+        assert_eq!(sheet.columns[0].sparse_chunks.len(), 2);
+
+        // Writing chunk 0 promotes chunk 0 and pulls contiguous chunks 1 and 2 into the dense prefix.
+        sheet
+            .ensure_column_chunk_mut(0, 0)
+            .unwrap()
+            .overlay
+            .set(0, OverlayValue::Number(1.0));
+        assert_eq!(sheet.columns[0].chunks.len(), 3);
+        assert!(sheet.columns[0].sparse_chunks.is_empty());
+        let lens: Vec<usize> = sheet.columns[0]
+            .chunks
+            .iter()
+            .map(|ch| ch.type_tag.len())
+            .collect();
+        assert_eq!(lens, vec![4, 4, 4]);
+        assert_eq!(sheet.get_cell_value(0, 0), LiteralValue::Number(1.0));
+        assert_eq!(sheet.get_cell_value(5, 0), LiteralValue::Number(11.0));
+        assert_eq!(sheet.get_cell_value(10, 0), LiteralValue::Number(22.0));
+
+        // Appending chunk 3 extends the dense prefix cleanly while neighbor columns remain lazy.
+        sheet
+            .ensure_column_chunk_mut(0, 3)
+            .unwrap()
+            .overlay
+            .set(1, OverlayValue::Number(33.0));
+        assert_eq!(sheet.columns[0].chunks.len(), 4);
+        assert!(sheet.columns[0].sparse_chunks.is_empty());
+        assert_eq!(sheet.columns[0].chunks[3].type_tag.len(), 2);
+        assert_eq!(sheet.get_cell_value(13, 0), LiteralValue::Number(33.0));
+        for col in &sheet.columns[1..] {
+            assert_eq!(col.total_chunk_count(), 0);
+        }
     }
 }

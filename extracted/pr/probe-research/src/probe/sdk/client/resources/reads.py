@@ -75,6 +75,12 @@ class ReadsMixin:
         kw.setdefault("source_read_contract", SOURCE_READ_CONTRACT)
         return self.transport.post("/v1/series/query", {"run_ids": run_ids, **kw}, idempotent=True)
 
+    def read_gallery_series(self, runs: list[dict]) -> dict:
+        """Read candidate metrics and their plotted history for up to twelve runs."""
+        return self.transport.post(
+            "/v1/series/gallery", {"runs": runs, "source_read_contract": SOURCE_READ_CONTRACT}, idempotent=True,
+        )
+
     def latest_scalars(
         self,
         run_ids: list[str],

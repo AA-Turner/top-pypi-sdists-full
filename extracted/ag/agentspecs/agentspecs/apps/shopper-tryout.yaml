@@ -32,18 +32,18 @@ description: >-
   total and places a test order at Datalayer's Online Shop: nothing is charged
   and nothing ships.
 owner: Datalayer <info@datalayer.io>
-# Its agent, worker-shopper, since 14 November 2026: the visitors' runtime
+# Its agent, shopper, since 14 November 2026: the visitors' runtime
 # runs agent-runtimes 1.6.48 with agentspecs 0.0.186, which have it; until then
-# the demo stood in on worker-shopper. Its online shopping is at the Demo
+# the demo stood in on shopper. Its online shopping is at the Demo
 # Shop, through the shop's own tools (16 November 2026).
-agent: worker-shopper:0.0.1
+agent: shopper:0.0.1
 # Shopify's Global Catalog, anonymous and read only: its three catalogue reads.
 connections:
   - server: shopify:0.0.1
     access: read
     as: owner
 # The Online Shop, over the Personal Agent Protocol, in its owner's demo account.
-protocols: [pap]
+protocols: [poppy]
 pap:
   profile: draft-01
   connections:
@@ -134,7 +134,7 @@ instructions: >-
   miss, such as a purchase waiting for their approval or an item out of stock.
 ui:
   - plugin: chat
-  - plugin: pap-sign-in
+  - plugin: poppy-sign-in
   - plugin: shop-header
   - plugin: notices
   - plugin: composer-portal
