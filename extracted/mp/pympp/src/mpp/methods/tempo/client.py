@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 import rfc8785
 
 from mpp import Challenge, Credential
+from mpp._parsing import assert_not_legacy_unicode_escaped
 from mpp._typing import is_dict, is_list
 from mpp.errors import (
     PaymentExpiredError,
@@ -43,6 +44,7 @@ from mpp.methods.tempo._defaults import (
     rpc_url_for_chain,
 )
 from mpp.methods.tempo._rpc import _rpc_call, _tip20_balance, estimate_gas
+from mpp.methods.tempo._simulation import simulation_error
 from mpp.methods.tempo.fee_payer_policy import (
     MIN_REMAINING_VALIDITY_SECONDS,
     _get_payer_policy,
@@ -77,6 +79,7 @@ FEE_PAYER_VALID_BEFORE_SECS = EXPIRING_NONCE_VALID_BEFORE_SECS  # Deprecated ali
 ATTODOLLARS_PER_MICRODOLLAR = 10**12
 _CHAIN_ID_UNSET = object()
 _ADDRESS_RE = re.compile(r"0x[a-fA-F0-9]{40}")
+_BLOCK_HASH_RE = re.compile(r"0x[a-fA-F0-9]{64}")
 _ATOMIC_AMOUNT_RE = re.compile(r"[0-9]+")
 _CAPS_REQUIRE_CURRENCY_PIN = (
     "Tempo charge max_amount and max_atomic_amount require a currency pin "
@@ -330,6 +333,25 @@ _ZONE_RECEIPT_RECOVERY_TIMEOUT = 15.0
 _ZONE_RECEIPT_FIRST_LOOKUP = 0.5
 # Gas added to the Zone's estimate for the signature, as the Tempo transfer path does.
 _ZONE_GAS_MARGIN = 5_000
+# Seconds a sender tag lookup on the Zone may take once the Challenge expired: a
+# settlement from before the expiry can still be redeemed within the server's grace.
+_ZONE_LATE_TAG_LOOKUP = 5.0
+# Seconds a retry's lookup of a withdrawal's Zone receipt may take before the sender
+# tag derivation falls back to the last known block (at most half its own deadline).
+_ZONE_RECEIPT_REFRESH_TIMEOUT = 2.0
+
+
+@dataclass(frozen=True, slots=True)
+class _ZoneWithdrawal:
+    """A sent Zone withdrawal: its sender tag when the receipt carried it, and what
+    derives it otherwise (mppx ``ZoneWithdrawal``)."""
+
+    # Hash of the Zone block that included the transaction, when its receipt named one.
+    block_hash: str | None
+    sender: str
+    transaction_hash: str
+    # ``None`` when a Zone RPC left the outbox's event out of the receipt.
+    sender_tags: tuple[str, ...] | None
 
 
 @dataclass
@@ -363,6 +385,25 @@ class _ZoneSend:
     redeemed_late: bool = False
     # Sender tag of a withdrawal whose credential was returned after its Challenge expired.
     sender_tag: str | None = None
+    # For a withdrawal whose receipt left the outbox's event out: whether a derivation
+    # of its sender tags started (the first uses the send's receipt, later ones look the
+    # receipt up again), and the hash of the last Zone block whose tags were derived,
+    # with those tags. The two are replaced together, only after the new block's tags are
+    # derived, so a failed read keeps the last derived ones. A retry reuses them while the
+    # transaction's receipt still names that block, so it looks the settlement up without
+    # reading the outbox again.
+    derivation_started: bool = False
+    derived_sender_tags: tuple[str, tuple[str, ...]] | None = None
+    # Order in which derivations learned their block: ``observations`` counts the blocks
+    # a receipt named, and ``derived_observation`` is the number of the newest one whose
+    # tags ``derived_sender_tags`` holds or confirmed. A derivation keeps its tags only if
+    # no derivation that learned its block later kept others, so the most recently
+    # observed block wins however the reads interleave.
+    observations: int = 0
+    derived_observation: int = 0
+    # The block a receipt named most recently, with its observation number, kept even
+    # when reading its outbox failed, so a later lookup that proves nothing retries it.
+    observed_block: tuple[str, int] | None = None
     # IDs of the newly issued Challenges that resumed this withdrawal. A later attempt
     # for one of them is the same request, even while it waits on the withdrawal itself.
     resumed_by: set[str] = field(default_factory=lambda: set[str]())
@@ -422,8 +463,10 @@ class TempoMethod:
     zone: Zone | None = field(default=None, kw_only=True)
     # Zone withdrawals by challenge, kept after a failed wait so a retry resumes
     # waiting instead of withdrawing again.
-    _zone_withdrawals: dict[str, tuple[asyncio.Task[str], _ZoneSend]] = field(
-        default_factory=dict[str, tuple[asyncio.Task[str], _ZoneSend]], init=False, repr=False
+    _zone_withdrawals: dict[str, tuple[asyncio.Task[_ZoneWithdrawal], _ZoneSend]] = field(
+        default_factory=dict[str, tuple[asyncio.Task[_ZoneWithdrawal], _ZoneSend]],
+        init=False,
+        repr=False,
     )
     _zone_chain_id: int | None = field(default=None, init=False, repr=False)
     _cached_chain_ids: dict[str, int] = field(
@@ -799,6 +842,7 @@ class TempoMethod:
                 ``expected_recipients`` policy.
             TransactionError: If transaction building fails.
         """
+        assert_not_legacy_unicode_escaped(challenge)
         if self.account is None:
             raise ValueError("No account configured for signing")
 
@@ -1151,6 +1195,9 @@ class TempoMethod:
             # Keep sponsored envelopes inside the server's default policy.
             max_priority_fee_per_gas = min(gas_price, get_policy(chain_id).max_priority_fee_per_gas)
 
+        # Name the signing access key so the node checks its spending limits, as viem does.
+        key_id = self.account.address if self.root_account else None
+
         async def estimate_gas_limit(calls: tuple[Call, ...], swapping: bool) -> int:
             gas_limit = DEFAULT_GAS_LIMIT
             try:
@@ -1164,12 +1211,12 @@ class TempoMethod:
                         }
                         for c in calls
                     ]
+                    request: dict[str, Any] = {"from": sender, "calls": batch}
+                    if key_id is not None:
+                        request["keyId"] = key_id
                     estimated = int(
                         await _rpc_call(
-                            resolved_rpc,
-                            "eth_estimateGas",
-                            [{"from": sender, "calls": batch}, "latest"],
-                            **self._rpc,
+                            resolved_rpc, "eth_estimateGas", [request, "latest"], **self._rpc
                         ),
                         16,
                     )
@@ -1178,16 +1225,26 @@ class TempoMethod:
                     total_estimated = 0
                     for c in calls:
                         total_estimated += await estimate_gas(
-                            resolved_rpc, sender, currency, c.data.hex(), **self._rpc
+                            resolved_rpc, sender, currency, c.data.hex(), key_id=key_id, **self._rpc
                         )
                     gas_limit = max(gas_limit, total_estimated + 5_000 * len(calls))
                 elif gas_estimate_data is not None:
                     estimated = await estimate_gas(
-                        resolved_rpc, sender, currency, gas_estimate_data, **self._rpc
+                        resolved_rpc,
+                        sender,
+                        currency,
+                        gas_estimate_data,
+                        key_id=key_id,
+                        **self._rpc,
                     )
                     gas_limit = max(gas_limit, estimated + 5_000)
-            except Exception:
-                pass
+            except Exception as error:
+                # The estimate simulates the calls as the signing key. A spending-limit or
+                # balance revert there would also revert on chain, at the fee payer's cost when
+                # sponsored, so stop before signing (mppx#1293). Other failures keep the default.
+                mapped = simulation_error(error, account=sender, access_key=key_id)
+                if mapped is not None:
+                    raise mapped from error
             return gas_limit
 
         def fee_requirement(gas_limit: int) -> int:
@@ -1478,7 +1535,7 @@ class TempoMethod:
             if state.redeemed_late:
                 raise ZoneSettlementPendingError(
                     challenge_id=earlier.id,
-                    sender_tag=state.sender_tag or _zone_sender_tag(task),
+                    sender_tags=_zone_sender_tags(task, state),
                     zone_id=zone_id,
                     challenge=earlier,
                     redeemed_late=True,
@@ -1553,7 +1610,7 @@ class TempoMethod:
             self._zone_withdrawals[key] = (new_task, state)
             new_key = key
 
-            def finished(done: asyncio.Task[str]) -> None:
+            def finished(done: asyncio.Task[_ZoneWithdrawal]) -> None:
                 # Only a failure before the transaction was sent is safe to retry,
                 # cancellation included. After that, the withdrawal may have gone
                 # through, so retries of this payment keep failing.
@@ -1584,7 +1641,7 @@ class TempoMethod:
             if _zone_past_redemption(earlier.expires):
                 raise ZoneSettlementPendingError(
                     challenge_id=earlier.id,
-                    sender_tag=_zone_sender_tag(task),
+                    sender_tags=_zone_sender_tags(task, state),
                     zone_id=zone_id,
                     challenge=earlier,
                 )
@@ -1608,12 +1665,140 @@ class TempoMethod:
                 on_submission(state.raw_tx)
         return await self._settle_zone_withdrawal(challenge, zone_id, key, task, state, wanted)
 
+    async def _pin_zone_search_start(
+        self, request: dict[str, Any], state: _ZoneSend, time_left: float | None
+    ) -> None:
+        """Record the first Tempo block a kept withdrawal's settlement search covers,
+        when none is recorded yet: the lookback window before Tempo's latest block.
+
+        The withdrawal was sent before now, so its settlement can't precede that
+        window. A failed read leaves it unrecorded; the read stops at the Challenge's
+        expiry, or after a short bound once it expired.
+        """
+        if state.search_from is not None:
+            return
+        timeout = min(time_left, _ZONE_LATE_TAG_LOOKUP) if time_left else _ZONE_LATE_TAG_LOOKUP
+        try:
+            latest = await asyncio.wait_for(
+                _rpc_call(self._rpc_url_for(request), "eth_blockNumber", [], **self._rpc),
+                timeout=timeout,
+            )
+            block = int(latest, 16)
+        except Exception:
+            return
+        if state.search_from is None:
+            state.search_from = max(block - _zones.LOOKBACK_BLOCKS, 0)
+
+    async def _derive_zone_sender_tags(
+        self, withdrawal: _ZoneWithdrawal, state: _ZoneSend, deadline: float
+    ) -> tuple[str, ...]:
+        """The sender tags a withdrawal whose receipt had no event may carry, derived
+        from the state of the Zone block that includes it (mpp-rs ``derived_sender_tags``).
+
+        A retry looks the transaction's receipt up again first: if the Zone moved it to
+        another block, as after a reorg, the tags come from that block, and replace the
+        tags derived from the earlier one once they are derived. A lookup that proves
+        nothing retries the newest block a receipt named if its tags weren't derived,
+        falling back to the last derived ones, and otherwise keeps those. The lookup stops well before the
+        derivation's ``deadline``, so a stalled one never keeps a retry from the tags
+        already derived for that block. The outbox reads are pinned to that block's hash
+        and its parent's.
+
+        Each derivation that learns its block from a receipt takes the next observation
+        number. Its tags are kept only if no derivation that observed a block later kept
+        others, so an older block derived last never replaces a newer one, and a newer
+        block derived last still replaces an older one.
+
+        Raises:
+            SenderTagUnderivableError: If no receipt named a block, or the block's
+                outbox state names no withdrawal for the transaction.
+        """
+        assert self.zone is not None
+        zone = self.zone
+        rpc: dict[str, Any] = {} if zone.http_client is None else {"client": zone.http_client}
+        # 0 for a block no receipt proved (a lookup that proved nothing): kept only when
+        # no tags were derived yet.
+        observation = 0
+        # Tags to fall back to when retrying an observed block whose outbox read failed.
+        fallback: tuple[str, tuple[str, ...]] | None = None
+        started = asyncio.get_running_loop().time()
+        if not state.derivation_started:
+            # The first derivation uses the receipt the send returned.
+            state.derivation_started = True
+            block_hash = withdrawal.block_hash
+            if block_hash is not None:
+                state.observations += 1
+                observation = state.observations
+                state.observed_block = (block_hash, observation)
+        else:
+            try:
+                receipt = await asyncio.wait_for(
+                    _rpc_call(
+                        zone.rpc_url,
+                        "eth_getTransactionReceipt",
+                        [withdrawal.transaction_hash],
+                        **rpc,
+                    ),
+                    timeout=min(_ZONE_RECEIPT_REFRESH_TIMEOUT, deadline / 2),
+                )
+            except Exception:
+                receipt = None
+            included = _zone_included_block(receipt, withdrawal.transaction_hash)
+            if included is not None:
+                state.observations += 1
+                observation = state.observations
+                block_hash = included
+                state.observed_block = (block_hash, observation)
+            else:
+                # Read after the lookup, so a block a concurrent retry derived meanwhile
+                # wins.
+                derived = state.derived_sender_tags
+                observed = state.observed_block
+                if observed is not None and observed[1] > state.derived_observation:
+                    # A receipt named a newer block whose outbox read failed: retry it,
+                    # keeping the last derived tags if this read fails too.
+                    block_hash, observation = observed
+                    fallback = derived
+                else:
+                    block_hash = derived[0] if derived is not None else withdrawal.block_hash
+        if block_hash is None:
+            raise _zones.SenderTagUnderivableError(
+                f"Zone withdrawal transaction {withdrawal.transaction_hash} has no block."
+            )
+        derived = state.derived_sender_tags
+        if derived is not None and derived[0] == block_hash:
+            # A newer observation of the kept block: an older derivation of another block
+            # still reading must not replace it.
+            state.derived_observation = max(state.derived_observation, observation)
+            return derived[1]
+        read = _zones.sender_tag_candidates(
+            zone.rpc_url,
+            block_hash=block_hash,
+            sender=withdrawal.sender,
+            transaction_hash=withdrawal.transaction_hash,
+            client=zone.http_client,
+        )
+        if fallback is None:
+            tags = await read
+        else:
+            # Bounded so a stalled read still leaves time to use the fallback tags.
+            elapsed = asyncio.get_running_loop().time() - started
+            try:
+                tags = await asyncio.wait_for(read, timeout=max((deadline - elapsed) / 2, 0))
+            except Exception:
+                return fallback[1]
+        # Kept only if no derivation that observed its block later kept others.
+        if state.derived_sender_tags is None or observation > state.derived_observation:
+            state.derived_sender_tags = (block_hash, tags)
+            state.derived_observation = observation
+        return tags
+
     async def _settle_zone_withdrawal(
         self,
         challenge: Challenge,
         zone_id: int,
         key: str,
-        task: asyncio.Task[str],
+        task: asyncio.Task[_ZoneWithdrawal],
         state: _ZoneSend,
         wanted: Callable[[], bool],
     ) -> Credential:
@@ -1621,7 +1806,54 @@ class TempoMethod:
         assert self.zone is not None
         zone = self.zone
         request = challenge.request
-        sender_tag = await asyncio.shield(task)
+        withdrawal = await asyncio.shield(task)
+        # The tag a late credential carried, else the tag the receipt carried.
+        sender_tags = (state.sender_tag,) if state.sender_tag else withdrawal.sender_tags
+        if not sender_tags:
+            # Derived until a read succeeds, then kept while the transaction stays in the
+            # same block. A failed or slow read on the Zone is resumable: the withdrawal
+            # stays kept for this Challenge, so a retry reads again without withdrawing
+            # again. The read stops at the Challenge's expiry, or after a short bound once
+            # it expired, since a settlement from before the expiry can still be redeemed
+            # within the server's grace.
+            #
+            # Where the settlement search starts is pinned first, while Tempo's tip is
+            # still close to when the withdrawal was sent: a derivation that takes long
+            # would otherwise move the search's lookback window past a settlement made
+            # in the meantime. Retries keep the first pinned start.
+            await self._pin_zone_search_start(request, state, _zone_time_left(challenge.expires))
+            time_left = _zone_time_left(challenge.expires)
+            deadline = time_left if time_left else _ZONE_LATE_TAG_LOOKUP
+            try:
+                sender_tags = await asyncio.wait_for(
+                    self._derive_zone_sender_tags(withdrawal, state, deadline),
+                    timeout=deadline,
+                )
+            except _zones.SenderTagUnderivableError as refusal:
+                # The Zone's outbox state is fixed, so every retry would be refused the
+                # same way: report the sent withdrawal by its hash to reconcile instead.
+                # The refusal says why (no block, no withdrawal, or too many candidates).
+                refused = TransactionError(
+                    f"Zone withdrawal transaction {withdrawal.transaction_hash} was sent, but "
+                    f"its sender tag can't be derived: {refusal}"
+                )
+                refused.__cause__ = refusal
+                raise PaymentOutcomeUnknownError(
+                    challenge, refused, transaction_hash=withdrawal.transaction_hash
+                ) from refusal
+            except Exception as cause:
+                # A transient read failure. Pin where the settlement search starts now if
+                # the read before the derivation failed, so a retry that reads the tags
+                # much later still covers a settlement that happened in between.
+                await self._pin_zone_search_start(request, state, time_left)
+                failure = TransactionError(
+                    f"Zone withdrawal transaction {withdrawal.transaction_hash} was sent, but "
+                    "its sender tag could not be read from the Zone."
+                )
+                failure.__cause__ = cause
+                raise ZoneSettlementPendingError(
+                    challenge_id=challenge.id, zone_id=zone_id, challenge=challenge
+                ) from failure
 
         def searched_from(block: int) -> None:
             if state.search_from is None:
@@ -1631,10 +1863,10 @@ class TempoMethod:
         # settlement from before the expiry can still be redeemed.
         expired = _zone_challenge_expired(challenge.expires)
         try:
-            settlement = await _zones.wait_for_settlement(
+            settlement, sender_tag = await _zones.wait_for_settled_withdrawal(
                 self._rpc_url_for(request),
                 portal=_zones.portal_address(zone_id),
-                sender_tag=sender_tag,
+                sender_tags=sender_tags,
                 to=request["recipient"],
                 timeout=0.0
                 if expired
@@ -1647,7 +1879,7 @@ class TempoMethod:
         except Exception as cause:
             raise ZoneSettlementPendingError(
                 challenge_id=challenge.id,
-                sender_tag=sender_tag,
+                sender_tags=sender_tags,
                 zone_id=zone_id,
                 challenge=challenge,
             ) from cause
@@ -1688,11 +1920,15 @@ class TempoMethod:
             },
         )
 
-    async def _request_zone_withdrawal(self, challenge: Challenge, state: _ZoneSend) -> str:
-        """Withdraw the challenge amount from the Zone to its recipient and return the sender tag.
+    async def _request_zone_withdrawal(
+        self, challenge: Challenge, state: _ZoneSend
+    ) -> _ZoneWithdrawal:
+        """Withdraw the challenge amount from the Zone to its recipient and return it sent.
 
         The withdrawal carries the challenge-bound memo. Its bounce refunds the
-        payer, not the payee's Zone address.
+        payer, not the payee's Zone address. It has its sender tag when the receipt
+        carries the outbox's ``WithdrawalRequested`` event, and leaves it to be derived
+        when the Zone RPC redacts that event.
         """
         # pytempo ships no type information.
         from eth_abi.abi import decode, encode
@@ -1841,6 +2077,7 @@ class TempoMethod:
         if receipt.get("status") == "0x0":
             state.sent = False
             raise TransactionError(f"Zone withdrawal transaction {receipt_hash} reverted.")
+        block_hash = _zone_block_hash(receipt.get("blockHash"))
         logs = receipt.get("logs")
         for log in logs if is_list(logs) else []:
             topics = log.get("topics") if is_dict(log) else None
@@ -1859,15 +2096,34 @@ class TempoMethod:
                 fields = decode(list(_zones.REQUESTED_DATA_TYPES), bytes.fromhex(data[2:]))
             except Exception:
                 continue
-            return _zones.sender_tag(
-                sender="0x" + topics[2][-40:],
+            return _ZoneWithdrawal(
+                block_hash=block_hash,
+                sender=sender,
                 transaction_hash=receipt_hash,
-                fallback_nonce=int(fields[6]),
+                sender_tags=(
+                    _zones.sender_tag(
+                        sender="0x" + topics[2][-40:],
+                        transaction_hash=receipt_hash,
+                        fallback_nonce=int(fields[6]),
+                    ),
+                ),
+            )
+        # A Zone RPC that redacts logs leaves the outbox's event out of the payer's
+        # receipt: its sender tag is derived from the outbox's ``lastFallbackNonce``.
+        if block_hash is not None:
+            return _ZoneWithdrawal(
+                block_hash=block_hash,
+                sender=sender,
+                transaction_hash=receipt_hash,
+                sender_tags=None,
             )
         # It went through but its sender tag can't be read, so it may still pay.
         raise PaymentOutcomeUnknownError(
             challenge,
-            TransactionError("Zone withdrawal request did not emit WithdrawalRequested."),
+            TransactionError(
+                "Zone withdrawal request did not emit WithdrawalRequested, and its receipt "
+                "names no block to derive its sender tag from."
+            ),
             transaction_hash=receipt_hash,
         )
 
@@ -1899,7 +2155,11 @@ class TempoMethod:
 
 def _zone_withdrawal_key(challenge: Challenge) -> str:
     """Key a Zone withdrawal by its whole Challenge, so another realm's or request's
-    challenge with the same ID never matches."""
+    challenge with the same ID never matches.
+
+    The unbound description is left out: a header-parsed Challenge reads characters
+    above U+00FF in it as ``uXXXX`` text, so its structured form must match the same key.
+    """
     return json.dumps(
         [
             challenge.id,
@@ -1909,7 +2169,6 @@ def _zone_withdrawal_key(challenge: Challenge) -> str:
             challenge.request,
             challenge.expires,
             challenge.digest,
-            challenge.description,
             challenge.opaque,
         ],
         sort_keys=True,
@@ -1961,11 +2220,45 @@ def _zone_past_redemption(expires: str | None) -> bool:
     return datetime.now(UTC) >= deadline
 
 
-def _zone_sender_tag(task: asyncio.Task[str]) -> str | None:
-    """The sender tag a finished withdrawal task returned, or ``None``."""
-    if not task.done() or task.cancelled() or task.exception() is not None:
+def _zone_sender_tags(
+    task: asyncio.Task[_ZoneWithdrawal], state: _ZoneSend
+) -> tuple[str, ...] | None:
+    """The sender tags known for a kept withdrawal, or ``None`` when none were read yet.
+
+    The tag its late credential carried comes first, then the tag its receipt carried,
+    then the candidates last derived from the Zone's outbox.
+    """
+    if state.sender_tag:
+        return (state.sender_tag,)
+    if task.done() and not task.cancelled() and task.exception() is None:
+        tags = task.result().sender_tags
+        if tags is not None:
+            return tags
+    derived = state.derived_sender_tags
+    return derived[1] if derived is not None else None
+
+
+def _zone_block_hash(value: object) -> str | None:
+    """A Zone receipt's block hash, lowercase, or ``None`` when it names none."""
+    if not isinstance(value, str) or _BLOCK_HASH_RE.fullmatch(value) is None:
         return None
-    return task.result()
+    return value.lower()
+
+
+def _zone_included_block(receipt: object, transaction_hash: str) -> str | None:
+    """The hash of the block that includes ``transaction_hash`` by its successful
+    receipt, or ``None`` when the receipt is for another transaction or shows no
+    success, so it proves nothing about where the withdrawal is."""
+    if not is_dict(receipt):
+        return None
+    hash_ = receipt.get("transactionHash")
+    if (
+        not isinstance(hash_, str)
+        or hash_.lower() != transaction_hash.lower()
+        or receipt.get("status") != "0x1"
+    ):
+        return None
+    return _zone_block_hash(receipt.get("blockHash"))
 
 
 def _zone_challenge_expired(expires: str | None) -> bool:

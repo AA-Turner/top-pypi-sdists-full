@@ -18,10 +18,12 @@
 
 #include "compiler/graphir_optimiser.hpp"
 
+#include "common/numeric_util.hpp"
+#include "constant_propagation.hpp"
 #include "operation_util.hpp"
 #include "optimiser_utils.hpp"
-#include "tflite/tflite_schema_generated.hpp"
 
+#include <stdexcept>
 
 namespace regor
 {
@@ -90,9 +92,148 @@ Tensor *GraphIrOptimiser::ConvertInt48Tensors(Graph *, Tensor *tensor)
     return tensor;
 }
 
+// The reference has some special cases for allowing asymmetric int16 quantization, e.g. LSTM.
+// In the lowering of these ops the compiler can create other operators which have inherited said
+// quantization which may require legalization depending on which hardware is targeted.
+Operation *GraphIrOptimiser::LegalizeAsymmetricQuantization(Graph *const graph, Operation *const operation)
+{
+    UNUSED(graph);
+    auto returnOp = operation;
+    OpType opType = operation->Type();
+    if ( !(opType == OpType::FullyConnected || opType == OpType::Mul || IsDataLayout(opType)) )
+    {
+        return returnOp;
+    }
+
+    TensorConnection *ifmConn = operation->Input(TensorUsage::IFM);
+    if ( ifmConn->quantization.zeroPoints.size() == 0 )
+    {
+        return returnOp;
+    }
+
+    auto ifmZeroPoint = ifmConn->quantization.zeroPoints[0];
+    DataType ifmDType = ifmConn->tensor->Type();
+    if ( !_constraints->SupportedZeroPoint(ifmZeroPoint, TensorUsage::IFM, ifmDType, opType) )
+    {
+        assert(ifmConn->quantization.zeroPoints.size() == 1);
+        TensorConnection *ofmConn = operation->Output(TensorUsage::OFM);
+        if ( IsDataLayout(opType) )
+        {
+            // Value inputs are expected to have the same quantization as the output. These operations
+            // do not modify the encoded values, so their zero-points can be removed.
+            for ( const auto &[usage, input] : operation->Inputs().pairs() )
+            {
+                if ( IsIFM(usage) ) input.quantization.zeroPoints.clear();
+            }
+            ofmConn->quantization.zeroPoints.clear();
+        }
+        else
+        {
+            assert(opType == OpType::FullyConnected && "Unexpected OpType");
+            // Subtract the weight-adjusted ifm zero-point after the FullyConnected operation.
+            // Rationale (note, the '*' are vector products):
+            //  (ifm - zp) * w == ifm * w - zp * w
+            TensorConnection *weightConn = operation->Input(TensorUsage::Weights);
+            auto weights = weightConn->tensor->View().Values<int>(weightConn->tensor->Type());
+
+            // Calculate new zero points by doing a vector product between the broadcasted zero-point and the weights
+            std::vector<int> weightAdjustedZeroPoints;
+            for ( int ic = 0; ic < weightConn->shape[0]; ic++ )
+            {
+                int value = 0;
+                for ( int oc = 0; oc < weightConn->shape[-1]; oc++ )
+                {
+                    value += ifmZeroPoint * weights[{ic, oc}];
+                }
+                weightAdjustedZeroPoints.emplace_back(value);
+            }
+            // Replicate the weight adjusted zero-points for every batch
+            auto ofmShape = ofmConn->shape;
+            std::vector<int> newZeroPoints;
+            newZeroPoints.reserve(ofmShape.Elements());
+            for ( int n = 0; n < ofmShape[0]; n++ )
+            {
+                newZeroPoints.insert(newZeroPoints.end(), weightAdjustedZeroPoints.begin(), weightAdjustedZeroPoints.end());
+            }
+
+            // Create zero-point tensor and higher precision intermediate tensor
+            auto zeroPointTens = CreateConstTensor(
+                "zeroPoints", DataType::Int32, std::make_shared<Buffer>(std::move(newZeroPoints)), &ofmShape);
+            auto intermediateTensor = std::make_shared<Tensor>(
+                fmt::format("{0}_zp_corrected", ofmConn->tensor->Name()), DataType::Int32, ofmShape);
+
+            // Compute the OFM quantization for the zero-point subtraction
+            float ifmScale = float(ifmConn->quantization.scales[0].Dequantize());
+            float ofmScale = float(ofmConn->quantization.scales[0].Dequantize());
+            float weightScale = float(weightConn->quantization.scales[0].Dequantize());
+            Quantization subOfmQuant;
+            subOfmQuant.scales = {QuantizedScale(double(ifmScale * weightScale) / double(ofmScale), true)};
+
+            // Create zero-point subtract op and set quantization parameters
+            const Quantization &unitQuant = Quantization::Unit();
+            auto zpCorrectOp = std::make_shared<Operation>(OpType::Sub);
+            zpCorrectOp->ConnectInput(TensorUsage::IFM, intermediateTensor).Set(ofmShape).Set(unitQuant);
+            zpCorrectOp->ConnectInput(TensorUsage::IFM1, zeroPointTens).Set(ofmShape).Set(unitQuant);
+            zpCorrectOp->ConnectOutput(TensorUsage::OFM, ofmConn->tensor)
+                .Set(ofmShape)
+                .Set(ofmConn->quantization)
+                .Set(ofmConn->rounding);
+
+            operation->ConnectOutput(TensorUsage::OFM, intermediateTensor).Set(ofmShape).Set(unitQuant);
+            ifmConn->quantization = unitQuant;
+            weightConn->quantization = unitQuant;
+
+            RecordOptimisation(*operation, zpCorrectOp.get());
+            returnOp = zpCorrectOp.get();
+        }
+    }
+
+    TensorConnection *ofmConn = operation->Output(TensorUsage::OFM);
+    if ( ofmConn->quantization.zeroPoints.size() == 0 )
+    {
+        return returnOp;
+    }
+
+    auto ofmZeroPoint = ofmConn->quantization.zeroPoints[0];
+    DataType ofmDType = ofmConn->tensor->Type();
+    if ( !_constraints->SupportedZeroPoint(ofmZeroPoint, TensorUsage::OFM, ofmDType, opType) )
+    {
+        assert(opType == OpType::Mul && "Unexcpected OpType");
+
+        Quantization unitQuant = Quantization::Unit();
+        auto ofmQuantNoZP = ofmConn->quantization;
+        ofmQuantNoZP.zeroPoints = {0};
+        // Keep the widened result unclipped by the original output limits until after zero-point correction.
+        ofmQuantNoZP.quantMin = {IntegerMin(DataType::Int32)};
+        ofmQuantNoZP.quantMax = {int64_t(IntegerMax(DataType::Int32))};
+        auto subQuant = Quantization::Unit();
+        subQuant.quantMin = ofmConn->quantization.quantMin;
+        subQuant.quantMax = ofmConn->quantization.quantMax;
+
+        // Create zero-point tensor and higher precision intermediate tensor
+        auto zeroPointTens = CreateConstTensor("zeroPoint", DataType::Int32, int(ofmZeroPoint));
+        auto intermediateTensor = std::make_shared<Tensor>(
+            fmt::format("{0}_zp_corrected", ifmConn->tensor->Name()), DataType::Int32, ifmConn->SliceShape());
+
+        // Create zero-point subtract op and set quantization parameters
+        auto zpCorrectOp = std::make_shared<Operation>(OpType::Sub);
+        // Mul has already applied the output scale; Sub only corrects the zero-point.
+        zpCorrectOp->ConnectInput(TensorUsage::IFM, intermediateTensor).Set(ifmConn->shape).Set(unitQuant);
+        zpCorrectOp->ConnectInput(TensorUsage::IFM1, zeroPointTens).Set(unitQuant);
+        zpCorrectOp->ConnectOutput(TensorUsage::OFM, ofmConn->tensor).Set(ofmConn->shape).Set(subQuant);
+
+        operation->ConnectOutput(TensorUsage::OFM, intermediateTensor).Set(ofmConn->shape).Set(ofmQuantNoZP);
+
+        RecordOptimisation(*operation, zpCorrectOp.get());
+        returnOp = zpCorrectOp.get();
+    }
+
+    return returnOp;
+}
+
 // The internal boolean representation is -1 (true) and 0 (false). To be able to handle the TFLite representation 1
 // (true) and 0 (false), or the TOSA representation non-zero (true) and 0 (false), we need to insert ops that converts
-// graph inputs/outputs.
+// graph inputs/outputs and inputs to CPU operations.
 Tensor *GraphIrOptimiser::ConvertBool8Tensors(Graph *graph, Tensor *tensor)
 {
     Tensor *returnTensor = tensor;
@@ -103,7 +244,7 @@ Tensor *GraphIrOptimiser::ConvertBool8Tensors(Graph *graph, Tensor *tensor)
             // don't convert shapeless tensors
             return returnTensor;
         }
-        if ( tensor->IsConstant() )
+        if ( tensor->IsConstant() || tensor->HasInitialData() )
         {
             const auto oldView = tensor->View();
             const auto oldValues = oldView.RawData<int8_t>();
@@ -135,14 +276,36 @@ Tensor *GraphIrOptimiser::ConvertBool8Tensors(Graph *graph, Tensor *tensor)
             RecordOptimisation(graph, newOp.get());
             returnTensor = graphInputTensor.get();
         }
-        else if ( graph->IsOutput(tensor) )
+        else
         {
-            // Replace the OFM of ops producing the graph output tensor
+            bool hasCpuReader = false;
+            std::vector<std::shared_ptr<Operation>> npuReaders;
+            for ( const auto &reader : tensor->Readers() )
+            {
+                if ( reader->Type() == OpType::Passthrough )
+                {
+                    hasCpuReader = true;
+                }
+                else
+                {
+                    npuReaders.push_back(reader);
+                }
+            }
+
+            if ( !graph->IsOutput(tensor) && !hasCpuReader )
+            {
+                return returnTensor;
+            }
+
+            // Replace the OFM of ops producing the graph output or CPU input tensor
             std::shared_ptr<Tensor> newTensor = tensor->Clone();
             newTensor->SetBuffer(nullptr);
             newTensor->SetName(newTensor->Name() + "_int8");
             std::shared_ptr<Tensor> graphOutputTensor = tensor->shared_from_this();
             ReplaceProducerOutput(graphOutputTensor->Writers(), graphOutputTensor.get(), newTensor);
+
+            // Keep NPU consumers on the internal boolean representation.
+            ReplaceConsumerInput(nullptr, std::move(npuReaders), graphOutputTensor.get(), newTensor);
 
             // Create and insert an elementwise BITWISE_AND to convert from internal bool representation
             auto newOp = std::make_shared<Operation>(OpType::And);
@@ -160,7 +323,33 @@ Tensor *GraphIrOptimiser::ConvertInt4Tensors(Graph *graph, Tensor *tensor)
 {
     if ( tensor->Type() == DataType::Int4Packed8 )
     {
-        if ( tensor->IsConstant() )
+        // Passthrough operations require the original packed int4 representation. Keep tensors used
+        // only by passthrough operations unchanged. For shared constants, reconnect the other readers
+        // to a clone and return it for unpacking, leaving the packed tensor on the passthrough path.
+        const auto IsPassthrough = [](const std::shared_ptr<Operation> &op) { return op->Type() == OpType::Passthrough; };
+        std::vector<std::shared_ptr<Operation>> unpackedReaders;
+        std::copy_if(tensor->Readers().begin(), tensor->Readers().end(), std::back_inserter(unpackedReaders), std::not_fn(IsPassthrough));
+        const int passthroughWriters = std::count_if(tensor->Writers().begin(), tensor->Writers().end(), IsPassthrough);
+        const int passthroughReaders = tensor->Readers().size() - unpackedReaders.size();
+        if ( passthroughReaders || passthroughWriters )
+        {
+            const bool hasUnpackedWriter = size_t(passthroughWriters) != tensor->Writers().size();
+            if ( unpackedReaders.empty() && !hasUnpackedWriter ) return tensor;
+
+            // Constants can have separate packed and unpacked representations. Runtime tensors
+            // would require an explicit packing/unpacking operation at the CPU boundary.
+            if ( !tensor->IsConstant() )
+            {
+                throw std::runtime_error("Cannot convert INT4 tensor '" + tensor->Name() + "' shared by passthrough and non-passthrough operations without runtime conversion");
+            }
+            std::shared_ptr<Tensor> unpackedTensor = tensor->Clone();
+            unpackedTensor->SetName(tensor->Name() + "_int8");
+            ReplaceConsumerInput(nullptr, std::move(unpackedReaders), tensor, unpackedTensor);
+            return unpackedTensor.get();
+        }
+
+        // Unpack constant/initial int4 data to int8
+        if ( tensor->IsConstant() || tensor->HasInitialData() )
         {
             const auto oldView = tensor->View();
             const auto oldValues = oldView.RawData<uint8_t>();
@@ -179,6 +368,7 @@ Tensor *GraphIrOptimiser::ConvertInt4Tensors(Graph *graph, Tensor *tensor)
             // Replace this tensor's buffer with a new buffer
             tensor->SetBuffer(std::make_shared<Buffer>(std::move(data), newSize));
         }
+        // For non-constant tensors, not connected to passthrough operators, just change data type
         else
         {
             tensor->ChangeType(DataType::Int8);
@@ -202,25 +392,88 @@ Operation *GraphIrOptimiser::LowerVariables(Graph *const graph, Operation *const
         }
 
         // Replace with MemoryCopy
-        auto identityOp = std::make_shared<Operation>(OpType::MemoryCopy);
-        returnOp = identityOp.get();
-        ReplaceOperation(operation, identityOp.get());
-        RecordOptimisation(*operation, identityOp.get());
+        auto copyOp = std::make_shared<Operation>(OpType::MemoryCopy);
+        returnOp = copyOp.get();
+        ReplaceOperation(operation, copyOp.get());
+        RecordOptimisation(*operation, copyOp.get());
     }
     else if ( opType == OpType::VariableRead )
     {
         auto *ifmConn = operation->Input(TensorUsage::IFM);
         assert(ifmConn);
+        auto *ifm = ifmConn->tensor.get();
         if ( ifmConn->tensor->IsConstant() )
         {
             LOG_WARN("Constant VariableRead output {} will be ignored\n", ifmConn->tensor->Name());
         }
 
-        // Replace with MemoryCopy
-        auto identityOp = std::make_shared<Operation>(OpType::MemoryCopy);
-        returnOp = identityOp.get();
-        ReplaceOperation(operation, identityOp.get());
-        RecordOptimisation(*operation, identityOp.get());
+        auto *ofmConn = operation->Output(TensorUsage::OFM);
+        assert(ofmConn);
+        auto *ofm = ofmConn->tensor.get();
+        const auto &readers = ofm->Readers();
+        const bool hasCPUConsumers = std::any_of(readers.begin(), readers.end(),
+            [](const std::shared_ptr<Operation> &reader) { return reader->Type() == OpType::Passthrough; });
+
+        if ( readers.size() == 1 && !hasCPUConsumers && !graph->IsOutput(ofm) && !graph->IsPersistent(ofm) &&
+             ifmConn->quantization.EqualScales(ofmConn->quantization) )
+        {
+            // Bypassing a VariableRead with a single NPU-internal OFM consumer connects the persistent tensor
+            // directly to that consumer. In the first example, the consumer also produces the input to WRITE,
+            // so the graph orders its read of V1 before the write to V1.
+            //
+            // Example where LowerVariables can remove READ + T2. After the transform, V1 feeds only O1 in this
+            // path, and the execution order shown by the dependencies is unambiguous: O1-WRITE.
+            //
+            // (before)    (after)
+            //
+            //    V1         V1
+            //    |          |
+            //   READ        O1
+            //    |          |
+            //    T2    =>   T3
+            //    |          |
+            //    O1        WRITE
+            //    |          |
+            //    T3         V1
+            //    |
+            //   WRITE
+            //    |
+            //    V1
+            //
+            // Example where LowerVariables cannot safely remove READ + T2. With two consumers of T2, bypassing
+            // READ would connect V1 to both O1 and O2. Only O2 is ordered before WRITE, so the execution order
+            // after the transform is ambiguous: O1-O2-WRITE (correct) or O2-WRITE-O1 (incorrect).
+            //
+            // (before)        (after)
+            //
+            //    V1             V1
+            //    |             /  \ ´
+            //   READ          O1   O2
+            //    |            |    |
+            //    T2      =>   T3   T4
+            //   /  \               |
+            //  O1   O2            WRITE
+            //  |    |              |
+            //  T3   T4             V1
+            //       |
+            //      WRITE
+            //       |
+            //       V1
+
+            // Bypass this VariableRead and its OFM
+            ReplaceConsumerInput(nullptr, readers, ofm, ifmConn->tensor);
+            auto readOp = operation->shared_from_this();
+            ifm->RemoveReader(readOp);
+            ofm->RemoveWriter(readOp);
+        }
+        else
+        {
+            // Replace with MemoryCopy
+            auto copyOp = std::make_shared<Operation>(OpType::MemoryCopy);
+            returnOp = copyOp.get();
+            ReplaceOperation(operation, copyOp.get());
+            RecordOptimisation(*operation, copyOp.get());
+        }
     }
     return returnOp;
 }
@@ -292,12 +545,6 @@ Operation *GraphIrOptimiser::ConvertAttributes(Graph *const graph, Operation *co
         TensorConnection *ofmConn = operation->Output(TensorUsage::OFM);
         ofmConn->quantization.quantMin = {int64_t(attr->min)};
         ofmConn->quantization.quantMax = {int64_t(attr->max)};
-    }
-    else if ( opType == OpType::SHL || opType == OpType::SHR )
-    {
-        TensorConnection *ofmConn = operation->Output(TensorUsage::OFM);
-        ofmConn->quantization.quantMin = {std::numeric_limits<int64_t>::min()};
-        ofmConn->quantization.quantMax = {std::numeric_limits<int64_t>::max()};
     }
     else if ( opType == OpType::Mul )
     {
@@ -454,289 +701,25 @@ Operation *GraphIrOptimiser::ConvertResizeOffsets(Graph *const graph, Operation 
     return returnOp;
 }
 
-template<typename T>
-static T Scale(int64_t v, const Quantization &quant, RoundMode rounding = RoundMode::AUTO, int64_t ofmZp = 0, int doubleRound = 0)
-{
-    assert(doubleRound >= 0 && doubleRound < 31 && "Illegal double round");
-    if ( !quant.IsUnitScale() )
-    {
-        // TODO MLBEDSW-11390: Support per-channel quantization
-        const auto &qs = quant.scales.front();
-        assert(qs.shift >= 0 && qs.shift <= 63);
-        int64_t round = 1ll << (qs.shift - 1);                                            // Natural round
-        const int64_t D = (qs.shift > 31 - doubleRound) ? 1ll << (30 - doubleRound) : 0;  // Double round
-        switch ( rounding )
-        {
-            case RoundMode::AUTO:
-            case RoundMode::NATURAL:
-                break;
-            case RoundMode::SYMMETRIC:
-                if ( v < 0 ) round -= 1;
-                break;
-            case RoundMode::TRUNCATE:
-                round = v >= 0 ? 0 : (1ll << qs.shift) - 1;
-                break;
-            case RoundMode::TRUNCATE_TO_LOWER:
-                round = 0;
-                break;
-            case RoundMode::DBL:
-                round += (v >= 0 ? D : -D);
-                break;
-            case RoundMode::DOUBLE_ASYMMETRIC:
-                round += D;
-                break;
-            default:
-                assert(false && "Unsupported rounding");
-        }
-        v *= qs.scale;
-        v = (v + round) >> qs.shift;
-        v = v + ofmZp;
-        if ( quant.quantMin.size() && quant.quantMax.size() )
-        {
-            v = std::clamp<int64_t>(v, quant.quantMin[0], quant.quantMax[0]);
-        }
-    }
-    return T(v);
-}
-
-template<typename T>
-struct EwShl
-{
-    int64_t operator()(T a, T b)
-    {
-        assert(b >= 0);
-        return int64_t(uint64_t(a) << std::make_unsigned_t<T>(b));
-    }
-};
-
-template<typename T>
-struct EwMul
-{
-    int64_t operator()(T a, T b) { return int64_t(a) * int64_t(b); }
-};
-
-template<typename T>
-struct EwMemoryCopy
-{
-    int64_t operator()(T a) { return int64_t(a); }
-};
-
-template<typename T>
-static std::vector<T> BroadcastValues(const Tensor *in, const Shape &iShape, const Shape &oShape)
-{
-    const auto &iData = in->View().Values<T>(in->Type());
-    const int elementCnt = oShape.Elements();
-
-    std::vector<T> ret(elementCnt);
-    auto opos = oShape.WithZeros();
-    auto ipos = opos;
-
-    auto posIncr = [&]()
-    {
-        for ( int i = opos.Size() - 1; i >= 0; i-- )
-        {
-            opos[i]++;
-            if ( iShape[i] == oShape[i] )
-            {
-                ipos[i]++;
-            }
-
-            if ( opos[i] < oShape[i] )
-            {
-                return false;
-            }
-
-            opos[i] = 0;
-            ipos[i] = 0;
-        }
-        return true;
-    };
-
-    for ( int i = 0; i < elementCnt; i++ )
-    {
-        ret[i] = iData[ipos];
-        bool done = posIncr();
-        UNUSED(done);
-        assert(done == (i == (elementCnt - 1)));
-    }
-
-    return ret;
-}
-
-// Compute the output for a binary elementwise operation with constant inputs
-template<template<typename> typename F, typename T>
-std::shared_ptr<Buffer> ConstPropBinEw(Operation *const operation)
-{
-    auto ifmConn0 = operation->Input(TensorUsage::IFM);
-    auto ifmConn1 = operation->Input(TensorUsage::IFM1);
-    auto ofmConn = operation->Output(TensorUsage::OFM);
-    const auto &oShape = ofmConn->SliceShape();
-    const auto &iShape0 = ifmConn0->SliceShape();
-    const auto &iShape1 = ifmConn1->SliceShape();
-    auto *ifm0 = ifmConn0->tensor.get();
-    auto *ifm1 = ifmConn1->tensor.get();
-    auto *ofm = ofmConn->tensor.get();
-
-    assert(ofmConn->quantization.zeroPoints.size() <= 1);
-    const auto zpIfm0 = ifmConn0->quantization.zeroPoints.size() ? ifmConn0->quantization.zeroPoints[0] : 0;
-    const auto zpIfm1 = ifmConn1->quantization.zeroPoints.size() ? ifmConn1->quantization.zeroPoints[0] : 0;
-    const auto zpOfm = ofmConn->quantization.zeroPoints.size() ? ofmConn->quantization.zeroPoints[0] : 0;
-
-    auto v0 = BroadcastValues<T>(ifm0, iShape0, oShape);
-    auto v1 = BroadcastValues<T>(ifm1, iShape1, oShape);
-    std::vector<T> c(oShape.Elements());
-
-    for ( int i = 0; i < oShape.Elements(); i++ )
-    {
-        c[i] = Scale<T>(F<T>()(v0[i] - zpIfm0, v1[i] - zpIfm1), ofmConn->quantization, ofmConn->rounding, zpOfm);
-    }
-
-    return std::make_shared<Buffer>(std::move(c));
-}
-
-// Compute the output for a binary elementwise operation with constant inputs
-template<template<typename> typename F>
-std::shared_ptr<Buffer> ConstPropBinEw(Operation *const operation)
-{
-    auto dataType = operation->Output(TensorUsage::OFM)->tensor->Type();
-
-    switch ( dataType )
-    {
-        case DataType::Int8:
-            return ConstPropBinEw<F, int8_t>(operation);
-        case DataType::Int16:
-            return ConstPropBinEw<F, int16_t>(operation);
-        case DataType::Int32:
-            return ConstPropBinEw<F, int32_t>(operation);
-        default:
-            return {};
-    }
-}
-
-// Compute the output for a unary elementwise operation with constant input
-template<template<typename> typename F, typename T>
-std::shared_ptr<Buffer> ConstPropUnEw(Operation *const operation)
-{
-    auto ifmConn = operation->Input(TensorUsage::IFM);
-    auto ofmConn = operation->Output(TensorUsage::OFM);
-    const auto &oShape = ofmConn->SliceShape();
-    const auto &iShape = ifmConn->SliceShape();
-    auto *ifm0 = ifmConn->tensor.get();
-    auto *ofm = ofmConn->tensor.get();
-
-    assert(ofmConn->quantization.zeroPoints.size() <= 1);
-    const auto zpIfm = ifmConn->quantization.zeroPoints.size() ? ifmConn->quantization.zeroPoints[0] : 0;
-    const auto zpOfm = ofmConn->quantization.zeroPoints.size() ? ofmConn->quantization.zeroPoints[0] : 0;
-
-    auto v0 = BroadcastValues<T>(ifm0, iShape, oShape);
-    std::vector<T> c(oShape.Elements());
-
-    for ( int i = 0; i < oShape.Elements(); i++ )
-    {
-        c[i] = Scale<T>(F<T>()(v0[i] - zpIfm), ofmConn->quantization, ofmConn->rounding, zpOfm);
-    }
-
-    return std::make_shared<Buffer>(std::move(c));
-}
-
-// Compute the output for a unary elementwise operation with constant input
-template<template<typename> typename F>
-std::shared_ptr<Buffer> ConstPropUnEw(Operation *const operation)
-{
-    auto dataType = operation->Output(TensorUsage::OFM)->tensor->Type();
-
-    switch ( dataType )
-    {
-        case DataType::Int8:
-            return ConstPropUnEw<F, int8_t>(operation);
-        case DataType::Int16:
-            return ConstPropUnEw<F, int16_t>(operation);
-        case DataType::Int32:
-            return ConstPropUnEw<F, int32_t>(operation);
-        default:
-            return {};
-    }
-}
-
 Operation *GraphIrOptimiser::ConstPropagation(Graph *const graph, Operation *const operation)
 {
-    Operation *returnOp = operation;
-
-    for ( auto [usage, ifmConn] : operation->Inputs().pairs() )
+    UniqueId opUid = operation->Uid();
+    Operation *returnOp = ConstPropagationImpl(graph, operation);
+    if ( operation != returnOp )
     {
-        if ( !IsIFM(usage) ) continue;
-
-        if ( !ifmConn.tensor->IsConstant() || !ifmConn.quantization.IsUnitScale() )
-        {
-            return operation;
-        }
+        RecordOptimisation(opUid, returnOp);
     }
+    return returnOp;
+}
 
-    auto *ofmConn = operation->Output(TensorUsage::OFM);
-
-    // TODO: Relax this restriction when MLBEDSW-11640 is implemented
-    // Don't constant propagate operations which write to a tensor with other writers
-    if ( ofmConn->tensor->Writers().size() > 1 )
+Operation *GraphIrOptimiser::FoldOperatorsToLUT(Graph *const graph, Operation *const operation)
+{
+    UniqueId opUid = operation->Uid();
+    Operation *returnOp = LutFoldingImpl(graph, operation);
+    if ( operation != returnOp )
     {
-        return operation;
+        RecordOptimisation(opUid, returnOp);
     }
-
-    // Don't try to remove memory copy operations that produce graph output, regardless if it has constant input or not.
-    if ( operation->Type() == OpType::MemoryCopy && graph->IsOutput(ofmConn->tensor.get()) )
-    {
-        return operation;
-    }
-
-    // Op has only constant input and result can be computed
-    std::shared_ptr<Buffer> ofmBuf;
-    switch ( operation->Type() )
-    {
-        case OpType::SHL:
-            ofmBuf = ConstPropBinEw<EwShl>(operation);
-            break;
-        case OpType::Mul:
-            ofmBuf = ConstPropBinEw<EwMul>(operation);
-            break;
-        case OpType::MemoryCopy:
-            ofmBuf = ConstPropUnEw<EwMemoryCopy>(operation);
-            break;
-        case OpType::Quantize:
-            ofmBuf = ConstPropUnEw<EwMemoryCopy>(operation);
-            break;
-        default:
-            break;
-    }
-
-    if ( ofmBuf )
-    {
-        auto *ofm = ofmConn->tensor.get();
-        if ( graph->IsOutput(ofm) )
-        {
-            // Don't propagate the computed result to the graph output. If we do that and remove this operation, we will
-            // not have any operation left in the graph that writes the graph output. Instead, replace it with a memory
-            // copy.
-            auto constant = std::make_shared<Tensor>("constprop", ofm->Type(), ofm->StorageShape(), ofmBuf);
-            auto copy = std::make_shared<Operation>(OpType::MemoryCopy);
-            copy->ConnectInput(TensorUsage::IFM, constant);
-            copy->ConnectOutput(TensorUsage::OFM, ofmConn->tensor);
-            returnOp = copy.get();
-            RecordOptimisation(*operation, copy.get());
-            operation->Disconnect();
-        }
-        else
-        {
-            ofm->SetBuffer(ofmBuf);
-
-            // Remove op from ifm readers and ofm writers.
-            // Note the Inputs/Outputs on operation should still be intact to not break the traversal.
-            for ( auto [usage, ifmConn] : operation->Inputs().pairs() )
-            {
-                ifmConn.tensor->RemoveReader(operation->shared_from_this());
-            }
-            ofm->RemoveWriter(operation->shared_from_this());
-        }
-    }
-
     return returnOp;
 }
 
@@ -1211,6 +1194,130 @@ Operation *GraphIrOptimiser::RewritePad(Graph *const, Operation *const operation
     return returnOp;
 }
 
+namespace
+{
+
+std::shared_ptr<Buffer> PadConv2DWeightsForStrideFolding(
+    const BufferView &weightView, int paddingLeft, int paddingRight, const std::vector<int64_t> &zeroPoints)
+{
+    const Shape &weightShape = weightView.ViewShape();
+    auto input = weightView.Values<uint8_t>();
+    std::vector<uint8_t> values;
+    values.reserve(weightShape.Elements());
+    const int paddingLeftElements = paddingLeft * weightShape.Depth();
+    const int paddingRightElements = paddingRight * weightShape.Depth();
+
+    for ( int outputChannel = 0; outputChannel < weightShape.Batch(); outputChannel++ )
+    {
+        const int zeroPoint = zeroPoints.empty() ? 0 : zeroPoints[outputChannel % zeroPoints.size()];
+        for ( int kernelY = 0; kernelY < weightShape.Height(); kernelY++ )
+        {
+            // Add kernel columns so the width can be divided into stride-sized groups. Filling them with the
+            // quantized zero value keeps the added columns from changing the convolution result.
+            values.insert(values.end(), paddingLeftElements, zeroPoint);
+            for ( int kernelX = 0; kernelX < weightShape.Width(); kernelX++ )
+            {
+                for ( int inputChannel = 0; inputChannel < weightShape.Depth(); inputChannel++ )
+                {
+                    values.push_back(input[{outputChannel, kernelY, kernelX, inputChannel}]);
+                }
+            }
+            values.insert(values.end(), paddingRightElements, zeroPoint);
+        }
+    }
+
+    return std::make_shared<Buffer>(std::move(values));
+}
+
+}  // namespace
+
+Operation *GraphIrOptimiser::RewriteConv2DStride(Graph *const, Operation *const operation)
+{
+    if ( operation->Type() != OpType::Conv2D )
+    {
+        return operation;
+    }
+
+    auto *ifmConn = operation->Input(TensorUsage::IFM);
+    auto *weightsConn = operation->Input(TensorUsage::Weights);
+    auto *ofmConn = operation->Output(TensorUsage::OFM);
+    assert(ifmConn && weightsConn && ofmConn);
+    if ( !weightsConn->tensor->IsConstant() )
+    {
+        return operation;
+    }
+
+    ArchOperatorQuery query{};
+    Set(query.ifm[0], ifmConn);
+    Set(query.weights, weightsConn);
+    Set(query.ofm, ofmConn);
+    query.weightFormat = WeightFormat::Default;
+    query.reverseMask = ofmConn->reverse;
+    query.kernel = operation->Kernel();
+
+    ArchRequirements req{};
+    const auto result = _constraints->OperatorQuery(operation->Type(), &query, &req);
+    if ( !result.Any(QueryResult::Native) || !req.optimisations.Any(ArchOptimisation::RemoveKernelStride) )
+    {
+        return operation;
+    }
+
+    const Kernel *kernel = operation->Kernel();
+    const int strideX = kernel->Stride().x;
+    const Shape &ifmShape = ifmConn->shape;
+    const Shape &weightShape = weightsConn->SliceShape();
+    const auto weightsTensor = weightsConn->tensor;
+
+    // Fold horizontal stride S into depth: [W, C] becomes [W / S, C * S]. Repack the weights so the horizontal
+    // stride can become 1 without changing the result.
+
+    // W must be divisible by S so every group of width positions is complete.
+    if ( ifmShape.Width() % strideX != 0 )
+    {
+        return operation;
+    }
+    const auto &ifmSlice = ifmConn->slice;
+    // A slice must include complete rows, with all channels at every width position. Partial-depth slices leave
+    // gaps between pixels that cannot be removed by changing the shape.
+    if ( (ifmSlice.shape && ifmSlice.shape.WC() != ifmShape.WC()) ||
+         (ifmSlice.offset && (ifmSlice.offset.Width() != 0 || ifmSlice.offset.Depth() != 0)) ||
+         (ifmSlice.stride && (ifmSlice.stride.Width() != 1 || ifmSlice.stride.Depth() != 1)) )
+    {
+        return operation;
+    }
+
+    const BufferView weightView = weightsTensor->View().Reshape(weightShape, weightsConn->slice.stride);
+
+    const Margin &padding = kernel->Padding();
+    // Pad the kernel width to a multiple of S so each group of S columns can be moved into input depth.
+    const int weightPaddingLeft = (strideX - padding.Left() % strideX) % strideX;
+    const int paddedWeightWidth = RoundAway(weightPaddingLeft + weightShape.Width(), strideX);
+    const int weightPaddingRight = paddedWeightWidth - weightPaddingLeft - weightShape.Width();
+    const Shape newWeightShape = weightShape.WithWidth(paddedWeightWidth / strideX).WithDepth(weightShape.Depth() * strideX);
+    const Shape newIfmShape = ifmShape.WithWidth(ifmShape.Width() / strideX).WithDepth(ifmShape.Depth() * strideX);
+    const Margin newPadding(padding.Top(), (padding.Left() + weightPaddingLeft) / strideX, padding.Bottom(),
+        (padding.Right() + weightPaddingRight) / strideX, padding.Near(), padding.Far());
+
+    ifmConn->shape = newIfmShape;
+    if ( ifmSlice.shape )
+    {
+        // Keep the batch and height selection, and express each selected row in the folded W/C layout.
+        ifmConn->slice.shape = ifmSlice.shape.WithWidth(newIfmShape.Width()).WithDepth(newIfmShape.Depth());
+    }
+    operation->SetKernel(std::make_unique<Kernel>(Point2i(newWeightShape.Width(), kernel->Size().y),
+        Point2i(1, kernel->Stride().y), kernel->Dilation(), newPadding));
+
+    auto newWeightBuffer = PadConv2DWeightsForStrideFolding(
+        weightView, weightPaddingLeft, weightPaddingRight, weightsConn->quantization.zeroPoints);
+    auto newWeights = std::make_shared<Tensor>(fmt::format("{}_stride", weightsTensor->Name()), weightsTensor->Type(),
+        newWeightShape, std::move(newWeightBuffer));
+    // The new buffer is already in Conv2D order, so the old weight strides no longer apply.
+    operation->ConnectInput(TensorUsage::Weights, newWeights).slice = {};
+    RecordOptimisation(*operation, operation);
+
+    return operation;
+}
+
 Operation *GraphIrOptimiser::UnrollKernelStrides(Graph *const, Operation *const operation)
 {
     auto returnOp = operation;
@@ -1374,13 +1481,19 @@ bool CanBeFused(Graph *const graph, Operation *const operation, bool ontoConsume
         return false;
     }
 
-    // Validate that the rescale can be performed without clipping
-    auto ifmType = ifmConn->tensor->Type();
-    auto ofmType = ofmConn->tensor->Type();
-    auto &ifmQuant = ifmConn->quantization;
-    auto &ofmQuant = ofmConn->quantization;
     if ( ontoConsumers )
     {
+        // Validate that the rescale can be performed without clipping
+        auto ifmType = ifmConn->tensor->Type();
+        auto ofmType = ofmConn->tensor->Type();
+        // Restore TOSA Int48 types widened for GraphIR storage.
+        if ( graph->Notation() == GraphNotation::GraphAPI )
+        {
+            if ( ifmType == DataType::Int64 ) ifmType = DataType::Int48;
+            if ( ofmType == DataType::Int64 ) ofmType = DataType::Int48;
+        }
+        auto &ifmQuant = ifmConn->quantization;
+        auto &ofmQuant = ofmConn->quantization;
         // Find the most significant scale-factor
         QuantizedScale qs = QuantizedScale::Unit();
         auto itr = std::max_element(std::begin(ofmQuant.scales), std::end(ofmQuant.scales));
@@ -1390,14 +1503,20 @@ bool CanBeFused(Graph *const graph, Operation *const operation, bool ontoConsume
         }
         assert(ifmQuant.zeroPoints.size() <= 1 && "Rescale with multiple zeroPoints");
         int64_t zp = ifmQuant.zeroPoints.size() ? ifmQuant.zeroPoints.front() : 0;
-        int64_t value = (zp < 0 ? int64_t(IntegerMax(ifmType)) : IntegerMin(ifmType));
-        value = value - zp;
         assert(qs.shift >= 0 && "QuantizedScale with negative shift");
         assert(qs.shift < 64 && "Shift is out of bounds");
-        value = (value * qs.scale) >> qs.shift;
-        if ( value < IntegerMin(ofmType) || value > int64_t(IntegerMax(ofmType)) )
+        const int64_t scale = qs.scale;
+        int64_t minBound = IntegerMin(ofmType);
+        int64_t maxBound = int64_t(IntegerMax(ofmType));
+        if ( !ofmQuant.quantMin.empty() ) minBound = std::max(minBound, ofmQuant.quantMin[0]);
+        if ( !ofmQuant.quantMax.empty() ) maxBound = std::min(maxBound, ofmQuant.quantMax[0]);
+        for ( int64_t value : {IntegerMin(ifmType), int64_t(IntegerMax(ifmType))} )
         {
-            return false;
+            if ( !CheckSafeSub(value, zp) ) return false;
+            value -= zp;
+            if ( !CheckSafeMul(value, scale) ) return false;
+            value = (value * scale) >> qs.shift;
+            if ( value < minBound || value > maxBound ) return false;
         }
     }
     else  // on producer
@@ -1431,11 +1550,8 @@ bool CanBeFused(Graph *const graph, Operation *const operation, bool ontoConsume
 bool GraphIrOptimiser::CanFuseRescaleOnConsumer(Operation *const consumer, TensorUsage usage, const Quantization &newQuant, DataType newType)
 {
     OpType opType = consumer->Type();
-    // Don't fuse to dataLayout opTypes as those are not typically
-    // associated with quantization
-    // This avoids incorrect propagation of quantization
-    // as dataLayout operations are often fused or removed
-    if ( IsDataLayout(opType) )
+    // Data-layout, ReinterpretCast, and passthrough operations do not apply rescale quantization.
+    if ( IsDataLayout(opType) || opType == OpType::ReinterpretCast || opType == OpType::Passthrough )
     {
         return false;
     }
@@ -1451,7 +1567,7 @@ bool GraphIrOptimiser::CanFuseRescaleOnConsumer(Operation *const consumer, Tenso
     assert(consumer->Input(usage));
 
     // Cannot fuse-away non-unit quantization
-    if ( !consumer->Input(usage)->quantization.EqualScales(Quantization::Unit()) )
+    if ( !consumer->Input(usage)->quantization.IsIdentity() )
     {
         return false;
     }
@@ -1471,11 +1587,8 @@ bool GraphIrOptimiser::CanFuseMultipleRescalesOnConsumer(Operation *const consum
     Operation *const rescale2, const Quantization &q1, const Quantization &q2)
 {
     OpType opType = consumer->Type();
-    // Don't fuse to dataLayout opTypes as those are not typically
-    // associated with quantization
-    // This avoids incorrect propagation of quantization
-    // as dataLayout operations are often fused or removed
-    if ( IsDataLayout(opType) )
+    // Data-layout and passthrough operations do not apply rescale quantization.
+    if ( IsDataLayout(opType) || opType == OpType::Passthrough )
     {
         return false;
     }
@@ -1496,11 +1609,11 @@ bool GraphIrOptimiser::CanFuseMultipleRescalesOnConsumer(Operation *const consum
     auto newType1 = rescale1->Input(TensorUsage::IFM)->tensor->Type();
     auto newType2 = rescale2->Input(TensorUsage::IFM)->tensor->Type();
     // Cannot fuse-away non-unit quantization
-    if ( !consumer->Input(TensorUsage::IFM0)->quantization.EqualScales(Quantization::Unit()) )
+    if ( !consumer->Input(TensorUsage::IFM0)->quantization.IsIdentity() )
     {
         return false;
     }
-    if ( !consumer->Input(TensorUsage::IFM1)->quantization.EqualScales(Quantization::Unit()) )
+    if ( !consumer->Input(TensorUsage::IFM1)->quantization.IsIdentity() )
     {
         return false;
     }
@@ -1512,11 +1625,8 @@ bool GraphIrOptimiser::CanFuseMultipleRescalesOnConsumer(Operation *const consum
 bool GraphIrOptimiser::CanFuseRescaleOnProducer(Operation *const producer, const Quantization &newQuant, DataType newType)
 {
     OpType opType = producer->Type();
-    // Don't fuse to dataLayout opTypes as those are not typically
-    // associated with quantization
-    // This avoids incorrect propagation of quantization
-    // as dataLayout operations are often fused or removed
-    if ( IsDataLayout(opType) )
+    // Data-layout and passthrough operations do not apply rescale quantization.
+    if ( IsDataLayout(opType) || opType == OpType::Passthrough )
     {
         return false;
     }
@@ -1537,9 +1647,14 @@ bool GraphIrOptimiser::CanFuseRescaleOnProducer(Operation *const producer, const
     auto fusedConn = producer->Output(TensorUsage::OFM);
     const auto fusedType = fusedConn->tensor->Type();
     const auto &fusedQuant = fusedConn->quantization;
+    if ( fusedQuant.IsTruncation() )
+    {
+        // Cannot fuse away truncation
+        return false;
+    }
     assert(producer->Input(TensorUsage::IFM));
     // Cannot fuse-away non-unit quantization
-    const bool isUnitScale = fusedQuant.EqualScales(Quantization::Unit());
+    const bool isUnitScale = fusedQuant.IsIdentity();
     if ( !(isUnitScale ||
              (newQuant.IsUnitScale() &&
                  std::all_of(fusedQuant.zeroPoints.begin(), fusedQuant.zeroPoints.end(), [](auto z) { return z == 0; }))) )
@@ -1572,11 +1687,8 @@ bool GraphIrOptimiser::CanFuseRescalesOnOperation(Operation *const operation, co
     DataType newOfmType, TensorUsage ifmUsage, const Quantization &newIfmQuant, DataType newIfmType)
 {
     OpType opType = operation->Type();
-    // Don't fuse to dataLayout opTypes as those are not typically
-    // associated with quantization
-    // This avoids incorrect propagation of quantization
-    // as dataLayout operations are often fused or removed
-    if ( IsDataLayout(opType) )
+    // Data-layout, ReinterpretCast, and passthrough operations do not apply rescale quantization.
+    if ( IsDataLayout(opType) || opType == OpType::ReinterpretCast || opType == OpType::Passthrough )
     {
         return false;
     }
@@ -1585,9 +1697,13 @@ bool GraphIrOptimiser::CanFuseRescalesOnOperation(Operation *const operation, co
     {
         return false;
     }
+    if ( operation->Output(TensorUsage::OFM)->quantization.IsTruncation() )
+    {
+        return false;
+    }
     // Cannot fuse-away non-unit quantization
-    if ( !operation->Output(TensorUsage::OFM)->quantization.EqualScales(Quantization::Unit()) ) return false;
-    if ( !operation->Input(ifmUsage)->quantization.EqualScales(Quantization::Unit()) ) return false;
+    if ( !operation->Output(TensorUsage::OFM)->quantization.IsIdentity() ) return false;
+    if ( !operation->Input(ifmUsage)->quantization.IsIdentity() ) return false;
 
     if ( IsBinaryElementwise(operation->Type()) )
     {
@@ -1607,10 +1723,14 @@ bool GraphIrOptimiser::CanFuseRescalesOnOperation(Operation *const operation, co
     OpType opType = operation->Type();
     assert(IsBinaryElementwise(opType));
 
+    if ( operation->Output(TensorUsage::OFM)->quantization.IsTruncation() )
+    {
+        return false;
+    }
     // Cannot fuse-away non-unit quantization
-    if ( !operation->Output(TensorUsage::OFM)->quantization.EqualScales(Quantization::Unit()) ) return false;
-    if ( !operation->Input(TensorUsage::IFM)->quantization.EqualScales(Quantization::Unit()) ) return false;
-    if ( !operation->Input(TensorUsage::IFM1)->quantization.EqualScales(Quantization::Unit()) ) return false;
+    if ( !operation->Output(TensorUsage::OFM)->quantization.IsIdentity() ) return false;
+    if ( !operation->Input(TensorUsage::IFM)->quantization.IsIdentity() ) return false;
+    if ( !operation->Input(TensorUsage::IFM1)->quantization.IsIdentity() ) return false;
 
     return _constraints->SupportsQuantization(operation->Type(), newIfmQuant, newIfmType, newIfm2Quant, newIfm2Type, newOfmQuant, newOfmType);
 }
@@ -1652,16 +1772,25 @@ Operation *GraphIrOptimiser::FuseRescale(Graph *const graph, Operation *const op
         quant.scales = ReduceScales(quant.scales, ofmConn->rounding == RoundMode::DBL);
         const auto ifmType = rescale->IFM(0)->Type();
         const auto ofmType = rescale->OFM()->Type();
-        // If we are widening the output data range we need to clamp to the original input data range
-        if ( IntegerMin(ifmType) > IntegerMin(ofmType) )
+
+        int64_t inMinQ = IntegerMin(ifmType);
+        int64_t inMaxQ = int64_t(IntegerMax(ifmType));
+        int64_t outMinQ = IntegerMin(ofmType);
+        int64_t outMaxQ = int64_t(IntegerMax(ofmType));
+
+        // If widening, or minimum tightening, convert the input limits into output quantization space
+        if ( DataTypeSizeBits(ifmType) <= DataTypeSizeBits(ofmType) && (inMinQ < outMinQ || outMaxQ > inMaxQ) )
         {
-            if ( quant.quantMin.empty() ) quant.quantMin = {IntegerMin(ifmType)};
-            else quant.quantMin[0] = std::max(quant.quantMin[0], IntegerMin(ifmType));
-        }
-        if ( IntegerMax(ofmType) > IntegerMax(ifmType) )
-        {
-            if ( quant.quantMax.empty() ) quant.quantMax = {int64_t(IntegerMax(ifmType))};
-            else quant.quantMax[0] = std::min(quant.quantMax[0], int64_t(IntegerMax(ifmType)));
+            // Must be implicit clipping limit if widening
+            if ( quant.quantMin.empty() ) quant.quantMin.push_back(outMinQ);
+            if ( quant.quantMax.empty() ) quant.quantMax.push_back(outMaxQ);
+            const auto &ifmQuant = rescale->Input(TensorUsage::IFM)->quantization;
+            int64_t inZP = ifmQuant.zeroPoints.empty() ? 0 : ifmQuant.zeroPoints.front();
+            int64_t outZP = quant.zeroPoints.empty() ? 0 : quant.zeroPoints.front();
+            // HW does not support per channel clipping at this time
+            assert(quant.quantMax.size() == quant.quantMin.size() && quant.quantMin.size() == 1);
+            quant.quantMin[0] = std::max({quant.quantMin[0], (inMinQ - inZP) + outZP, outMinQ});
+            quant.quantMax[0] = std::min({quant.quantMax[0], (inMaxQ - inZP) + outZP, outMaxQ});
         }
         return quant;
     };
@@ -1688,6 +1817,11 @@ Operation *GraphIrOptimiser::FuseRescale(Graph *const graph, Operation *const op
         }
         else
         {
+            if ( producer->Type() == OpType::Rescale )
+            {
+                // Keep the attribute consistent with the fused output rounding.
+                producer->Attribute<rescale_attr_t>()->double_round = outputRescaleOfmConn->rounding == RoundMode::DBL;
+            }
             producer->Output(TensorUsage::OFM)->Set(outputRescaleOfmConn->rounding).Set(newQuant);
         }
         // Check if the new tensor has a different storage shape than the original tensor.
@@ -1859,8 +1993,13 @@ Operation *GraphIrOptimiser::RemoveReshape(Graph *const graph, Operation *const 
             std::find_if(ifm->Writers().begin(), ifm->Writers().end(), isPassthroughOp) != ifm->Writers().end();
 
         // Inserts a copy op if needed before removing reshapes.
+        // A reshape that only adds or removes leading unit dimensions describes
+        // the identical byte layout, so extra readers can keep reading the same
+        // buffer through their own connection shapes and no copy is required.
+        // Compare with IsReducedEqual rather than operator==, which returns
+        // false whenever the ranks differ.
         if ( ((isIfmSgIfm || isIfmSgOfm || isIfmConst || isIfmCpuOfm || isIfmPersistent) && (isOfmSgOfm || isOfmCpuIfm || isOfmPersistent)) ||
-             ((ifm->Readers().size() > 1) && (ifm->StorageShape() != ofm->StorageShape())) )
+             ((ifm->Readers().size() > 1) && !Shape::IsReducedEqual(ifm->StorageShape(), ofm->StorageShape())) )
         {
             auto copyOp = InsertCopyOpAfterTensor(ifmConn->tensor, ifmConn->quantization);
             copyOp->Output(TensorUsage::OFM)->Set(RoundMode::NATURAL);
@@ -2120,14 +2259,6 @@ Operation *GraphIrOptimiser::RewriteCast(Graph *const, Operation *const operatio
             copyOp->CopyOutput(TensorUsage::OFM, *ofmConn);
             RecordOptimisation(*operation, copyOp.get());
             returnOp = copyOp.get();
-        }
-        // If the cast could result in overflow/underflow, set max range to disable clipping
-        if ( (IntegerMin(ifmType) < IntegerMin(ofmType)) || (IntegerMax(ifmType) > IntegerMax(ofmType)) )
-        {
-            auto castOut = returnOp->Output(TensorUsage::OFM);
-            // Set max range to disable clipping
-            castOut->quantization.quantMin = {std::numeric_limits<int64_t>::min()};
-            castOut->quantization.quantMax = {std::numeric_limits<int64_t>::max()};
         }
 
         // Remove original op
@@ -2682,6 +2813,8 @@ Operation *GraphIrOptimiser::MergeTransposes(Graph *const graph, Operation *cons
         auto curTranspose = TransposeTypeFromShape(attr->perm);
         bool opHasQuant = ofmConn->quantization.IsValid() && !ofmConn->quantization.IsUnitScale();
 
+        const bool preserveIfm = graph->IsOutput(ifm) || graph->IsPersistent(ifm);
+
         // Remove no-op transposes if possible
         if ( IsNone(curTranspose) )
         {
@@ -2698,7 +2831,7 @@ Operation *GraphIrOptimiser::MergeTransposes(Graph *const graph, Operation *cons
             }
             // Disconnect from surrounding ops, if this is a graph input
             // or output it remains untouched.
-            else if ( ifm->IsSinglePath() && !opHasQuant && !ofmConn->slice && prevOp )
+            else if ( ifm->IsSinglePath() && !opHasQuant && !ofmConn->slice && prevOp && !preserveIfm )
             {
                 auto *prevOpOfmConn = prevOp->Output(TensorUsage::OFM);
                 auto prevSlice = prevOpOfmConn->slice;
@@ -2711,7 +2844,7 @@ Operation *GraphIrOptimiser::MergeTransposes(Graph *const graph, Operation *cons
         }
 
         // Transpose is fed by a preceding transpose (single writer, single reader)
-        if ( prevOp && (prevOp->Type() == OpType::Transpose) && ifm->IsSinglePath() )
+        if ( prevOp && (prevOp->Type() == OpType::Transpose) && ifm->IsSinglePath() && !preserveIfm )
         {
             const auto *prevConn = prevOp->Output(TensorUsage::OFM);
             assert(prevConn);
@@ -2780,7 +2913,8 @@ Operation *GraphIrOptimiser::RearrangeTranspose(Graph *const graph, Operation *c
         // Don't bother with rearrangement if transpose type is already supported
         ArchOperatorQuery query;
         query.transposeMask = TransposeTypeFromShape(perm);
-        if ( _constraints->OperatorQuery(OpType::Transpose, &query, nullptr).Any(QueryResult::Native) )
+        const auto result = _constraints->OperatorQuery(OpType::Transpose, &query, nullptr);
+        if ( result.Any(QueryResult::Native) && !result.Any(QueryResult::HasRequirements) )
         {
             return returnOp;
         }
@@ -2904,8 +3038,8 @@ Operation *GraphIrOptimiser::RewriteDepthwise(Graph *const graph, Operation *con
 
 // This step does 3 things to fixup WHILE/IF operations to simplify scheduling and HLC generation:
 //
-// 1. Connect constant, graph inputs/outputs to WHILE/IF through a MemoryCopy op to make sure all input tensors to a
-//    WHILE/IF use the regular feature map memory.
+// 1. Connect constant, graph inputs/outputs, and inputs with multiple readers to WHILE/IF through a MemoryCopy op.
+//    This makes sure all inputs use regular feature map memory and shared inputs get separate allocations.
 //    * For WHILE, this is to make sure this input is not in read-only memory. This is important later when this
 //      operator is converted to a loop with HLCBranch ops in HLCS generator. After each iteration we copy the output
 //      back to the input.
@@ -2921,7 +3055,6 @@ Operation *GraphIrOptimiser::RewriteDepthwise(Graph *const graph, Operation *con
 // 3. Reshape inputs and outputs to 3D to ensure the ops will pass the constraints checks.
 Operation *GraphIrOptimiser::FixupControlFlow(Graph *const graph, Operation *const operation)
 {
-    UNUSED(graph);
     Operation *returnOp = operation;
     if ( IsControlFlow(operation->Type()) )
     {
@@ -2929,16 +3062,18 @@ Operation *GraphIrOptimiser::FixupControlFlow(Graph *const graph, Operation *con
         {
             if ( !IsIFM(ifmUsage) ) continue;
 
+            const bool isSharedInput = ifmConn.tensor->Readers().size() > 1;
             const bool isConstant = ifmConn.tensor->IsConstant();
             const bool isGraphInput = graph->IsInput(ifmConn.tensor.get());
             const bool isGraphOutput = graph->IsOutput(ifmConn.tensor.get());
-            if ( isConstant || isGraphInput || isGraphOutput )
+            const bool isPersistent = graph->IsPersistent(ifmConn.tensor.get());
+            if ( isConstant || isGraphInput || isGraphOutput || isPersistent || isSharedInput )
             {
                 // Create a MemoryCopy with identity quantization
                 auto name = ifmConn.tensor->Name() + "_tmp";
                 auto tmp = std::make_shared<Tensor>(name, ifmConn.tensor->Type(), ifmConn.tensor->StorageShape());
                 auto copyOp = std::make_shared<Operation>(OpType::MemoryCopy);
-                copyOp->ConnectInput(TensorUsage::IFM, ifmConn.tensor);  // Constant/graph input
+                copyOp->ConnectInput(TensorUsage::IFM, ifmConn.tensor);
                 copyOp->ConnectOutput(TensorUsage::OFM, tmp).Set(RoundMode::NATURAL);
                 RecordOptimisation(*operation, copyOp.get());
 
@@ -2955,7 +3090,8 @@ Operation *GraphIrOptimiser::FixupControlFlow(Graph *const graph, Operation *con
             if ( !IsOFM(ofmUsage) ) continue;
 
             const bool isGraphOutput = graph->IsOutput(ofmConn.tensor.get());
-            if ( isGraphOutput )
+            const bool isPersistent = graph->IsPersistent(ofmConn.tensor.get());
+            if ( isGraphOutput || isPersistent )
             {
                 // Create a MemoryCopy with identity quantization
                 auto name = ofmConn.tensor->Name() + "_tmp";
@@ -3346,7 +3482,7 @@ Operation *GraphIrOptimiser::ReplaceBroadcastWithAdd(Graph *const, Operation *co
         auto &ofmShape = ofmConn->SliceShape();
         auto ifm0ShapePadded = Shape::PadAxes(ifm0Conn->SliceShape(), ofmShape.Size(), 1);
         auto ifm1ShapePadded = Shape::PadAxes(ifm1Conn->SliceShape(), ofmShape.Size(), 1);
-        if ( ifm0ShapePadded != ofmShape && ifm1ShapePadded != ofmShape )
+        if ( !Shape::IsReducedEqual(ifm0ShapePadded, ofmShape) && !Shape::IsReducedEqual(ifm1ShapePadded, ofmShape) )
         {
             std::shared_ptr<Tensor> newTensor = ofmConn->tensor->Clone();
             newTensor->ChangeType(ifm0Conn->tensor->Type());
@@ -3475,7 +3611,7 @@ static void MoveToConsumer(const Operation *const operation, Operation *const co
     }
 }
 
-Operation *GraphIrOptimiser::MoveSplitSliceToConsumer(Graph *const, Operation *const operation)
+Operation *GraphIrOptimiser::MoveSplitSliceToConsumer(Graph *const graph, Operation *const operation)
 {
     auto *ifmConn = operation->Input(TensorUsage::IFM0);
     auto *ofmConn = operation->Output(TensorUsage::OFM);
@@ -3483,8 +3619,9 @@ Operation *GraphIrOptimiser::MoveSplitSliceToConsumer(Graph *const, Operation *c
     const bool hasIFMSlice = !!ifmConn->slice.offset;
     const bool hasOFMSlice = !!ofmConn->slice.offset;
     const bool hasReverse = ofmConn->reverse != ReverseType::None;
+    const bool isIFMPersistent = graph->IsPersistent(ifmConn->tensor.get());
 
-    if ( operation->Type() == OpType::MemoryCopy && hasIFMSlice && !hasOFMSlice && !hasReverse )
+    if ( operation->Type() == OpType::MemoryCopy && hasIFMSlice && !hasOFMSlice && !hasReverse && !isIFMPersistent )
     {
         auto *ofm = ofmConn->tensor.get();
         auto readers = ofm->Readers();
@@ -3557,8 +3694,9 @@ Operation *GraphIrOptimiser::MoveSplitSliceToConsumer(Graph *const, Operation *c
     return operation;
 }
 
-GraphIrOptimiser::GraphIrOptimiser(IArchitectureConstraints *constraints, const GraphOptimiserOptions &options, OptimiserDatabase *db) :
-        GraphOptimiser(constraints, options, db)
+GraphIrOptimiser::GraphIrOptimiser(IArchitectureConstraints *constraints, const GraphOptimiserOptions &options,
+    OptimiserDatabase *db, std::vector<std::unique_ptr<Graph>> &graphs) :
+        GraphOptimiser(constraints, options, db, graphs)
 {
 }
 

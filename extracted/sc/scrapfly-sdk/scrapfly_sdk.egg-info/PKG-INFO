@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scrapfly-sdk
-Version: 1.0.0
+Version: 2.0.0
 Summary: Scrapfly SDK for Scrapfly
 Home-page: https://github.com/scrapfly/python-sdk
 Author: Scrapfly
@@ -16,17 +16,17 @@ Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Internet
 Requires-Python: >=3.12
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: decorator>=4.2.0
+Requires-Dist: decorator>=4.2.1
 Requires-Dist: requests>=2.25.0
-Requires-Dist: python-dateutil<3.0.0,>=2.1
 Requires-Dist: loguru>=0.5
-Requires-Dist: urllib3>=1.26.0
+Requires-Dist: urllib3>=1.26.11
 Requires-Dist: httpx>=0.27
 Provides-Extra: develop
 Requires-Dist: bumpversion; extra == "develop"
@@ -47,7 +47,7 @@ Requires-Dist: wheel; extra == "deploy"
 Requires-Dist: pdoc3; extra == "deploy"
 Requires-Dist: pip; extra == "deploy"
 Requires-Dist: colorama; extra == "deploy"
-Requires-Dist: sentry-sdk; extra == "deploy"
+Requires-Dist: sentry-sdk>=2.0.0; extra == "deploy"
 Provides-Extra: scrapy
 Requires-Dist: scrapy>=2.11.1; extra == "scrapy"
 Provides-Extra: parser
@@ -58,13 +58,15 @@ Requires-Dist: extruct; extra == "parser"
 Provides-Extra: speedups
 Requires-Dist: brotli>=1.2.0; platform_python_implementation == "CPython" and extra == "speedups"
 Requires-Dist: brotlicffi>=1.2.0.0; platform_python_implementation != "CPython" and extra == "speedups"
-Requires-Dist: msgpack; extra == "speedups"
+Requires-Dist: msgpack>=1.0.0; extra == "speedups"
 Requires-Dist: backports.zstd>=1.0.0; python_version < "3.14" and extra == "speedups"
 Provides-Extra: webhook-server
-Requires-Dist: flask; extra == "webhook-server"
+Requires-Dist: flask>=2.3.3; extra == "webhook-server"
 Requires-Dist: brotli>=1.2.0; platform_python_implementation == "CPython" and extra == "webhook-server"
 Requires-Dist: brotlicffi>=1.2.0.0; platform_python_implementation != "CPython" and extra == "webhook-server"
-Requires-Dist: msgpack; extra == "webhook-server"
+Requires-Dist: msgpack>=1.0.0; extra == "webhook-server"
+Provides-Extra: sentry
+Requires-Dist: sentry-sdk>=2.0.0; extra == "sentry"
 Provides-Extra: concurrency
 Provides-Extra: browser
 Requires-Dist: playwright>=1.40.0; extra == "browser"
@@ -72,28 +74,28 @@ Provides-Extra: browser-use
 Requires-Dist: playwright>=1.40.0; extra == "browser-use"
 Requires-Dist: browser-use; extra == "browser-use"
 Provides-Extra: all
-Requires-Dist: flask; extra == "all"
-Requires-Dist: sentry-sdk; extra == "all"
-Requires-Dist: browser-use; extra == "all"
-Requires-Dist: beautifulsoup4; extra == "all"
-Requires-Dist: backports.zstd>=1.0.0; python_version < "3.14" and extra == "all"
-Requires-Dist: pdoc3; extra == "all"
-Requires-Dist: lxml; extra == "all"
-Requires-Dist: pip; extra == "all"
-Requires-Dist: brotli>=1.2.0; platform_python_implementation == "CPython" and extra == "all"
-Requires-Dist: brotlicffi>=1.2.0.0; platform_python_implementation != "CPython" and extra == "all"
-Requires-Dist: playwright>=1.40.0; extra == "all"
 Requires-Dist: extruct; extra == "all"
-Requires-Dist: msgpack; extra == "all"
-Requires-Dist: wheel; extra == "all"
 Requires-Dist: twine; extra == "all"
-Requires-Dist: soupsieve; extra == "all"
-Requires-Dist: readme_renderer; extra == "all"
+Requires-Dist: pdoc3; extra == "all"
+Requires-Dist: wheel; extra == "all"
+Requires-Dist: lxml; extra == "all"
 Requires-Dist: setuptools; extra == "all"
-Requires-Dist: isort; extra == "all"
-Requires-Dist: scrapy>=2.11.1; extra == "all"
-Requires-Dist: bumpversion; extra == "all"
+Requires-Dist: pip; extra == "all"
+Requires-Dist: flask>=2.3.3; extra == "all"
 Requires-Dist: colorama; extra == "all"
+Requires-Dist: msgpack>=1.0.0; extra == "all"
+Requires-Dist: scrapy>=2.11.1; extra == "all"
+Requires-Dist: brotli>=1.2.0; platform_python_implementation == "CPython" and extra == "all"
+Requires-Dist: soupsieve; extra == "all"
+Requires-Dist: browser-use; extra == "all"
+Requires-Dist: bumpversion; extra == "all"
+Requires-Dist: beautifulsoup4; extra == "all"
+Requires-Dist: playwright>=1.40.0; extra == "all"
+Requires-Dist: isort; extra == "all"
+Requires-Dist: backports.zstd>=1.0.0; python_version < "3.14" and extra == "all"
+Requires-Dist: brotlicffi>=1.2.0.0; platform_python_implementation != "CPython" and extra == "all"
+Requires-Dist: readme_renderer; extra == "all"
+Requires-Dist: sentry-sdk>=2.0.0; extra == "all"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier
@@ -123,6 +125,7 @@ You can also install extra dependencies
 * `pip install "scrapfly-sdk[browser]"` for the playwright based cloud browser helpers
 * `pip install "scrapfly-sdk[browser-use]"` for browser-use agent integration
 * `pip install "scrapfly-sdk[webhook-server]"` for a native webhook server using flask
+* `pip install "scrapfly-sdk[sentry]"` for `SentryReporter` (sentry-sdk 2.0 or newer)
 * `pip install "scrapfly-sdk[concurrency]"` kept for compatibility, concurrency needs no extra dependency
 * `pip install "scrapfly-sdk[all]"` Everything!
 
@@ -203,6 +206,17 @@ accept yet: a request naming one fails with `ERR::PROXY::POOL_NOT_FOUND`. The Sc
 pool itself and ignores the `proxy_pool` of `ScreenshotConfig` (added in 1.0.0). The Cloud Browser keeps
 its own pools, `datacenter`, `residential`, `tor` and `byop`.
 
+## Cloud Browser network policy
+
+```python
+from scrapfly import BrowserConfig, NetworkPolicy, ScrapflyClient
+
+client = ScrapflyClient(key='__API_KEY__')
+ws_url = client.cloud_browser(BrowserConfig(network_policy=NetworkPolicy.block('httpbin.dev')))
+```
+
+An allow rule blocks every unmatched host. For example, `NetworkPolicy.allow('web-scraping.dev')` allows that domain and its subdomains.
+
 ## Unblocker
 
 `unblocker` turns on the anti-bot bypass. It defeats blocking and antibot solutions such as
@@ -248,6 +262,27 @@ class also keeps it, because the API status it carries is still `ERR::ASP::*` â€
 ```python
 from scrapfly import ScrapflyUnblockerError  # the same class as ScrapflyAspError
 ```
+
+## Timeouts and retries
+
+A call waits for its answer up to its read timeout. The client sets those of a scrape,
+`web_scraping_api_read_timeout` (160 s by default), of a screenshot, `screenshot_api_read_timeout` (130 s), and of an
+extraction, `extraction_api_read_timeout` (165 s).
+
+```python
+from scrapfly import ScrapflyClient
+
+scrapfly = ScrapflyClient(key='__API_KEY__', web_scraping_api_read_timeout=200)
+```
+
+- `scrape()`, `screenshot()`, `extract()`, `start_crawl()` and `crawl_search()` are sent once when their read
+  times out, and the timeout is raised at once: `requests.ReadTimeout` from `ScrapflyClient` (a
+  `requests.ConnectionError` when the body stopped arriving), `httpx.ReadTimeout` from `AsyncScrapflyClient`.
+  `ScrapflyMiddleware` does not retry it either.
+- When the connection cannot be made or drops before the answer, they are sent again with an exponential backoff,
+  up to 5 times in all.
+- The reads of a crawl (`get_crawl_status()`, `get_crawl_urls()`, `get_crawl_contents()`, `get_crawl_artifact()`,
+  `crawl_refresh_history()`) are sent again on a read timeout too.
 
 ## Integrations  
 

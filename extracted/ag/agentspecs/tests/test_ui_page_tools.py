@@ -25,7 +25,7 @@ ROOT = Path(ui.__file__).resolve().parent
 PAGE_UIS = {
     "page-deck": (
         "marketer",
-        "marketer-tryout",
+        "marketer-anonymous-shared",
         [
             "deckCreate",
             "deckSetTitle",
@@ -40,7 +40,7 @@ PAGE_UIS = {
     ),
     "page-sheet": (
         "accountant",
-        "accountant-tryout",
+        "accountant-anonymous-shared",
         [
             "sheetCreate",
             "sheetWriteRange",
@@ -56,7 +56,7 @@ PAGE_UIS = {
     # @datalayer/reactor-excalidraw and @datalayer/reactor-mermaid, run in the page.
     "page-excalidraw": (
         "functional-analyst",
-        "functional-analyst-tryout",
+        "functional-analyst-anonymous-shared",
         [
             "excalidrawInsertNode",
             "excalidrawFromMermaid",
@@ -73,7 +73,7 @@ PAGE_UIS = {
     ),
     "page-mermaid": (
         "functional-analyst",
-        "functional-analyst-tryout",
+        "functional-analyst-anonymous-shared",
         [
             "mermaidSetDiagram",
             "mermaidReadDiagram",
@@ -85,7 +85,7 @@ PAGE_UIS = {
     ),
     "page-react-flow": (
         "functional-analyst",
-        "functional-analyst-tryout",
+        "functional-analyst-anonymous-shared",
         ["reactFlowListShapes", "reactFlowInsertShape", "reactFlowLinkShapes", "reactFlowMoveShape"],
     ),
 }
@@ -182,7 +182,7 @@ def test_the_public_demo_has_it_and_builds_from_its_example_only(ui_id):
         if tool != "deckSetTitle":
             assert tool in said, f"{demo_id} does not name {tool}"
     assert "they run in the page" in said
-    if demo_id == "accountant-tryout":
+    if demo_id == "accountant-anonymous-shared":
         # It reads the demo Odoo books (0.0.8): the sheet holds what the books' tools returned.
         assert "make it from what the tools returned only" in said
     else:
@@ -191,7 +191,7 @@ def test_the_public_demo_has_it_and_builds_from_its_example_only(ui_id):
 
 
 def test_the_accountant_reads_before_it_writes_over_the_persons_cells():
-    for spec in (raw("agents", "accountant")["system_prompt"], raw("apps", "accountant-tryout")["instructions"]):
+    for spec in (raw("agents", "accountant")["system_prompt"], raw("apps", "accountant-anonymous-shared")["instructions"]):
         said = " ".join(spec.split())
         assert "sheetReadRange before" in said
         assert "=SUM(" in said
@@ -200,7 +200,7 @@ def test_the_accountant_reads_before_it_writes_over_the_persons_cells():
 def test_the_marketer_lays_a_deck_out_in_one_or_two_calls():
     # One call a slide took a run a slide, and a message takes ten runs of page tools at most.
     agent = " ".join(raw("agents", "marketer")["system_prompt"].split())
-    demo = " ".join(raw("apps", "marketer-tryout")["instructions"].split())
+    demo = " ".join(raw("apps", "marketer-anonymous-shared")["instructions"].split())
     assert "in one or two deckAddSlides calls" in agent
     assert "in one deckAddSlides call" in demo
     for said in (agent, demo):
@@ -232,11 +232,11 @@ def test_the_analysts_suggestions_name_the_surface_and_the_deliverable():
 #: Every agent and demo that builds a sheet, with the title bar's tool it sets beside it.
 SHEET_BUILDERS = {
     ("agents", "accountant"): "setBooksHeader",
-    ("apps", "accountant-tryout"): "setBooksHeader",
+    ("apps", "accountant-anonymous-shared"): "setBooksHeader",
     ("agents", "data-analyst"): "notebookSetHeader",
-    ("apps", "data-analyst-tryout"): "notebookSetHeader",
+    ("apps", "data-analyst-anonymous-shared"): "notebookSetHeader",
     ("agents", "steward-aws"): "setAwsHeader",
-    ("apps", "aws-steward-tryout"): "setAwsHeader",
+    ("apps", "aws-steward-anonymous-shared"): "setAwsHeader",
 }
 
 
@@ -253,7 +253,7 @@ def test_every_sheet_builder_is_listed():
 
 @pytest.mark.parametrize("where", sorted(SHEET_BUILDERS), ids=lambda where: where[1])
 def test_a_sheet_is_built_a_step_a_response(where):
-    # The user, 19 November 2026: on the visitors' runtime the Accountant's demo made one page call
+    # The user, 19 November 2026: on the anonymous shared runtime the Accountant's demo made one page call
     # a response (the sheet, a range, a format, the panel, the header) and one sheet took more
     # rounds than a message has. A step's calls go together in one response; edits stay single.
     folder, name = where

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pettingzoo
-Version: 1.27.0
+Version: 1.28.0
 Summary: Gymnasium for multi-agent reinforcement learning.
 Author-email: Farama Foundation <contact@farama.org>
 License: MIT License
@@ -12,14 +12,13 @@ Keywords: Reinforcement Learning,game,RL,AI,gymnasium
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Intended Audience :: Science/Research
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
-Requires-Python: <3.15,>=3.10
+Requires-Python: <3.15,>=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: numpy>=1.21.0
@@ -33,7 +32,7 @@ Requires-Dist: chess>=1.9.4; extra == "classic"
 Requires-Dist: rlcard>=1.0.5; extra == "classic"
 Requires-Dist: pygame-ce>=2.3.0; extra == "classic"
 Requires-Dist: shimmy>=1.2.0; extra == "classic"
-Requires-Dist: open_spiel>=1.6.15; python_version >= "3.11" and extra == "classic"
+Requires-Dist: open_spiel>=1.6.15; extra == "classic"
 Provides-Extra: butterfly
 Requires-Dist: pygame-ce>=2.3.0; extra == "butterfly"
 Requires-Dist: pymunk>=6.2.0; extra == "butterfly"

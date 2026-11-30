@@ -390,7 +390,9 @@ def _deliver_items(journal, client, batch, run_ids, send) -> tuple[list, list, i
                 landed.append(item)
             return True
         try:
-            send(client, items)
+            answer = send(client, items)
+            # A merged metrics POST's answer names what it ignored: kept for the training process to warn about.
+            record_ignored(journal.dir, "POST", items[0][1]["path"], answer)
         except _BatchRouteAbsent:
             return attempt_alone(items)
         except Exception as exc:  # noqa: BLE001 -- classified here, settled by the caller
@@ -470,7 +472,7 @@ def _send_samples(client, items) -> None:
     client.transport.request("POST", head["path"], json_body=body, **build_async_ack_kwargs(client))
 
 
-def _send_merged(client, items) -> None:
+def _send_merged(client, items):
     """One POST carrying every point of ``items``, in queue order. Each op is prepared (NUL
     check, scrub) exactly as `_execute` would prepare it alone."""
     points: list = []
@@ -482,8 +484,9 @@ def _send_merged(client, items) -> None:
         points.extend(op["body"]["points"])
     head = items[0][1]
     body = {**head["body"], "points": points}
-    client.transport.request("POST", head["path"], json_body=body, **build_async_ack_kwargs(client))
+    return client.transport.request("POST", head["path"], json_body=body, **build_async_ack_kwargs(client))
 from probe.sdk.delivery.ops.classify import classify  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ignored_points import record_ignored  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ingest_queue import build_async_ack_kwargs  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _execute  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -163,12 +163,38 @@ SCENARIOS: dict[str, tuple[dict[str, str], list[str]]] = {
         {".gitignore": "cache/\n"},
         ["cache/x", "cache/sub/y", "sub/cache/z"],
     ),
+    # "d/**/" keeps its trailing slash: it matches the directories inside d, never a file
+    # directly in d
+    "trailing_slash_after_double_star": (
+        {".gitignore": "d/**/\n"},
+        ["d/f", "d/sub/f", "d/sub/deep/g", "e/d/f"],
+    ),
+    # ... so a negation like "!*/**/" re-includes directories, not the files "x/**" ignores
+    "negated_trailing_slash_after_double_star": (
+        {".gitignore": "x/**\n!*/**/\n"},
+        ["x/f", "x/sub/f", "y/f"],
+    ),
     "nested_gitignore_precedence": (
         {
             ".gitignore": "*.txt\n",
             "sub/.gitignore": "!important.txt\n",
         },
         ["a.txt", "sub/a.txt", "sub/important.txt", "sub/deep/important.txt"],
+    ),
+    # git reads a .gitignore whose own name is ignored, as long as its directory is not excluded
+    "nested_gitignore_matched_by_parent_rule": (
+        {
+            ".gitignore": "*\n!*/\n",
+            "sub/.gitignore": "!keep.txt\n",
+        },
+        ["a.txt", "sub/a.txt", "sub/keep.txt", "sub/deep/keep.txt"],
+    ),
+    "nested_gitignore_matched_by_parent_glob": (
+        {
+            ".gitignore": "sub/*\n",
+            "sub/.gitignore": "!deep\n!a.txt\n",
+        },
+        ["sub/a.txt", "sub/b.txt", "sub/deep/f", "sub/other/f"],
     ),
     "asterisk_runs": (
         {".gitignore": "***/ab\na/***/b\nq/****\n"},

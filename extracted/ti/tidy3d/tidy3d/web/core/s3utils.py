@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import boto3
 from boto3.s3.transfer import TransferConfig
 from botocore.config import Config as BotoConfig
+from botocore.exceptions import ClientError
 from pydantic import BaseModel, Field
 from rich.progress import (
     BarColumn,
@@ -25,6 +26,7 @@ from rich.progress import (
 
 from tidy3d.config import config
 from tidy3d.exceptions import format_chained_exception_message
+from tidy3d.log import console_symbol
 
 from .core_config import get_logger_console
 from .exceptions import WebError
@@ -186,16 +188,18 @@ class _S3Action(Enum):
     DOWNLOADING = "↓"
 
 
+# Plain arrows for an output stream that cannot encode the symbols, such as cp1252 on Windows.
+_S3_ACTION_ASCII = {_S3Action.UPLOADING: "^", _S3Action.DOWNLOADING: "v"}
+
+
 def _get_progress(action: _S3Action) -> Progress:
     """Get the progress of an action."""
 
-    col = (
-        TextColumn(f"[bold green]{_S3Action.DOWNLOADING.value}")
-        if action == _S3Action.DOWNLOADING
-        else TextColumn(f"[bold red]{_S3Action.UPLOADING.value}")
-    )
+    console = get_logger_console()
+    symbol = console_symbol(action.value, _S3_ACTION_ASCII[action], console)
+    color = "green" if action == _S3Action.DOWNLOADING else "red"
     return Progress(
-        col,
+        TextColumn(f"[bold {color}]{symbol}"),
         TextColumn("[bold blue]{task.fields[filename]}"),
         BarColumn(),
         "[progress.percentage]{task.percentage:>3.1f}%",
@@ -205,7 +209,7 @@ def _get_progress(action: _S3Action) -> Progress:
         TransferSpeedColumn(),
         "•",
         TimeRemainingColumn(),
-        console=get_logger_console(),
+        console=console,
     )
 
 
@@ -340,9 +344,26 @@ def download_file(
         User-supplied callback function with ``bytes_in_chunk`` as argument.
     """
 
+    cache_key = f"{resource_id}:{Path(remote_filename).as_posix()}"
+    cached_token = _s3_sts_tokens.get(cache_key)
     token = get_s3_sts_token(resource_id, remote_filename)
     client = token.get_client()
-    meta_data = client.head_object(Bucket=token.get_bucket(), Key=token.get_s3_key())
+    try:
+        meta_data = client.head_object(Bucket=token.get_bucket(), Key=token.get_s3_key())
+    except ClientError as exc:
+        if token is not cached_token or exc.response.get("Error", {}).get("Code") not in {
+            "403",
+            "404",
+            "AccessDenied",
+            "NoSuchKey",
+            "NotFound",
+        }:
+            raise
+        # Workspace moves preserve task IDs but can relocate their files.
+        _s3_sts_tokens.pop(cache_key, None)
+        token = get_s3_sts_token(resource_id, remote_filename)
+        client = token.get_client()
+        meta_data = client.head_object(Bucket=token.get_bucket(), Key=token.get_s3_key())
 
     # Get only last part of the remote file name
     remote_basename = Path(remote_filename).name

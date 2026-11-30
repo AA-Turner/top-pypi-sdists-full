@@ -1,7 +1,7 @@
 """Verne V0.5 deployments in the SDK: its base as the CLI and the policy runtime know it
-(``dreamscale.deploy_bases`` loads it by the family manifest's id), unlisted (``listed_as=None``)
-until GA. `deployments create`, its robot line, Detect's lines and its RTC setting are the
-shared preset base's (deploy_bases/_preset.py); its sessions' contract is
+(``dreamscale.deploy_bases`` loads it by the family manifest's id), unlisted until Core releases
+its family. `deployments create`, its robot line, Detect's lines and its RTC setting are the
+shared preset base's (deploy_bases/preset.py); its sessions' contract is
 dreamscale.policy.verne_v05_deployment. `dreamscale run yam` drives the bimanual YAM preset
 (dreamscale.hardware.verne_v05_yam turns the rig's joints into poses and back); a custom robot
 runs from Python (``dreamscale.connect("verne-v05-base", deployment=...)``).

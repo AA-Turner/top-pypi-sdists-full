@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: mypy-boto3-workspaces
-Version: 1.44.5
-Summary: Type annotations for boto3 WorkSpaces 1.44.5 service generated with mypy-boto3-builder 8.12.0
+Version: 1.44.14
+Summary: Type annotations for boto3 WorkSpaces 1.44.14 service generated with mypy-boto3-builder 8.12.0
 Author-email: Vlad Emelianov <vlad.emelianov.nz@gmail.com>
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/youtype/mypy_boto3_builder
@@ -42,8 +42,9 @@ Dynamic: license-file
 
 ![boto3.typed](https://github.com/youtype/mypy_boto3_builder/raw/main/logo.png)
 
-Type annotations for [boto3 WorkSpaces 1.44.5](https://pypi.org/project/boto3/)
-compatible with [VSCode](https://code.visualstudio.com/),
+Type annotations for
+[boto3 WorkSpaces 1.44.14](https://pypi.org/project/boto3/) compatible with
+[VSCode](https://code.visualstudio.com/),
 [PyCharm](https://www.jetbrains.com/pycharm/),
 [Emacs](https://www.gnu.org/software/emacs/),
 [Sublime Text](https://www.sublimetext.com/),
@@ -104,7 +105,7 @@ You can generate type annotations for `boto3` package locally with
 isolation.
 
 1. Run mypy-boto3-builder in your package root directory:
-   `uvx --with 'boto3==1.44.5' mypy-boto3-builder`
+   `uvx --with 'boto3==1.44.14' mypy-boto3-builder`
 2. Select `boto3-stubs` AWS SDK.
 3. Add `WorkSpaces` service.
 4. Use provided commands to install generated packages.
@@ -346,7 +347,14 @@ from mypy_boto3_workspaces.paginator import (
     DescribeWorkspacesConnectionStatusPaginator,
     DescribeWorkspacesPaginator,
     ListAccountLinksPaginator,
+    ListAccountModelsPaginator,
+    ListAgentEnforcedPoliciesPaginator,
+    ListAgenticConnectorsPaginator,
+    ListAgenticContextsPaginator,
+    ListAgenticPersonaConfigurationsPaginator,
     ListAvailableManagementCidrRangesPaginator,
+    ListSupportedModelsPaginator,
+    ListWorkspaceEnforcedPoliciesPaginator,
 )
 
 client: WorkSpacesClient = Session().client("workspaces")
@@ -373,8 +381,29 @@ describe_workspaces_paginator: DescribeWorkspacesPaginator = client.get_paginato
     "describe_workspaces"
 )
 list_account_links_paginator: ListAccountLinksPaginator = client.get_paginator("list_account_links")
+list_account_models_paginator: ListAccountModelsPaginator = client.get_paginator(
+    "list_account_models"
+)
+list_agent_enforced_policies_paginator: ListAgentEnforcedPoliciesPaginator = client.get_paginator(
+    "list_agent_enforced_policies"
+)
+list_agentic_connectors_paginator: ListAgenticConnectorsPaginator = client.get_paginator(
+    "list_agentic_connectors"
+)
+list_agentic_contexts_paginator: ListAgenticContextsPaginator = client.get_paginator(
+    "list_agentic_contexts"
+)
+list_agentic_persona_configurations_paginator: ListAgenticPersonaConfigurationsPaginator = (
+    client.get_paginator("list_agentic_persona_configurations")
+)
 list_available_management_cidr_ranges_paginator: ListAvailableManagementCidrRangesPaginator = (
     client.get_paginator("list_available_management_cidr_ranges")
+)
+list_supported_models_paginator: ListSupportedModelsPaginator = client.get_paginator(
+    "list_supported_models"
+)
+list_workspace_enforced_policies_paginator: ListWorkspaceEnforcedPoliciesPaginator = (
+    client.get_paginator("list_workspace_enforced_policies")
 )
 ```
 

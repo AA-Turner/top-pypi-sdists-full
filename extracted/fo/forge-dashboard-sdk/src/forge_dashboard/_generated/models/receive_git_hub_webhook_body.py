@@ -20,7 +20,7 @@ T = TypeVar("T", bound="ReceiveGitHubWebhookBody")
 
 @_attrs_define
 class ReceiveGitHubWebhookBody:
-    """ GitHub's own event payload — its shape isn't ours to describe, and nothing here reads it.
+    """ GitHub's own event payload — its shape isn't ours to describe.
 
      """
 

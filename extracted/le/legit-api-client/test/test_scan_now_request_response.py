@@ -37,11 +37,12 @@ class TestScanNowRequestResponse(unittest.TestCase):
             return ScanNowRequestResponse(
                 scan_request_id = '',
                 repository_id = '',
-                status = 'InProgress',
+                status = '',
                 already_running = True,
                 triggered_by = legit_api_client.models.scan_now_status_actor.ScanNowStatusActor(
                     type = '', 
-                    name = '', ),
+                    name = '', 
+                    id = '', ),
                 requested_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
                 completed_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
                 targets = [

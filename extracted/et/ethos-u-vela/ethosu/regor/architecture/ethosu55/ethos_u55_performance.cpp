@@ -21,6 +21,7 @@
 #include "common/common.hpp"
 
 #include "architecture/architecture.hpp"
+#include "architecture/ethosu65/ethos_u65_interface.hpp"
 #include "compiler/shape_util.hpp"
 #include "ethos_u55.hpp"
 
@@ -205,9 +206,9 @@ int64_t EstimateMemoryTransfer(int cores, bool isRead, const ArchitectureMemory 
     }
 
     int64_t bytesToTransfer = (elementsToTransfer * elementBits) / 8;
-    int burstLenBytes = std::min(memory->MaxBurstLength(), burstLen / 8);
+    int burstLenBytes = std::min(memory->MaxBurstLengthBytes(), burstLen / 8);
     assert(burstLenBytes > 0 && "Burst length cannot be zero");
-    return (bytesToTransfer * memory->MaxBurstLength()) / burstLenBytes;
+    return (bytesToTransfer * memory->MaxBurstLengthBytes()) / burstLenBytes;
 }
 
 
@@ -740,6 +741,7 @@ void EthosU55Performance::InitDatabase(Database *optDB)
     _db = optDB;
     _mainTable = _db->AddTable("perf_debug_main");
     _wdTable = _db->AddTable("perf_debug_wd");
+    int hwOpNamesTable = _db->AddTable("hw_op_names");
 
     std::vector<std::string> columns = {
         "mac_cycles",
@@ -759,6 +761,11 @@ void EthosU55Performance::InitDatabase(Database *optDB)
     }
     _db->AddColumns(_mainTable, std::move(columns));
     _db->AddColumns(_wdTable, {"wd_cycles"});
+    _db->AddColumns(hwOpNamesTable, {"name"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_CONV), {"NPU_OP_CONV"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_DEPTHWISE), {"NPU_OP_DEPTHWISE"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_POOL), {"NPU_OP_POOL"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_ELEMENTWISE), {"NPU_OP_ELEMENTWISE"});
 }
 
 void EthosU55Performance::RecordToDB(int opId)

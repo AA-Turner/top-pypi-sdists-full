@@ -509,7 +509,7 @@ fn rdkit_detect_chemistry_problems(smiles: &str) -> PyResult<Vec<(String, Vec<us
     Ok(problems.into_iter().map(|p| (p.kind, p.atoms)).collect())
 }
 
-/// RDKit 2026.03.1's ``rdChemReactions.ReactionToSmarts(
+/// RDKit 2026.09.2's ``rdChemReactions.ReactionToSmarts(
 /// rdChemReactions.ReactionFromSmarts(reaction_smarts))``: every template
 /// re-written as RDKit writes query molecules (``[OH]`` -> ``[O&H1]``,
 /// chirality relative to the output order, ``(A.B)`` groups in
@@ -524,7 +524,7 @@ fn rdkit_reaction_to_smarts(reaction_smarts: &str) -> PyResult<String> {
         .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
-/// RDKit 2026.03.1's ``Chem.MolToSmarts(Chem.MolFromSmarts(smarts))``.
+/// RDKit 2026.09.2's ``Chem.MolToSmarts(Chem.MolFromSmarts(smarts))``.
 #[pyfunction]
 fn rdkit_smarts_to_smarts(smarts: &str) -> PyResult<String> {
     chematic_smiles::rdkit_smarts_to_smarts(smarts)
@@ -568,6 +568,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     crate::cml_named::register(m)?;
     crate::substruct_edit::register(m)?;
     crate::substruct_library::register(m)?;
+    crate::smarts_set::register(m)?;
+    crate::salt_remover::register(m)?;
     m.add_class::<crate::feature_patterns::PyFeaturePatternSet>()?;
     m.add_class::<PyMoleculeBatch>()?;
     m.add_class::<PySmartsQuery>()?;

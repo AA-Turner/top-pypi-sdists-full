@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from dreamscale_core.deploy_errors import wrong_wire
 from dreamscale_core.lingbot_vla_deploy import (
     CUSTOM_PRESET,
     GRIPPER_INDICES,
@@ -23,6 +24,12 @@ from dreamscale_core.lingbot_vla_deploy import (
     LingbotVlaCamera,
 )
 from dreamscale_core.reference_limits import MAX_HZ
+
+from dreamscale.deploy_bases.session import (
+    build_runtime_contract,
+    check_rtc,
+    parse_deployment_core,
+)
 
 
 @dataclass(frozen=True)
@@ -57,22 +64,16 @@ class LingbotVlaSessionDeployment:
 
     @classmethod
     def from_json(cls, data):
-        if not isinstance(data, dict) or data.get("base_model") != LINGBOT_VLA_BASE_MODEL:
-            raise ValueError("the server returned no LingBot-VLA deployment contract")
-        try:
-            result = cls(
-                **{key: data[key] for key in (
-                    "id", "preset", "state_dim", "action_dim", "action_horizon",
-                    "executed_actions", "action_hz", "action_space", "joint_unit",
-                    "gripper_unit", "rtc_method",
-                )},
-                cameras=tuple(LingbotVlaCamera.model_validate(c) for c in data["cameras"]),
-                gripper_indices=tuple(data.get("gripper_indices") or ()),
-                prompts=tuple(data.get("prompts") or ()),
-                rtc_max_delay=data.get("rtc_max_delay"),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("incomplete LingBot-VLA deployment contract") from error
+        result = cls(**parse_deployment_core(
+            data, base_model=LINGBOT_VLA_BASE_MODEL, label="LingBot-VLA",
+            keys=("preset", "action_horizon", "joint_unit", "gripper_unit", "rtc_method"),
+            camera=LingbotVlaCamera.model_validate,
+            extra=lambda data: {
+                "gripper_indices": tuple(data.get("gripper_indices") or ()),
+                "prompts": tuple(data.get("prompts") or ()),
+                "rtc_max_delay": data.get("rtc_max_delay"),
+            },
+        ))
         if isinstance(result.action_hz, bool) or not isinstance(result.action_hz, int | float) or (
             not math.isfinite(result.action_hz) or not 1 <= result.action_hz <= MAX_HZ
         ):
@@ -84,28 +85,18 @@ class LingbotVlaSessionDeployment:
             if (
                 result.preset != XARM7_PRESET
                 or tuple((c.key, c.role) for c in result.cameras) != XARM7_CAMERAS
-                or fields != XARM7_PRESET_FIELDS
+                or any(type(fields[key]) is not type(value) or fields[key] != value
+                       for key, value in XARM7_PRESET_FIELDS.items())
                 or tuple(result.gripper_indices) != GRIPPER_INDICES
                 or result.action_horizon != HORIZON
                 or type(result.executed_actions) is not int
                 or not 1 <= result.executed_actions <= HORIZON
             ):
-                raise ValueError("the server's LingBot-VLA deployment isn't the bimanual xArm 7 "
-                                 "wire")
+                raise wrong_wire("LingBot-VLA", "Bimanual xArm 7")
         trained = data.get("trained_rtc_max_delay")
-        if result.rtc_method == "off":
-            if result.rtc_max_delay is not None:
-                raise ValueError("a LingBot-VLA deployment with RTC off has no prefix cap")
-        elif result.rtc_method != "trained" or (
-            type(trained) is not int
-            or type(result.rtc_max_delay) is not int
-            or not 1 <= result.rtc_max_delay <= min(trained, MAX_TRAINED_RTC_DELAY,
-                                                    result.action_horizon - 1)
-        ):
-            raise ValueError(
-                f"the server returned an unknown RTC setting {result.rtc_method!r} for this "
-                "LingBot-VLA deployment"
-            )
+        check_rtc("LingBot-VLA", result.rtc_method, result.rtc_max_delay, {
+            "trained": min(trained, MAX_TRAINED_RTC_DELAY, result.action_horizon - 1),
+        } if type(trained) is int else {})
         return result
 
 
@@ -123,42 +114,22 @@ def _check_custom(result: LingbotVlaSessionDeployment) -> None:
         or result.action_space not in ("absolute_joint_position", "model_defined")
         or (result.action_space == "absolute_joint_position"
             and result.state_dim != result.action_dim)
-        or len(set(result.gripper_indices)) != len(result.gripper_indices)
         or any(type(i) is not int or not 0 <= i < result.action_dim
                for i in result.gripper_indices)
+        or len(set(result.gripper_indices)) != len(result.gripper_indices)
         or (result.gripper_indices and result.gripper_unit != "normalized_0_1")
     ):
         raise ValueError("the server's custom LingBot-VLA robot is outside the family's bounds")
 
 
 def runtime_contract(resolved, deployment):
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, LingbotVlaSessionDeployment):
         deployment = LingbotVlaSessionDeployment.from_json(deployment)
-    trained = deployment.rtc_method == "trained"
-    hold = "current_position" if deployment.joints else "wait"
-    expected = {
-        "backend": "pytorch",
-        "rtc": "on" if trained else "off",
-        "rtc_contract": TRAINED_RTC_CONTRACT if trained else None,
-        "action_hz": deployment.action_hz,
-        "chunk_size": deployment.executed_actions,
-        "action_dim": deployment.action_dim,
-        "action_space": deployment.action_space,
-        "hold_behavior": hold,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError("LingBot-VLA runtime differs from the deployment's sealed contract")
     xarm7 = deployment.preset == XARM7_PRESET
-    return RuntimeContract(
-        action_hz=float(deployment.action_hz),
-        chunk_size=deployment.executed_actions,
-        action_dim=deployment.action_dim,
-        action_space=deployment.action_space,
-        hold_behavior=hold,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
+    return build_runtime_contract(
+        resolved, deployment, label="LingBot-VLA",
+        rtc_contract=TRAINED_RTC_CONTRACT if deployment.rtc_method == "trained" else None,
+        hold_behavior="current_position" if deployment.joints else "wait",
         joint_unit=deployment.joint_unit,
         normalized_gripper_indices=deployment.normalized_gripper_indices,
         # The xArm 7: aft joints 1-7 and fore joints 1-7; the grippers are intents, never

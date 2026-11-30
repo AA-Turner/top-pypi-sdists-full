@@ -99,23 +99,24 @@ std::shared_ptr<Schedule> Scheduler::Process()
 
     // Create the optimised Max schedule
     UpdateOpMemorySnapshot(_maxSchedule.get());
-    auto optMaxSchedule = ProposeScheduleBuffering(_maxSchedule.get(), std::numeric_limits<int>::max());
+    Address limit = _options.disabled.All(SchedulerFeature::Cascading) ? _options.optimizationStagingLimit : std::numeric_limits<int>::max();
+    auto optMaxSchedule = ProposeScheduleBuffering(_maxSchedule.get(), limit);
     UpdateOpMemorySnapshot(optMaxSchedule.get());
-
-    // Create Min schedule
-    auto minSchedule = ProposeMinimalSchedule();
-    Address initialStagingLimit = _options.optimizationStagingLimit;
-    if ( _options.optimizationStrategy == OptimizationStrategy::Size )
-    {
-        auto &memorySnapShot = _maxSchedule->memorySnapshot;
-        assert(!memorySnapShot.memory.empty());
-        initialStagingLimit = std::min_element(memorySnapShot.memory.begin(), memorySnapShot.memory.end())->Used();
-    }
 
     std::shared_ptr<Schedule> chosenSchedule = _maxSchedule;
 
     if ( !_options.disabled.All(SchedulerFeature::Cascading) )
     {
+        // Create Min schedule
+        auto minSchedule = ProposeMinimalSchedule();
+        Address initialStagingLimit = _options.optimizationStagingLimit;
+        if ( _options.optimizationStrategy == OptimizationStrategy::Size )
+        {
+            auto &memorySnapShot = _maxSchedule->memorySnapshot;
+            assert(!memorySnapShot.memory.empty());
+            initialStagingLimit = std::min_element(memorySnapShot.memory.begin(), memorySnapShot.memory.end())->Used();
+        }
+
         // Build cascades from min schedule
         std::unordered_map<UniqueId, LiveRangeSummary> liveRanges;
         std::unordered_map<UniqueId, int> opLocalMemUsage;
@@ -144,36 +145,59 @@ std::shared_ptr<Schedule> Scheduler::Process()
             chosenSchedule = std::move(optSchedule);
         }
     }
+    else if ( _options.optimizationStrategy == OptimizationStrategy::Performance )
+    {
+        // Enable weight buffering for performance while retaining the unbuffered max schedule for size.
+        chosenSchedule = optMaxSchedule;
+    }
 
     if ( !_options.disabled.All(SchedulerFeature::WeightBuffering) )
     {
         CoalesceWeightBufferTensors(chosenSchedule.get());
     }
 
-    UpdateOpMemorySnapshot(chosenSchedule.get());
-
     ApplySchedule(chosenSchedule.get());
 
     UpdateOpMemorySnapshot(chosenSchedule.get());
 
-    if ( _spilling && !_options.disabled.All(SchedulerFeature::FMStaging) )
+    bool allocated = false;
+    FastStorageAllocator allocator(_arch->StagingMemory(), _options.optimizationStagingLimit);
+
+    bool useFSA = _spilling && !_options.disabled.All(SchedulerFeature::FMStaging);
+    if ( useFSA )
     {
-        // Use fast storage for feature maps
-        FastStorageAllocator allocator;
-        const auto reuseIfms = !_options.disabled.All(SchedulerFeature::ReuseIFM);
-        allocator.AllocateFeatureMaps(_ops, chosenSchedule.get(), _arch->StagingMemory(), _options.optimizationStagingLimit, reuseIfms);
+        allocator.AllocateFeatureMaps(_ops, chosenSchedule.get(), !_options.disabled.All(SchedulerFeature::ReuseIFM));
     }
+
+    // Retries to allow FSA positioned tensors to be evicted
+    int retry = 2;
+    do
+    {
+        allocated = AllocateAddresses(chosenSchedule.get());
+        if ( !useFSA || allocated ) break;
+    } while ( --retry > 0 && allocator.EvictOverspill(*chosenSchedule->stagingLRGraph) );
 
     UpdateOpMemorySnapshot(chosenSchedule.get());
 
+    // Log schedule after final tensor allocation completes
     if ( _options.verboseSchedule )
     {
         PrintSchedule(chosenSchedule.get());
     }
 
-    if ( !AllocateAddresses(chosenSchedule.get()) )
+    // Log final allocations only after retries complete
+    if ( _options.verboseAllocation )
     {
-        int used = chosenSchedule->memoryUsage[_arch->StagingMemory()];
+        PrintAllocation(_arch->FeatureMapMemory(), *chosenSchedule->featureMapLRGraph,
+            chosenSchedule->memoryUsage[_arch->FeatureMapMemory()]);
+        if ( _spilling )
+            PrintAllocation(_arch->StagingMemory(), *chosenSchedule->stagingLRGraph,
+                chosenSchedule->memoryUsage[_arch->StagingMemory()], _options.optimizationStagingLimit);
+    }
+
+    if ( !allocated )
+    {
+        Address used = chosenSchedule->memoryUsage[_arch->StagingMemory()];
         throw std::runtime_error(fmt::format("Failed to allocate tensors. Memory used {}, limit {})\n", used, _options.optimizationStagingLimit));
     }
 
@@ -259,6 +283,7 @@ int Scheduler::UpdateSchedulerTensor(TensorUsage usage, SchedulerConnection *con
             tensor->needsLinearFormat = true;
         }
 
+        unsigned elementSize = 0;
         std::unordered_set<Point2i, Point2Hash<int>> ifmShapes;
         bool isAnyConsumerReduceSum = false;
 
@@ -327,6 +352,7 @@ int Scheduler::UpdateSchedulerTensor(TensorUsage usage, SchedulerConnection *con
                 if ( connection.tensor.get() == tensor && IsIFM(tensorUsage) )
                 {
                     ifmShapes.insert(connection.SliceShape().WC(1));
+                    elementSize |= unsigned(connection.Type() & 0x00FFu);
                 }
             }
 
@@ -342,8 +368,8 @@ int Scheduler::UpdateSchedulerTensor(TensorUsage usage, SchedulerConnection *con
                 continue;
             }
         }
-        // Check if consumer shape requires linear format
-        // Brick format can only be used if both shapes have equal W and C
+        // Check if consumer shape or data type requires linear format
+        // Brick format can only be used if both shapes have equal W and C and data type has same element size
         // Need to check full shape on connection since tensor might have many producers (concat)
         for ( auto producer : tensor->producers )
         {
@@ -352,7 +378,12 @@ int Scheduler::UpdateSchedulerTensor(TensorUsage usage, SchedulerConnection *con
             {
                 if ( connection.tensor.get() == tensor )
                 {
-                    if ( ifmShapes.count(connection.shape.WC<int>(1)) != ifmShapes.size() )
+                    if ( elementSize != unsigned(connection.Type() & 0x00FFu) )
+                    {
+                        tensor->needsLinearFormat = true;
+                        break;
+                    }
+                    else if ( ifmShapes.count(connection.shape.WC<int>(1)) != ifmShapes.size() )
                     {
                         tensor->needsLinearFormat = true;
                         break;
@@ -432,9 +463,9 @@ int Scheduler::UpdateSchedulerTensor(TensorUsage usage, SchedulerConnection *con
 
     // Initial criteria (may change)
     const bool cpuTensor =
-        tensor->hasCPUWriters || tensor->hasCPUReaders || tensor->isGraphInput || tensor->isGraphOutput || tensor->isPersistent;
+        tensor->hasCPUWriters || tensor->hasCPUReaders || tensor->isGraphInput || (tensor->isGraphOutput && !tensor->isPersistent);
     conn->requireFullTensor = conn->requireFullTensor || cpuTensor;
-    tensor->needsLinearFormat = tensor->needsLinearFormat || cpuTensor;
+    tensor->needsLinearFormat = tensor->needsLinearFormat || cpuTensor || tensor->isPersistent;
 
     if ( (_options.separateIORegions || tensor->IsConstant() || unknownShape) && cpuTensor && !tensor->hasNPUWriters &&
          !tensor->hasNPUReaders )
@@ -449,6 +480,13 @@ int Scheduler::UpdateSchedulerTensor(TensorUsage usage, SchedulerConnection *con
     // Set tensor format to NHCWB16 for FeatureMaps, if possible
     if ( IsIFM(usage) || IsOFM(usage) )
     {
+        // Compare this operation's tensor view with the tensor's storage shape.
+        if ( conn->shape.WC<int>(1) != tensor->storageShape.WC<int>(1) ||
+             (!IsVariablySized(conn->Type()) && !IsVariablySized(tensor->dataType) &&
+                 DataTypeSizeBits(conn->Type()) != DataTypeSizeBits(tensor->dataType)) )
+        {
+            tensor->needsLinearFormat = true;
+        }
         tensor->format = tensor->needsLinearFormat ? TensorFormat::NHWC : TensorFormat::NHCWB16;
     }
 
@@ -477,18 +515,19 @@ Address Scheduler::CreateSchedulerRepresentation()
             opMemoryRequired += UpdateSchedulerTensor(pos.first, &pos.second, visited);
         }
 
-        for ( auto const &subOp : schedOp->SubOps() )
-        {
-            for ( auto pos : subOp->outputs.pairs() )
+        schedOp->ForEachOp(
+            [&](SchedulerOperation *subOp)
             {
-                opMemoryRequired += UpdateSchedulerTensor(pos.first, &pos.second, visited);
-            }
+                for ( auto pos : subOp->outputs.pairs() )
+                {
+                    opMemoryRequired += UpdateSchedulerTensor(pos.first, &pos.second, visited);
+                }
 
-            for ( auto pos : subOp->inputs.pairs() )
-            {
-                opMemoryRequired += UpdateSchedulerTensor(pos.first, &pos.second, visited);
-            }
-        }
+                for ( auto pos : subOp->inputs.pairs() )
+                {
+                    opMemoryRequired += UpdateSchedulerTensor(pos.first, &pos.second, visited);
+                }
+            });
         minMemoryRequired = std::max(minMemoryRequired, opMemoryRequired);
     }
 
@@ -891,7 +930,9 @@ std::unique_ptr<SchedulerOperation> Scheduler::TryExplicitBuffering(SchedulerOpe
     newIfm->shape = ifm->shape;
     newIfm->slice = ifm->slice;
 
-    auto group = _arch->CreateOpGroup(CreateOpGroupQuery(bufferingOp.get()));
+    auto group = _arch->CreateOpGroup();
+    auto result = group->Add(CreateOpGroupQuery(bufferingOp.get()));
+    assert(result == ArchitectureOpGroup::Result::Added);
     bufferingOp->SetOpGroup(std::move(group));
 
     Shape shape = ifm->SliceShape();
@@ -918,13 +959,14 @@ std::unique_ptr<Schedule> Scheduler::CreateInitialSchedule()
         const auto ofm = op->OFM();
         const auto &ofmShape = ofm->SliceShape();
         auto cost = CreateSchedulerOpInfo(op.get(), ofmShape);
-        for ( auto &subOp : op->SubOps() )
-        {
-            const auto subOfm = subOp->OFM();
-            const auto &subOfmShape = subOfm->SliceShape();
-            auto subCost = CreateSchedulerOpInfo(subOp.get(), subOfmShape, cost);
-            schedule->SetCost(*subOp, std::move(subCost));
-        }
+        op->ForEachOp(
+            [&](SchedulerOperation *subOp)
+            {
+                const auto subOfm = subOp->OFM();
+                const auto &subOfmShape = subOfm->SliceShape();
+                auto subCost = CreateSchedulerOpInfo(subOp, subOfmShape, cost);
+                schedule->SetCost(*subOp, std::move(subCost));
+            });
 
         if ( ofmShape && op->IsNpuOp() )
         {
@@ -969,28 +1011,31 @@ bool Scheduler::AllocateAddresses(Schedule *schedule)
     schedule->featureMapLRGraph = std::make_unique<LiveRangeGraph>(reuseIfms);
     // If graph input/outputs tensors are in FeatureMap memory, allocate with user-specified tensor alignment
     AllocateTensors(_ops, schedule, *schedule->featureMapLRGraph, _arch->FeatureMapMemory(), _options.tensorAllocator,
-        _options.separateIORegions ? NPUTensorAlignment : _options.cpuTensorAlignment, verbose);
+        _options.separateIORegions ? NPUTensorAlignment : _options.cpuTensorAlignment);
     if ( _spilling )
     {
         const auto limit = _options.optimizationStagingLimit;
         schedule->stagingLRGraph = std::make_unique<LiveRangeGraph>(reuseIfms);
-        AllocateTensors(_ops, schedule, *schedule->stagingLRGraph, _arch->StagingMemory(), _options.tensorAllocator,
-            NPUTensorAlignment, verbose, limit);
-        return schedule->memoryUsage[_arch->StagingMemory()] <= limit;
+        Address size = AllocateTensors(_ops, schedule, *schedule->stagingLRGraph, _arch->StagingMemory(),
+            _options.tensorAllocator, NPUTensorAlignment, limit);
+        return size <= limit;
     }
     return true;
 }
 
 
-void Scheduler::AllocateReadOnlyAddresses(Schedule *schedule, IncrementalLinearAllocator &readOnlyAllocator)
+void Scheduler::AllocateReadOnlyAddresses(Schedule *schedule, IncrementalLinearAllocator &allocator, const MemArea &memArea)
 {
     LiveRangeGraph lrGraph{false};
-    lrGraph.ExtractLiveRangesFromCascades(_ops, schedule, _arch->ReadonlyMemory(), false);
-    auto totalSize = readOnlyAllocator.Allocate(&lrGraph, NPUTensorAlignment, _options.verboseAllocation);
+    lrGraph.ExtractLiveRangesFromCascades(_ops, schedule, memArea, false);
+    auto totalSize = allocator.Allocate(&lrGraph, NPUTensorAlignment);
     assert(totalSize <= std::numeric_limits<int>::max() && "Memory usage overflow");
-    schedule->memoryUsage[_arch->ReadonlyMemory()] = int(totalSize);
+    schedule->memoryUsage[memArea] = totalSize;
+    if ( _options.verboseAllocation )
+    {
+        PrintAllocation(memArea, lrGraph, totalSize);
+    }
 }
-
 
 void Scheduler::AllocateIOAddresses(Schedule *schedule, const std::vector<std::unique_ptr<SchedulerOperation>> &ops)
 {
@@ -1002,10 +1047,15 @@ void Scheduler::AllocateIOAddresses(Schedule *schedule, const std::vector<std::u
         assert(_arch->InputFeatureMapMemory() != _arch->OutputFeatureMapMemory());
 
         LiveRangeGraph inputLRGraph(false);
-        AllocateTensors(ops, schedule, inputLRGraph, _arch->InputFeatureMapMemory(), TensorAllocator::LinearAlloc, NPUTensorAlignment, verbose);
+        AllocateTensors(ops, schedule, inputLRGraph, _arch->InputFeatureMapMemory(), TensorAllocator::LinearAlloc, NPUTensorAlignment);
         LiveRangeGraph outputLRGraph{false};
-        AllocateTensors(ops, schedule, outputLRGraph, _arch->OutputFeatureMapMemory(), TensorAllocator::LinearAlloc,
-            NPUTensorAlignment, verbose);
+        AllocateTensors(ops, schedule, outputLRGraph, _arch->OutputFeatureMapMemory(), TensorAllocator::LinearAlloc, NPUTensorAlignment);
+
+        if ( _options.verboseAllocation )
+        {
+            PrintAllocation(_arch->InputFeatureMapMemory(), inputLRGraph, schedule->memoryUsage[_arch->InputFeatureMapMemory()]);
+            PrintAllocation(_arch->OutputFeatureMapMemory(), outputLRGraph, schedule->memoryUsage[_arch->OutputFeatureMapMemory()]);
+        }
     }
 }
 
@@ -1058,7 +1108,7 @@ int Scheduler::ComputeLocalMemUsage(const SchedulerOperation &schedOp, const Sch
     int opMemUsage = 0;
     auto *ifmConn = schedOp.TryIFM(schedOp.PrimaryIfmIndex());
     assert(ifmConn);
-    auto *ofmConn = schedOp.SubOps().empty() ? schedOp.OFM() : schedOp.SubOps().back()->OFM();
+    auto *ofmConn = schedOp.GroupOFM();
 
     if ( ifmConn->tensor->memArea == stagingMemory )
     {
@@ -1128,10 +1178,8 @@ std::shared_ptr<Schedule> Scheduler::ProposeScheduleBuffering(Schedule *refSched
         ProposeOperatorBuffering(schedOp, prevOp, bufferedSchedule.get(), refSchedule, stagingLimitClamped);
 
         // chained sub-operations
-        for ( auto const &subOp : schedOp->SubOps() )
-        {
-            ProposeOperatorBuffering(subOp.get(), prevOp, bufferedSchedule.get(), refSchedule, stagingLimitClamped);
-        }
+        schedOp->ForEachOp([&](SchedulerOperation *subOp)
+            { ProposeOperatorBuffering(subOp, prevOp, bufferedSchedule.get(), refSchedule, stagingLimitClamped); });
         prevOp = schedOp;
     }
 
@@ -1281,7 +1329,7 @@ Buffering TryWeightBuffering(NpuWeightTensor *npuWeightsTensor, int bufferLimitB
 bool PreferFutureOpPerformance(SchedulerOperation *schedOp, Schedule *refSchedule, const EstimatedPerf &perf,
     SchedulerOpInfo *curCost, SchedulerOpInfo *prevCost, int bufferingSize)
 {
-    auto ofm = schedOp->FinalSubOFM();
+    auto ofm = schedOp->GroupOFM();
 
     // Future op is not op dominated, it has weights, and its IFM is a problem
     SchedulerOperation *consumerOp = ofm->tensor->consumers.empty() ? nullptr : ofm->tensor->consumers.front();
@@ -1900,13 +1948,12 @@ std::shared_ptr<Schedule> Scheduler::ProposeMinimalSchedule()
         // Align stripe based on resamplingMode
         minStripe = AlignStripe(schedOp.get(), minStripe);
         auto cost = CreateSchedulerOpInfo(schedOp.get(), minStripe);
-        for ( auto &subOp : schedOp->SubOps() )
-        {
-            const auto subOfm = subOp->OFM();
-            const auto &subOfmShape = subOfm->SliceShape();
-            auto subCost = CreateSchedulerOpInfo(subOp.get(), minStripe, cost);
-            minSchedule->SetCost(*subOp, std::move(subCost));
-        }
+        schedOp->ForEachOp(
+            [&](SchedulerOperation *subOp)
+            {
+                auto subCost = CreateSchedulerOpInfo(subOp, minStripe, cost);
+                minSchedule->SetCost(*subOp, std::move(subCost));
+            });
 
         if ( ofmShape && schedOp->IsNpuOp() )
         {
@@ -1984,18 +2031,14 @@ std::shared_ptr<Schedule> Scheduler::ProposeScheduleStriping(const Shape &finalS
         // Create a cost entry with the new stripe
         auto cost = CreateSchedulerOpInfo(schedOp, stripe);
         cost->timeIndex = refCost->timeIndex;
-        for ( auto &subOp : schedOp->SubOps() )
-        {
-            const auto subOfm = subOp->OFM();
-            const auto &subOfmShape = subOfm->SliceShape();
-            auto subCost = CreateSchedulerOpInfo(subOp.get(), stripe, cost);
-            auto subRefCost = refSchedule->Cost(subOp.get());
-            if ( subRefCost )
+        schedOp->ForEachOp(
+            [&](SchedulerOperation *subOp)
             {
-                subCost->timeIndex = subRefCost->timeIndex;
-            }
-            stripedSchedule->SetCost(*subOp, std::move(subCost));
-        }
+                auto subCost = CreateSchedulerOpInfo(subOp, stripe, cost);
+                auto subRefCost = refSchedule->Cost(subOp);
+                if ( subRefCost ) subCost->timeIndex = subRefCost->timeIndex;
+                stripedSchedule->SetCost(*subOp, std::move(subCost));
+            });
 
         // Cascades cannot currently use sliced buffering so take only single buffering choices from the reference
         // schedule.
@@ -2103,13 +2146,16 @@ std::shared_ptr<Schedule> Scheduler::OptimizeSubSchedule(const CascadeInfo &casc
         costCopy->slackBufferingCycles = costCopy->cycles.opCycles;  // Potentially: costCopy->perf.lastSliceCycles
         subSchedule->SetCost(*op, std::move(costCopy));
 
-        // chained sub-operations
-        for ( auto &subOp : op->SubOps() )
-        {
-            costCopy = std::make_unique<SchedulerOpInfo>(*refSchedule->Cost(subOp.get()));
-            costCopy->slackBufferingMemory = cascadeFreeMemory;
-            subSchedule->SetCost(*subOp, std::move(costCopy));
-        }
+        // Chained/fused sub-operations
+        op->ForEachOp(
+            [&](SchedulerOperation *subOp)
+            {
+                auto *refCost = refSchedule->Cost(subOp);
+                assert(refCost);
+                costCopy = std::make_unique<SchedulerOpInfo>(*refCost);
+                costCopy->slackBufferingMemory = cascadeFreeMemory;
+                subSchedule->SetCost(*subOp, std::move(costCopy));
+            });
     }
 
     // Set correct processing range
@@ -2351,65 +2397,60 @@ PerformanceQuery Scheduler::InitPerfQuery(const SchedulerOperation *op, Architec
     query.weightFormat = wgtFormat;
     auto opGroup = op->OpGroup();
     query.opGroup = opGroup;
-    for ( auto &subOp : op->SubOps() )
-    {
-        assert(opGroup);
-        UniqueId subOpUId = subOp->Uid();
-
-        SchedulerConnection *subIfm0 = subOp->IFM(0);
-        if ( opGroup->NeedsAllocation(subIfm0->tensor->uid) )
+    op->ForEachOp(
+        [&](const SchedulerOperation *subOp)
         {
-            FeatureMapRecord ifm0Record = {};
-            ifm0Record.opId = subOpUId;
-            ifm0Record.usage = TensorUsage::IFM0;
-            ifm0Record.shape = subIfm0->SliceShape();
-            ifm0Record.memory = subIfm0->tensor->memArea.memory;
-            ifm0Record.format = subIfm0->tensor->format;
-            if ( schedule )
-            {
-                // Attach a pointer to the sub-ops element access which will be updated by the performance estimator
-                auto subCost = schedule->Cost(subOp.get());
-                ifm0Record.access = &subCost->elementAccess;
-            }
-            query.featureMapRecords.push_back(ifm0Record);
-        }
+            assert(opGroup);
+            UniqueId subOpUId = subOp->Uid();
 
-        SchedulerConnection *subIfm1 = subOp->TryIFM(1);
-        if ( subIfm1 && opGroup->NeedsAllocation(subIfm1->tensor->uid) )
-        {
-            FeatureMapRecord ifm1Record = {};
-            ifm1Record.opId = subOpUId;
-            ifm1Record.usage = TensorUsage::IFM1;
-            ifm1Record.shape = subIfm1->SliceShape();
-            ifm1Record.memory = subIfm1->tensor->memArea.memory;
-            ifm1Record.format = subIfm1->tensor->format;
-            if ( schedule )
+            const SchedulerConnection *subIfm0 = subOp->IFM(0);
+            if ( opGroup->NeedsAllocation(subIfm0->tensor->uid) )
             {
-                // Attach a pointer to the sub-ops element access which will be updated by the performance estimator
-                auto subCost = schedule->Cost(subOp.get());
-                ifm1Record.access = &subCost->elementAccess;
+                FeatureMapRecord ifm0Record = {};
+                ifm0Record.opId = subOpUId;
+                ifm0Record.usage = TensorUsage::IFM0;
+                Set(ifm0Record.fm, subIfm0);
+                if ( schedule )
+                {
+                    // Attach a pointer to the sub-ops element access which will be updated by the performance estimator
+                    auto subCost = schedule->Cost(subOp);
+                    ifm0Record.access = &subCost->elementAccess;
+                }
+                query.featureMapRecords.push_back(ifm0Record);
             }
-            query.featureMapRecords.push_back(ifm1Record);
-        }
 
-        SchedulerConnection *subOfm = subOp->OFM();
-        if ( opGroup->NeedsAllocation(subOfm->tensor->uid) )
-        {
-            FeatureMapRecord ofmRecord = {};
-            ofmRecord.opId = subOpUId;
-            ofmRecord.usage = TensorUsage::OFM;
-            ofmRecord.shape = subOfm->SliceShape();
-            ofmRecord.memory = subOfm->tensor->memArea.memory;
-            ofmRecord.format = subOfm->tensor->format;
-            if ( schedule )
+            const SchedulerConnection *subIfm1 = subOp->TryIFM(1);
+            if ( subIfm1 && opGroup->NeedsAllocation(subIfm1->tensor->uid) )
             {
-                // Attach a pointer to the sub-ops element access which will be updated by the performance estimator
-                auto subCost = schedule->Cost(subOp.get());
-                ofmRecord.access = &subCost->elementAccess;
+                FeatureMapRecord ifm1Record = {};
+                ifm1Record.opId = subOpUId;
+                ifm1Record.usage = TensorUsage::IFM1;
+                Set(ifm1Record.fm, subIfm1);
+                if ( schedule )
+                {
+                    // Attach a pointer to the sub-ops element access which will be updated by the performance estimator
+                    auto subCost = schedule->Cost(subOp);
+                    ifm1Record.access = &subCost->elementAccess;
+                }
+                query.featureMapRecords.push_back(ifm1Record);
             }
-            query.featureMapRecords.push_back(ofmRecord);
-        }
-    }
+
+            const SchedulerConnection *subOfm = subOp->OFM();
+            if ( opGroup->NeedsAllocation(subOfm->tensor->uid) )
+            {
+                FeatureMapRecord ofmRecord = {};
+                ofmRecord.opId = subOpUId;
+                ofmRecord.usage = TensorUsage::OFM;
+                Set(ofmRecord.fm, subOfm);
+                if ( schedule )
+                {
+                    // Attach a pointer to the sub-ops element access which will be updated by the performance estimator
+                    auto subCost = schedule->Cost(subOp);
+                    ofmRecord.access = &subCost->elementAccess;
+                }
+                query.featureMapRecords.push_back(ofmRecord);
+            }
+        });
 
     return query;
 }
@@ -2570,6 +2611,10 @@ bool ParseSchedulerOptions(SchedulerOptions &opt, IniReader &reader)
         else if ( key == "separate_io_regions" )
         {
             opt.separateIORegions = reader.Get<bool>();
+        }
+        else if ( key == "separate_persistent_region" )
+        {
+            opt.separatePersistentRegion = reader.Get<bool>();
         }
         else if ( key == "cpu_tensor_alignment" )
         {

@@ -1208,7 +1208,7 @@ class Tomography(Experiment):
         self, isGPU=True, GPUdevice=0, tempFieldName="Kwave",
         generation_type="envelope_squared", show_log=False, backend="python",
         start_index=0, vram_fraction=0.95, accumulate_max_bytes=None,
-        host_staging_fraction=1.0 / 16.0, validate_iq=False,
+        host_staging_fraction=1.0 / 16.0,
     ):
         """Yield generated fields one at a time without retaining a field list.
     
@@ -1267,7 +1267,6 @@ class Tomography(Experiment):
                     vram_fraction=vram_fraction,
                     accumulate_max_bytes=accumulate_max_bytes,
                     host_staging_fraction=host_staging_fraction,
-                    validate_iq=validate_iq,
                 )
                 yield index, field_object.field
             finally:

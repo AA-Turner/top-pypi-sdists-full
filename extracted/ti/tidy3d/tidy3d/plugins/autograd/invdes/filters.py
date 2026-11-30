@@ -5,6 +5,7 @@ from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Annotated, Any
 
 import numpy as np
+from flexcompute.em.numerical.raw.spatial import squeezed_kernel_size
 from pydantic import Field, PositiveInt
 
 import tidy3d as td
@@ -40,12 +41,12 @@ class AbstractFilter(Tidy3dBaseModel, abc.ABC):
         description="Size of the kernel in pixels for each dimension.",
     )
     normalize: bool = Field(
-        True,
+        default=True,
         title="Normalize",
         description="Whether to normalize the kernel so that it sums to 1.",
     )
     padding: PaddingType = Field(
-        "reflect",
+        default="reflect",
         title="Padding",
         description="The padding mode to use.",
     )
@@ -109,9 +110,7 @@ class AbstractFilter(Tidy3dBaseModel, abc.ABC):
         """
         original_shape = array.shape
         squeezed_array = np.squeeze(array)
-        size_px = tuple(np.atleast_1d(self.kernel_size))
-        if len(size_px) != squeezed_array.ndim:
-            size_px *= squeezed_array.ndim
+        size_px = squeezed_kernel_size(self.kernel_size, original_shape)
         filtered_array = self._apply_filter(squeezed_array, size_px)
         return np.reshape(filtered_array, original_shape)
 
@@ -165,13 +164,13 @@ class GaussianFilter(AbstractFilter):
     """
 
     sigma_scale: float = Field(
-        _GAUSSIAN_SIGMA_SCALE,
+        default=_GAUSSIAN_SIGMA_SCALE,
         title="Sigma Scale",
         description="Scale factor mapping radius in pixels to Gaussian sigma.",
         ge=0.0,
     )
     truncate: float = Field(
-        2.0,
+        default=2.0,
         title="Truncate",
         description="Truncation radius in multiples of sigma passed to ``gaussian_filter``.",
         ge=0.0,
@@ -232,9 +231,10 @@ def _get_kernel_size(
         If neither ``size_px`` nor both ``radius`` and ``dl`` are provided.
     """
     if size_px is not None:
-        if radius is not None and dl is not None:
+        if radius is not None:
             td.log.warning(
-                "Both 'size_px' and 'radius' and 'dl' are provided. 'size_px' will take precedence."
+                "Both 'size_px' and 'radius' are provided. 'size_px' takes precedence; "
+                "'radius' is ignored."
             )
         return (size_px,) if np.isscalar(size_px) else tuple(size_px)
     if radius is not None and dl is not None:

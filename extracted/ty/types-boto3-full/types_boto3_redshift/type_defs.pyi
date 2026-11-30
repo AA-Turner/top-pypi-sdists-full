@@ -31,6 +31,7 @@ from .literals import (
     DataShareStatusForProducerType,
     DataShareStatusType,
     DescribeIntegrationsFilterNameType,
+    IdentityFederationValueType,
     ImpactRankingTypeType,
     LakehouseIdcRegistrationType,
     LakehouseRegistrationType,
@@ -71,6 +72,12 @@ __all__ = (
     "AcceptReservedNodeExchangeOutputMessageTypeDef",
     "AccountAttributeListTypeDef",
     "AccountAttributeTypeDef",
+    "AccountIdentityConfigurationOutputTypeDef",
+    "AccountIdentityConfigurationTypeDef",
+    "AccountIdentityConfigurationUnionTypeDef",
+    "AccountIdentityFederationTypeDef",
+    "AccountSystemRolesFederationOutputTypeDef",
+    "AccountSystemRolesFederationTypeDef",
     "AccountWithRestoreAccessTypeDef",
     "AquaConfigurationTypeDef",
     "AssociateDataShareConsumerMessageTypeDef",
@@ -321,6 +328,10 @@ __all__ = (
     "HsmConfigurationTypeDef",
     "HsmStatusTypeDef",
     "IPRangeTypeDef",
+    "IdentityConfigurationOutputTypeDef",
+    "IdentityConfigurationTypeDef",
+    "IdentityConfigurationUnionTypeDef",
+    "IdentityFederationSettingTypeDef",
     "InboundIntegrationTypeDef",
     "InboundIntegrationsMessageTypeDef",
     "IntegrationErrorTypeDef",
@@ -336,6 +347,8 @@ __all__ = (
     "LoggingPublishStatusTypeDef",
     "LoggingStatusTypeDef",
     "MaintenanceTrackTypeDef",
+    "ModifyAccountAttributesMessageTypeDef",
+    "ModifyAccountAttributesResultTypeDef",
     "ModifyAquaInputMessageTypeDef",
     "ModifyAquaOutputMessageTypeDef",
     "ModifyAuthenticationProfileMessageTypeDef",
@@ -458,6 +471,8 @@ __all__ = (
     "SubnetTypeDef",
     "SupportedOperationTypeDef",
     "SupportedPlatformTypeDef",
+    "SystemRolesFederationSettingOutputTypeDef",
+    "SystemRolesFederationSettingTypeDef",
     "TableRestoreStatusMessageTypeDef",
     "TableRestoreStatusTypeDef",
     "TagTypeDef",
@@ -488,6 +503,15 @@ class ResponseMetadataTypeDef(TypedDict):
 
 class AttributeValueTargetTypeDef(TypedDict):
     AttributeValue: NotRequired[str]
+
+class AccountIdentityFederationTypeDef(TypedDict):
+    Mode: IdentityFederationValueType
+
+class AccountSystemRolesFederationOutputTypeDef(TypedDict):
+    Roles: NotRequired[list[str]]
+
+class AccountSystemRolesFederationTypeDef(TypedDict):
+    Roles: NotRequired[Sequence[str]]
 
 class AccountWithRestoreAccessTypeDef(TypedDict):
     AccountId: NotRequired[str]
@@ -1125,6 +1149,18 @@ class ResourcePolicyTypeDef(TypedDict):
     ResourceArn: NotRequired[str]
     Policy: NotRequired[str]
 
+class IdentityFederationSettingTypeDef(TypedDict):
+    Mode: NotRequired[IdentityFederationValueType]
+    Inherited: NotRequired[bool]
+
+class SystemRolesFederationSettingOutputTypeDef(TypedDict):
+    Roles: NotRequired[list[str]]
+    Inherited: NotRequired[bool]
+
+class SystemRolesFederationSettingTypeDef(TypedDict):
+    Roles: NotRequired[Sequence[str]]
+    Inherited: NotRequired[bool]
+
 class IntegrationErrorTypeDef(TypedDict):
     ErrorCode: str
     ErrorMessage: NotRequired[str]
@@ -1162,38 +1198,6 @@ class ModifyClusterIamRolesMessageTypeDef(TypedDict):
     AddIamRoles: NotRequired[Sequence[str]]
     RemoveIamRoles: NotRequired[Sequence[str]]
     DefaultIamRoleArn: NotRequired[str]
-
-class ModifyClusterMessageTypeDef(TypedDict):
-    ClusterIdentifier: str
-    ClusterType: NotRequired[str]
-    NodeType: NotRequired[str]
-    NumberOfNodes: NotRequired[int]
-    ClusterSecurityGroups: NotRequired[Sequence[str]]
-    VpcSecurityGroupIds: NotRequired[Sequence[str]]
-    MasterUserPassword: NotRequired[str]
-    ClusterParameterGroupName: NotRequired[str]
-    AutomatedSnapshotRetentionPeriod: NotRequired[int]
-    ManualSnapshotRetentionPeriod: NotRequired[int]
-    PreferredMaintenanceWindow: NotRequired[str]
-    ClusterVersion: NotRequired[str]
-    AllowVersionUpgrade: NotRequired[bool]
-    HsmClientCertificateIdentifier: NotRequired[str]
-    HsmConfigurationIdentifier: NotRequired[str]
-    NewClusterIdentifier: NotRequired[str]
-    PubliclyAccessible: NotRequired[bool]
-    ElasticIp: NotRequired[str]
-    EnhancedVpcRouting: NotRequired[bool]
-    MaintenanceTrackName: NotRequired[str]
-    Encrypted: NotRequired[bool]
-    KmsKeyId: NotRequired[str]
-    AvailabilityZoneRelocation: NotRequired[bool]
-    AvailabilityZone: NotRequired[str]
-    Port: NotRequired[int]
-    ManageMasterPassword: NotRequired[bool]
-    MasterPasswordSecretKmsKeyId: NotRequired[str]
-    IpAddressType: NotRequired[str]
-    MultiAZ: NotRequired[bool]
-    ExtraComputeForAutomaticOptimization: NotRequired[bool]
 
 class ModifyClusterSnapshotMessageTypeDef(TypedDict):
     SnapshotIdentifier: str
@@ -1352,47 +1356,6 @@ class ResizeClusterMessageTypeDef(TypedDict):
     Classic: NotRequired[bool]
     ReservedNodeId: NotRequired[str]
     TargetReservedNodeOfferingId: NotRequired[str]
-
-class RestoreFromClusterSnapshotMessageTypeDef(TypedDict):
-    ClusterIdentifier: str
-    SnapshotIdentifier: NotRequired[str]
-    SnapshotArn: NotRequired[str]
-    SnapshotClusterIdentifier: NotRequired[str]
-    Port: NotRequired[int]
-    AvailabilityZone: NotRequired[str]
-    AllowVersionUpgrade: NotRequired[bool]
-    ClusterSubnetGroupName: NotRequired[str]
-    PubliclyAccessible: NotRequired[bool]
-    OwnerAccount: NotRequired[str]
-    HsmClientCertificateIdentifier: NotRequired[str]
-    HsmConfigurationIdentifier: NotRequired[str]
-    ElasticIp: NotRequired[str]
-    ClusterParameterGroupName: NotRequired[str]
-    ClusterSecurityGroups: NotRequired[Sequence[str]]
-    VpcSecurityGroupIds: NotRequired[Sequence[str]]
-    PreferredMaintenanceWindow: NotRequired[str]
-    AutomatedSnapshotRetentionPeriod: NotRequired[int]
-    ManualSnapshotRetentionPeriod: NotRequired[int]
-    KmsKeyId: NotRequired[str]
-    NodeType: NotRequired[str]
-    EnhancedVpcRouting: NotRequired[bool]
-    AdditionalInfo: NotRequired[str]
-    IamRoles: NotRequired[Sequence[str]]
-    MaintenanceTrackName: NotRequired[str]
-    SnapshotScheduleIdentifier: NotRequired[str]
-    NumberOfNodes: NotRequired[int]
-    AvailabilityZoneRelocation: NotRequired[bool]
-    AquaConfigurationStatus: NotRequired[AquaConfigurationStatusType]
-    DefaultIamRoleArn: NotRequired[str]
-    ReservedNodeId: NotRequired[str]
-    TargetReservedNodeOfferingId: NotRequired[str]
-    Encrypted: NotRequired[bool]
-    ManageMasterPassword: NotRequired[bool]
-    MasterPasswordSecretKmsKeyId: NotRequired[str]
-    IpAddressType: NotRequired[str]
-    MultiAZ: NotRequired[bool]
-    CatalogName: NotRequired[str]
-    RedshiftIdcApplicationArn: NotRequired[str]
 
 class RestoreTableFromClusterSnapshotMessageTypeDef(TypedDict):
     ClusterIdentifier: str
@@ -1573,6 +1536,14 @@ class AccountAttributeTypeDef(TypedDict):
     AttributeName: NotRequired[str]
     AttributeValues: NotRequired[list[AttributeValueTargetTypeDef]]
 
+class AccountIdentityConfigurationOutputTypeDef(TypedDict):
+    IdentityFederation: NotRequired[AccountIdentityFederationTypeDef]
+    SystemRolesFederation: NotRequired[AccountSystemRolesFederationOutputTypeDef]
+
+class AccountIdentityConfigurationTypeDef(TypedDict):
+    IdentityFederation: NotRequired[AccountIdentityFederationTypeDef]
+    SystemRolesFederation: NotRequired[AccountSystemRolesFederationTypeDef]
+
 class ModifyAquaOutputMessageTypeDef(TypedDict):
     AquaConfiguration: AquaConfigurationTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1646,49 +1617,6 @@ class ClusterParameterGroupTypeDef(TypedDict):
     ParameterGroupFamily: NotRequired[str]
     Description: NotRequired[str]
     Tags: NotRequired[list[TagTypeDef]]
-
-class CreateClusterMessageTypeDef(TypedDict):
-    ClusterIdentifier: str
-    NodeType: str
-    MasterUsername: str
-    DBName: NotRequired[str]
-    ClusterType: NotRequired[str]
-    MasterUserPassword: NotRequired[str]
-    ClusterSecurityGroups: NotRequired[Sequence[str]]
-    VpcSecurityGroupIds: NotRequired[Sequence[str]]
-    ClusterSubnetGroupName: NotRequired[str]
-    AvailabilityZone: NotRequired[str]
-    PreferredMaintenanceWindow: NotRequired[str]
-    ClusterParameterGroupName: NotRequired[str]
-    AutomatedSnapshotRetentionPeriod: NotRequired[int]
-    ManualSnapshotRetentionPeriod: NotRequired[int]
-    Port: NotRequired[int]
-    ClusterVersion: NotRequired[str]
-    AllowVersionUpgrade: NotRequired[bool]
-    NumberOfNodes: NotRequired[int]
-    PubliclyAccessible: NotRequired[bool]
-    Encrypted: NotRequired[bool]
-    HsmClientCertificateIdentifier: NotRequired[str]
-    HsmConfigurationIdentifier: NotRequired[str]
-    ElasticIp: NotRequired[str]
-    Tags: NotRequired[Sequence[TagTypeDef]]
-    KmsKeyId: NotRequired[str]
-    EnhancedVpcRouting: NotRequired[bool]
-    AdditionalInfo: NotRequired[str]
-    IamRoles: NotRequired[Sequence[str]]
-    MaintenanceTrackName: NotRequired[str]
-    SnapshotScheduleIdentifier: NotRequired[str]
-    AvailabilityZoneRelocation: NotRequired[bool]
-    AquaConfigurationStatus: NotRequired[AquaConfigurationStatusType]
-    DefaultIamRoleArn: NotRequired[str]
-    LoadSampleData: NotRequired[str]
-    ManageMasterPassword: NotRequired[bool]
-    MasterPasswordSecretKmsKeyId: NotRequired[str]
-    IpAddressType: NotRequired[str]
-    MultiAZ: NotRequired[bool]
-    RedshiftIdcApplicationArn: NotRequired[str]
-    CatalogName: NotRequired[str]
-    ExtraComputeForAutomaticOptimization: NotRequired[bool]
 
 class CreateClusterParameterGroupMessageTypeDef(TypedDict):
     ParameterGroupName: str
@@ -2285,6 +2213,14 @@ class PutResourcePolicyResultTypeDef(TypedDict):
     ResourcePolicy: ResourcePolicyTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class IdentityConfigurationOutputTypeDef(TypedDict):
+    IdentityFederation: NotRequired[IdentityFederationSettingTypeDef]
+    SystemRolesFederation: NotRequired[SystemRolesFederationSettingOutputTypeDef]
+
+class IdentityConfigurationTypeDef(TypedDict):
+    IdentityFederation: NotRequired[IdentityFederationSettingTypeDef]
+    SystemRolesFederation: NotRequired[SystemRolesFederationSettingTypeDef]
+
 class InboundIntegrationTypeDef(TypedDict):
     IntegrationArn: NotRequired[str]
     SourceArn: NotRequired[str]
@@ -2416,7 +2352,16 @@ class UpdateTargetTypeDef(TypedDict):
 
 class AccountAttributeListTypeDef(TypedDict):
     AccountAttributes: list[AccountAttributeTypeDef]
+    IdentityConfiguration: AccountIdentityConfigurationOutputTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+class ModifyAccountAttributesResultTypeDef(TypedDict):
+    IdentityConfiguration: AccountIdentityConfigurationOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+AccountIdentityConfigurationUnionTypeDef = Union[
+    AccountIdentityConfigurationTypeDef, AccountIdentityConfigurationOutputTypeDef
+]
 
 class CustomDomainAssociationsMessageTypeDef(TypedDict):
     Marker: str
@@ -2575,6 +2520,10 @@ class EventCategoriesMessageTypeDef(TypedDict):
     EventCategoriesMapList: list[EventCategoriesMapTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+IdentityConfigurationUnionTypeDef = Union[
+    IdentityConfigurationTypeDef, IdentityConfigurationOutputTypeDef
+]
+
 class InboundIntegrationsMessageTypeDef(TypedDict):
     Marker: str
     InboundIntegrations: list[InboundIntegrationTypeDef]
@@ -2714,6 +2663,9 @@ class MaintenanceTrackTypeDef(TypedDict):
     DatabaseVersion: NotRequired[str]
     UpdateTargets: NotRequired[list[UpdateTargetTypeDef]]
 
+class ModifyAccountAttributesMessageTypeDef(TypedDict):
+    IdentityConfiguration: NotRequired[AccountIdentityConfigurationUnionTypeDef]
+
 class OrderableClusterOptionsMessageTypeDef(TypedDict):
     OrderableClusterOptions: list[OrderableClusterOptionTypeDef]
     Marker: str
@@ -2745,6 +2697,125 @@ class RevokeClusterSecurityGroupIngressResultTypeDef(TypedDict):
     ClusterSecurityGroup: ClusterSecurityGroupTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
+class CreateClusterMessageTypeDef(TypedDict):
+    ClusterIdentifier: str
+    NodeType: str
+    MasterUsername: str
+    DBName: NotRequired[str]
+    ClusterType: NotRequired[str]
+    MasterUserPassword: NotRequired[str]
+    ClusterSecurityGroups: NotRequired[Sequence[str]]
+    VpcSecurityGroupIds: NotRequired[Sequence[str]]
+    ClusterSubnetGroupName: NotRequired[str]
+    AvailabilityZone: NotRequired[str]
+    PreferredMaintenanceWindow: NotRequired[str]
+    ClusterParameterGroupName: NotRequired[str]
+    AutomatedSnapshotRetentionPeriod: NotRequired[int]
+    ManualSnapshotRetentionPeriod: NotRequired[int]
+    Port: NotRequired[int]
+    ClusterVersion: NotRequired[str]
+    AllowVersionUpgrade: NotRequired[bool]
+    NumberOfNodes: NotRequired[int]
+    PubliclyAccessible: NotRequired[bool]
+    Encrypted: NotRequired[bool]
+    HsmClientCertificateIdentifier: NotRequired[str]
+    HsmConfigurationIdentifier: NotRequired[str]
+    ElasticIp: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+    KmsKeyId: NotRequired[str]
+    EnhancedVpcRouting: NotRequired[bool]
+    AdditionalInfo: NotRequired[str]
+    IamRoles: NotRequired[Sequence[str]]
+    MaintenanceTrackName: NotRequired[str]
+    SnapshotScheduleIdentifier: NotRequired[str]
+    AvailabilityZoneRelocation: NotRequired[bool]
+    AquaConfigurationStatus: NotRequired[AquaConfigurationStatusType]
+    DefaultIamRoleArn: NotRequired[str]
+    LoadSampleData: NotRequired[str]
+    ManageMasterPassword: NotRequired[bool]
+    MasterPasswordSecretKmsKeyId: NotRequired[str]
+    IpAddressType: NotRequired[str]
+    MultiAZ: NotRequired[bool]
+    RedshiftIdcApplicationArn: NotRequired[str]
+    CatalogName: NotRequired[str]
+    ExtraComputeForAutomaticOptimization: NotRequired[bool]
+    IdentityConfiguration: NotRequired[IdentityConfigurationUnionTypeDef]
+
+class ModifyClusterMessageTypeDef(TypedDict):
+    ClusterIdentifier: str
+    ClusterType: NotRequired[str]
+    NodeType: NotRequired[str]
+    NumberOfNodes: NotRequired[int]
+    ClusterSecurityGroups: NotRequired[Sequence[str]]
+    VpcSecurityGroupIds: NotRequired[Sequence[str]]
+    MasterUserPassword: NotRequired[str]
+    ClusterParameterGroupName: NotRequired[str]
+    AutomatedSnapshotRetentionPeriod: NotRequired[int]
+    ManualSnapshotRetentionPeriod: NotRequired[int]
+    PreferredMaintenanceWindow: NotRequired[str]
+    ClusterVersion: NotRequired[str]
+    AllowVersionUpgrade: NotRequired[bool]
+    HsmClientCertificateIdentifier: NotRequired[str]
+    HsmConfigurationIdentifier: NotRequired[str]
+    NewClusterIdentifier: NotRequired[str]
+    PubliclyAccessible: NotRequired[bool]
+    ElasticIp: NotRequired[str]
+    EnhancedVpcRouting: NotRequired[bool]
+    MaintenanceTrackName: NotRequired[str]
+    Encrypted: NotRequired[bool]
+    KmsKeyId: NotRequired[str]
+    AvailabilityZoneRelocation: NotRequired[bool]
+    AvailabilityZone: NotRequired[str]
+    Port: NotRequired[int]
+    ManageMasterPassword: NotRequired[bool]
+    MasterPasswordSecretKmsKeyId: NotRequired[str]
+    IpAddressType: NotRequired[str]
+    MultiAZ: NotRequired[bool]
+    ExtraComputeForAutomaticOptimization: NotRequired[bool]
+    IdentityConfiguration: NotRequired[IdentityConfigurationUnionTypeDef]
+
+class RestoreFromClusterSnapshotMessageTypeDef(TypedDict):
+    ClusterIdentifier: str
+    SnapshotIdentifier: NotRequired[str]
+    SnapshotArn: NotRequired[str]
+    SnapshotClusterIdentifier: NotRequired[str]
+    Port: NotRequired[int]
+    AvailabilityZone: NotRequired[str]
+    AllowVersionUpgrade: NotRequired[bool]
+    ClusterSubnetGroupName: NotRequired[str]
+    PubliclyAccessible: NotRequired[bool]
+    OwnerAccount: NotRequired[str]
+    HsmClientCertificateIdentifier: NotRequired[str]
+    HsmConfigurationIdentifier: NotRequired[str]
+    ElasticIp: NotRequired[str]
+    ClusterParameterGroupName: NotRequired[str]
+    ClusterSecurityGroups: NotRequired[Sequence[str]]
+    VpcSecurityGroupIds: NotRequired[Sequence[str]]
+    PreferredMaintenanceWindow: NotRequired[str]
+    AutomatedSnapshotRetentionPeriod: NotRequired[int]
+    ManualSnapshotRetentionPeriod: NotRequired[int]
+    KmsKeyId: NotRequired[str]
+    NodeType: NotRequired[str]
+    EnhancedVpcRouting: NotRequired[bool]
+    AdditionalInfo: NotRequired[str]
+    IamRoles: NotRequired[Sequence[str]]
+    MaintenanceTrackName: NotRequired[str]
+    SnapshotScheduleIdentifier: NotRequired[str]
+    NumberOfNodes: NotRequired[int]
+    AvailabilityZoneRelocation: NotRequired[bool]
+    AquaConfigurationStatus: NotRequired[AquaConfigurationStatusType]
+    DefaultIamRoleArn: NotRequired[str]
+    ReservedNodeId: NotRequired[str]
+    TargetReservedNodeOfferingId: NotRequired[str]
+    Encrypted: NotRequired[bool]
+    ManageMasterPassword: NotRequired[bool]
+    MasterPasswordSecretKmsKeyId: NotRequired[str]
+    IpAddressType: NotRequired[str]
+    MultiAZ: NotRequired[bool]
+    CatalogName: NotRequired[str]
+    RedshiftIdcApplicationArn: NotRequired[str]
+    IdentityConfiguration: NotRequired[IdentityConfigurationUnionTypeDef]
+
 class EndpointAccessListTypeDef(TypedDict):
     EndpointAccessList: list[EndpointAccessTypeDef]
     Marker: str
@@ -2752,6 +2823,7 @@ class EndpointAccessListTypeDef(TypedDict):
 
 class ClusterTypeDef(TypedDict):
     ClusterIdentifier: NotRequired[str]
+    IdentityConfiguration: NotRequired[IdentityConfigurationOutputTypeDef]
     NodeType: NotRequired[str]
     ClusterStatus: NotRequired[str]
     ClusterAvailabilityStatus: NotRequired[str]

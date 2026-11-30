@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 import errno
 import json
+import math
 import os
 from pathlib import Path
 import re
 import time
+from typing import Iterator
 import uuid
 
-from probe.foundation.durable.durable import SYNC_FILE, SYNC_FULL, SYNC_NONE, file_lock, fsync_directory, now_iso, write_text_atomic
+from probe.foundation.durable.durable import (
+    SYNC_FILE,
+    SYNC_FULL,
+    SYNC_NONE,
+    AppendLockBusy,
+    file_lock,
+    fsync_directory,
+    now_iso,
+    write_text_atomic,
+)
 from probe.foundation.durable import removal
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 from probe.sdk import errors
@@ -18,6 +30,35 @@ from probe.sdk.agent_session import queued_event_at, queued_session, run_write_o
 # At module load, not in the drain: a module first imported while a script exits clears its
 # pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
 from probe.sdk.values import unstorable
+
+
+#: How long a `log()` append waits for the queue's `.append.lock` before the write is dropped and
+#: counted. The lock guards a few file writes; on a shared filesystem (NFS) another machine's
+#: holder or a lost lock held each `log()` without bound. `0` waits forever. Uploads and a run's
+#: terminal status always wait.
+APPEND_LOCK_TIMEOUT_ENV = "PROBE_OUTBOX_LOCK_TIMEOUT_SEC"
+APPEND_LOCK_TIMEOUT_SECONDS = 10.0
+#: After a bounded wait gives up, later ones wait at most `APPEND_LOCK_RETRY_SECONDS` for
+#: `APPEND_LOCK_BUSY_WINDOW_SECONDS`, or until a wait gets the lock: a wedged lock costs one full
+#: wait, not one per `log()`, a brief contention inside the window still gets the lock, and a
+#: lock that came free again gets the full bound back.
+APPEND_LOCK_RETRY_SECONDS = 0.25
+APPEND_LOCK_BUSY_WINDOW_SECONDS = 60.0
+
+
+def append_lock_timeout() -> float | None:
+    """`PROBE_OUTBOX_LOCK_TIMEOUT_SEC` in seconds, None for no bound (`0` or less); default 10, also
+    for a value that is not a finite number (`nan`, `inf`): only `0` turns the bound off."""
+    raw = (os.environ.get(APPEND_LOCK_TIMEOUT_ENV) or "").strip()
+    if not raw:
+        return APPEND_LOCK_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        return APPEND_LOCK_TIMEOUT_SECONDS
+    if not math.isfinite(value):
+        return APPEND_LOCK_TIMEOUT_SECONDS
+    return value if value > 0 else None
 
 
 def _refuse_after_removal() -> None:
@@ -29,6 +70,28 @@ def _refuse_after_removal() -> None:
 
 class AppendMixin:
     """Part of Journal: its methods run with `self` the Journal; fold_parts() copies them into Journal."""
+
+    @contextmanager
+    def _lock_append_bounded(self) -> Iterator[None]:
+        """`.append.lock` within the `log()` bound (`append_lock_timeout`; shorter inside the busy
+        window after a give-up), else `AppendLockBusy`, which opens that window; getting the lock
+        closes it."""
+        timeout = append_lock_timeout()
+        started = time.monotonic()
+        if timeout is not None and started < self._append_lock_busy_until:
+            timeout = min(timeout, APPEND_LOCK_RETRY_SECONDS)
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(file_lock(self.append_lock, timeout=timeout))
+            except AppendLockBusy:
+                self._append_lock_busy_until = time.monotonic() + APPEND_LOCK_BUSY_WINDOW_SECONDS
+                raise
+            # The lock is free again: a long but healthy hold (a drain's recount on a deep queue)
+            # must not drop writes at the short wait (review of #6098). Not a window another
+            # thread opened while this one waited: that give-up is newer than this success.
+            if self._append_lock_busy_until <= started + APPEND_LOCK_BUSY_WINDOW_SECONDS:
+                self._append_lock_busy_until = float("-inf")
+            yield
 
     # -- append -------------------------------------------------------------
     def _op_filename(self, op_id: str, *, sync: str = SYNC_FULL) -> str:
@@ -150,6 +213,7 @@ class AppendMixin:
         write_op=None,
         admitted: bool = False,
         sync: str = SYNC_FULL,
+        should_bound_lock: bool = False,
     ) -> str:
         # The ENVELOPE only: every op carrying a `body` got it from `append_http`, which scrubbed it
         # (or was handed one `Client.write` had just scrubbed). Scrubbing the whole op again was a
@@ -164,11 +228,21 @@ class AppendMixin:
                 write_op=write_op,
                 admitted=admitted,
                 sync=sync,
+                should_bound_lock=should_bound_lock,
             )
         except OutboxFull:
             # A deliberate refusal, not a broken layout. Re-asserting the directories would not
             # create room, and retrying would double-count the capture gap already recorded.
             raise
+        except AppendLockBusy as exc:
+            # Another process held the append lock past the bound: nothing was written, and a
+            # retry would only wait again. Caught by name: any ETIMEDOUT is a TimeoutError.
+            raise AppendLockBusy(
+                exc.path,
+                exc.timeout,
+                f"the outbox's append lock stayed busy for {exc.timeout:g} s (on a shared "
+                f"filesystem such as NFS, set PROBE_OUTBOX_DIR to a local disk)",
+            ) from exc
         except OSError:
             # The layout may have gone (a tmpdir reaped, a mount that came back empty). Re-assert
             # it once and retry before giving up, so the cached-`_ensure` fast path cannot turn a
@@ -183,6 +257,7 @@ class AppendMixin:
                 write_op=write_op,
                 admitted=admitted,
                 sync=sync,
+                should_bound_lock=should_bound_lock,
             )
 
     def _append_locked(
@@ -195,8 +270,11 @@ class AppendMixin:
         write_op=None,
         admitted: bool = False,
         sync: str = SYNC_FULL,
+        should_bound_lock: bool = False,
     ) -> str:
-        """``sync`` is the op file's durability (`durable.write_text_atomic`). The rare paths
+        """``should_bound_lock``: wait at most `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` for the append lock, then raise
+        `AppendLockBusy` (a `log()` write); else wait for as long as it takes.
+        ``sync`` is the op file's durability (`durable.write_text_atomic`). The rare paths
         (uploads, receipts, promotions) keep ``"full"`` for everything. The `log()` path passes
         ``"file"``: the op file is fsynced (by `JournalFlusher` within ~2 s by default, plan T6;
         at once under `PROBE_OUTBOX_FSYNC=each` or past its backlog cap), so a process killed
@@ -220,14 +298,17 @@ class AppendMixin:
             # is neither.
             refused = OutboxFull(refusal)
             if not op.get("best_effort"):
-                self.note_capture_gap(refusal)
-                # The client's drop handler records gaps too; once is enough.
+                try:
+                    self.note_capture_gap(refusal)
+                except AppendLockBusy:
+                    pass  # still counted on dropped_writes; the refusal stays the reason
+                # The client's drop handler records gaps too; once is enough (a busy lock: none).
                 refused.gap_recorded = True
                 if not self._headroom_warned:
                     self._headroom_warned = True
                     _diagnostics.warn(f"probe: dropping queued writes — {refusal}")
             raise refused
-        with file_lock(self.append_lock):
+        with self._lock_append_bounded() if should_bound_lock else file_lock(self.append_lock):
             # A waiting upload was stamped when it was QUEUED, by the producer that queued it; its
             # promoter is someone else.
             stamping = "producer_id" not in op
@@ -308,7 +389,8 @@ class AppendMixin:
 
         ``tag``: what the op is, for a later reader (`"late_hash"`); never sent. ``_prepared``: the
         body was normalized, NUL-checked and scrubbed already (`Client.write`). ``admitted``: skips the
-        cap and the free-space floor (a run's terminal status). ``best_effort``: not the user's data, so
+        cap and the free-space floor and waits for the append lock without a bound (a run's terminal
+        status); otherwise a busy lock raises `AppendLockBusy` past `PROBE_OUTBOX_LOCK_TIMEOUT_SEC`. ``best_effort``: not the user's data, so
         a refusal for room drops it quietly. ``blocking=False``: does not hold the run's close."""
         _refuse_after_removal()
         # An experiment's child write is journaled by its EXPERIMENT, never the project it sat in
@@ -382,9 +464,12 @@ class AppendMixin:
             # The writer's collect window (plan T2): a drainer may hold this run's telemetry
             # until then and send it in one POST. Optional on disk: older drainers send at once.
             stamp_send_after(op, cap=self.window_cap)
-        # The `log()` path: one fsync, of the op file (`_append_locked`). An admitted op (a run's
-        # terminal status, once per run) keeps them all.
-        return self._append(op, admitted=admitted, sync=SYNC_FULL if admitted else SYNC_FILE)
+        # The `log()` path: one fsync, of the op file (`_append_locked`), and a bounded wait for the
+        # append lock. An admitted op (a run's terminal status, once per run) keeps every fsync
+        # and waits for the lock however long it takes.
+        return self._append(
+            op, admitted=admitted, sync=SYNC_FULL if admitted else SYNC_FILE, should_bound_lock=not admitted
+        )
 
     def catalog_manifest_path(self, op_id: str) -> Path:
         """Where a queued catalog manifest's gzip bytes wait (`CATALOG_MANIFEST`)."""
@@ -450,7 +535,9 @@ class AppendMixin:
                 spool.file
             )
             for record in records:
-                self.append_http(record.method, record.path, record.json_body)
+                # Admitted: a give-up part-way would leave the imported records in the spool, and
+                # the next process would replay them over newer writes (review of #6098).
+                self.append_http(record.method, record.path, record.json_body, admitted=True)
                 imported += 1
             spool.file.unlink(missing_ok=True)
             spool.inflight_file.unlink(missing_ok=True)

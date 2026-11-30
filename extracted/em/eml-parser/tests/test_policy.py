@@ -6,6 +6,7 @@ import email.message
 import email.policy
 import logging
 import time
+import typing
 
 import pytest
 
@@ -13,6 +14,7 @@ import eml_parser.decode
 import eml_parser.parser
 import eml_parser.policy
 import eml_parser.regexes
+import tests.table
 
 MAIL = b"""From: Alice <alice@example.com>
 To: Bob <bob@example.org>
@@ -25,38 +27,110 @@ Body
 """
 
 
+def _count_stdlib_parses(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Record every value the policy hands to the structured header parsers of the stdlib."""
+    parses: list[tuple[str, str]] = []
+    stdlib_parse = email.policy.EmailPolicy.header_fetch_parse
+
+    def counting(self: email.policy.EmailPolicy, name: str, value: str) -> typing.Any:
+        if isinstance(self, eml_parser.policy.CustomPolicy):
+            parses.append((name, value))
+        return stdlib_parse(self, name, value)
+
+    monkeypatch.setattr(email.policy.EmailPolicy, 'header_fetch_parse', counting)
+    return parses
+
+
+def _parsed_header_cache() -> dict | None:
+    return eml_parser.policy._PARSED_HEADERS.get()  # noqa: SLF001 - the cache has no public interface
+
+
 class TestHeaderCache:
-    def test_repeated_header_access_hits_the_cache(self) -> None:
-        eml_parser.policy.CustomPolicy._fetch_fixed_header.cache_clear()  # noqa: SLF001
+    def test_each_value_is_parsed_once_per_message(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # More distinct values than the process-wide cache of 1,024 values used up to v4.7.1, beyond which each field was parsed three times.
+        received = ''.join(f'Received: from h{i}.example.net by mx.example.org; Mon, 5 Oct 2026 09:12:44 +0200\n' for i in range(2_000))
+        parses = _count_stdlib_parses(monkeypatch)
+
+        result = eml_parser.parser.EmlParser().decode_email_bytes(received.encode() + MAIL)
+
+        assert len(result['header']['received']) == 2_001
+        # No value is parsed twice; the count of distinct values is not asserted, it may differ across Python versions.
+        assert len(parses) == len(set(parses))
+        assert len({value for name, value in parses if name.lower() == 'received'}) == 2_001
+
+    def test_nothing_is_kept_between_messages(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        parses = _count_stdlib_parses(monkeypatch)
         parser = eml_parser.parser.EmlParser()
 
-        result = parser.decode_email_bytes(MAIL)
+        first = parser.decode_email_bytes(MAIL)
+        once = len(parses)
+        second = parser.decode_email_bytes(MAIL)
 
-        info = eml_parser.policy.CustomPolicy._fetch_fixed_header.cache_info()  # noqa: SLF001
-        assert info.hits > 0
-        assert result['header']['from'] == 'alice@example.com'
-        assert result['header']['header']['subject'] == ['Test']
+        assert once == len(set(parses))
+        assert len(parses) == 2 * once
+        assert first == second
+        assert _parsed_header_cache() is None
+
+    def test_cache_is_dropped_when_the_parse_fails(self) -> None:
+        def failing_hook(part: eml_parser.parser.PartData) -> None:
+            assert _parsed_header_cache()
+            raise ValueError(f'hook failed on {len(part.data)} bytes')
+
+        with pytest.raises(ValueError, match='hook failed'):
+            eml_parser.parser.EmlParser(part_hook=failing_hook).decode_email_bytes(MAIL)
+
+        assert _parsed_header_cache() is None
+
+    def test_nested_parse_has_its_own_cache(self) -> None:
+        inner_mail = MAIL.replace(b'Subject: Test', b'Subject: Inner')
+        seen: dict[str, typing.Any] = {}
+
+        def nested_hook(part: eml_parser.parser.PartData) -> None:
+            outer = _parsed_header_cache()
+            seen['outer_cached'] = bool(outer)
+            seen['outer_keys'] = set(outer or {})
+            seen['inner'] = eml_parser.parser.EmlParser().decode_email_bytes(inner_mail)
+            seen['restored'] = _parsed_header_cache() is outer and set(outer or {}) == seen['outer_keys']
+
+        result = eml_parser.parser.EmlParser(part_hook=nested_hook).decode_email_bytes(MAIL)
+
+        assert result['header']['subject'] == 'Test'
+        assert seen['inner']['header']['subject'] == 'Inner'
+        assert seen['outer_cached']
+        assert seen['restored']
+        assert not any(value == 'Inner' for _, _, value in seen['outer_keys'])
 
     def test_policies_with_different_settings_do_not_share_results(self) -> None:
         value = '<[x]user@localhost>'
         relaxed = eml_parser.policy.CustomPolicy(eml_parser.regexes.email_no_force_tld_regex)
         strict = eml_parser.policy.CustomPolicy(eml_parser.regexes.email_force_tld_regex)
 
-        assert relaxed.fetch_fixed_header('Message-ID', value) == '<user@localhost>'
-        assert strict.fetch_fixed_header('Message-ID', value) == ''
+        for _ in range(2):  # outside a parse
+            assert relaxed.fetch_fixed_header('Message-ID', value) == '<user@localhost>'
+            assert strict.fetch_fixed_header('Message-ID', value) == ''
+
+        with eml_parser.policy.parsed_header_cache():
+            for _ in range(2):  # within one, the second time from the cache
+                assert relaxed.fetch_fixed_header('Message-ID', value) == '<user@localhost>'
+                assert strict.fetch_fixed_header('Message-ID', value) == ''
 
     def test_warnings_are_logged_on_every_access(self, caplog: pytest.LogCaptureFixture) -> None:
-        eml_parser.policy.CustomPolicy._fetch_fixed_header.cache_clear()  # noqa: SLF001
         caplog.set_level(logging.WARNING)
         parser = eml_parser.parser.EmlParser()
         mail = b'From: a@example.com\nMessage-ID: <[x]\n\nbody'
-
-        parser.decode_email_bytes(mail)
         warning = 'Header field "message-id" is in an invalid format and cannot be fixed, it will be dropped.'
+
+        with eml_parser.policy.parsed_header_cache():
+            policy = eml_parser.policy.CustomPolicy()
+            policy.fetch_fixed_header('Message-ID', '<[x]')
+            policy.fetch_fixed_header('Message-ID', '<[x]')
+        assert caplog.text.count(warning) == 2
+
+        caplog.clear()
+        parser.decode_email_bytes(mail)
         count = caplog.text.count(warning)
         assert count > 0
 
-        # The same value is already in the cache, so the second parse must still be warned about.
         parser.decode_email_bytes(mail)
         assert caplog.text.count(warning) == 2 * count
 
@@ -214,20 +288,16 @@ def test_huge_date_is_the_default_date() -> None:
     assert _parse_header(b'Date: ' + b'Mon ' * 20_000)['date'] == dt.datetime.fromisoformat(eml_parser.decode.default_date)
 
 
-def test_date_the_stdlib_fails_on_is_the_default_date(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Arrange: older Python versions raise a TypeError for some dates
-    original = email.policy.EmailPolicy.header_fetch_parse
+DATE_IS_READ_FROM_THE_RAW_VALUE_CASES = [
+    # The stdlib header class rewrites these values before they could be read: 0001 becomes 2001, +0099 becomes +0139.
+    ('Mon, 1 Jan 0001 10:00:00 +0000', '0001-01-01T10:00:00+00:00'),
+    ('Mon, 1 Jun 2025 10:00:00 +0099', eml_parser.decode.default_date),
+    ('Mon, 1 Jun 2025\r\n 10:00:00 +0200 (folded)', '2025-06-01T10:00:00+02:00'),
+]
 
-    def header_fetch_parse(self: email.policy.EmailPolicy, name: str, value: str) -> str:
-        if name.lower() == 'date':
-            raise TypeError('forced for test')
-        return original(self, name, value)
 
-    monkeypatch.setattr(email.policy.EmailPolicy, 'header_fetch_parse', header_fetch_parse)
-    policy = eml_parser.policy.CustomPolicy()
+def test_date_is_read_from_the_raw_value() -> None:
+    def check(value: str, expected: str) -> None:
+        assert eml_parser.policy.CustomPolicy().header_fetch_parse('Date', value) == expected
 
-    # Act
-    value = policy.header_fetch_parse('Date', 'Mon, 1 Jan 2024 10:00:00 +0000 (forced)')
-
-    # Assert
-    assert value == eml_parser.decode.default_date
+    tests.table.assert_all_cases(check, DATE_IS_READ_FROM_THE_RAW_VALUE_CASES)

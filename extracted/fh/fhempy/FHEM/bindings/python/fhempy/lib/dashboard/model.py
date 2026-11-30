@@ -8,6 +8,7 @@ attrs (dict)
 """
 
 import datetime
+import html
 import math
 import re
 
@@ -533,7 +534,56 @@ def tile_state(kind, info):
     if kind in views.VIEWS:
         return views.state(kind, info)
     _common_state(kind, info, state)
+    if kind == "blind":
+        slats = slat_set(info)
+        if slats and slat_state(info, slats) is not None:
+            state["slats"] = slat_state(info, slats)
     return state
+
+
+# slats of venetian blinds: set commands with the tilt 0 (closed) .. 100 (open)
+SLAT_SETS = (
+    "pct_slats",
+    "slats",
+    "slat",
+    "slatPosition",
+    "slat_position",
+    "slatLevel",
+    "tilt",
+    "tiltPosition",
+    "tilt_position",
+    "position_tilt",
+    "lamellen",
+)
+
+
+def slat_set(info):
+    """set command for the slats of a blind, None without slats. Only one
+    which takes a number: a list of words (e.g. tilt:up,down) is no tilt."""
+    sets = {}
+    for entry in (info.get("sets") or "").split():
+        name, _, spec = entry.partition(":")
+        sets[name] = spec
+    for name in SLAT_SETS:
+        if name not in sets:
+            continue
+        spec = sets[name]
+        options = [o for o in spec.split(",") if o]
+        if not spec or spec.startswith("slider") or all(
+            kinds.number(o) is not None for o in options
+        ):
+            return name
+    return None
+
+
+def slat_state(info, name):
+    """tilt of the slats 0 .. 100 from the reading of the set command"""
+    readings = info.get("readings") or {}
+    for reading in (name,) + SLAT_SETS:
+        value = kinds.number(readings.get(reading))
+        if value is not None:
+            return max(0, min(100, int(round(value))))
+    return None
 
 
 # state words of blinds which say where the blind is (not where it moves)
@@ -692,6 +742,8 @@ def tile(info, room=None, view=None):
     if kind == "blind":
         sets = kinds.set_names(info.get("sets"))
         result["stop"] = "stop" in sets
+        if slat_set(info):
+            result["slats"] = True
     if kind == "thermostat":
         low, high, step = target_range(info)
         result["min"] = low
@@ -711,6 +763,95 @@ def tile(info, room=None, view=None):
         if caps:
             result["color"] = {k: v for k, v in caps.items() if k != "sets"}
     return result
+
+
+# --- state as in FHEMWEB (STATE, e.g. from stateFormat) ---
+
+FHEM_STATE_MAX = 200
+FHEM_STATE_INPUT = 4000
+_LINK = re.compile(
+    r"<a\b[^>]*?\bhref\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_BREAK = re.compile(r"<br\s*/?>|</(?:div|p|li|tr)\s*>", re.IGNORECASE)
+_TAG = re.compile(r"<[^>]*>")
+_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+
+def _web_link(href):
+    """only http(s) links can be opened on a tablet, never javascript: and co"""
+    href = html.unescape(str(href or "")).strip()
+    return href if re.match(r"https?://", href, re.IGNORECASE) else None
+
+
+def _plain_parts(text):
+    """text without tags, plain web addresses become links"""
+    text = html.unescape(_TAG.sub("", _BREAK.sub(" ", text)))
+    parts = []
+    pos = 0
+    for match in _URL.finditer(text):
+        if match.start() > pos:
+            parts.append({"text": text[pos : match.start()]})
+        url = match.group(0).rstrip(".,;:!?)")
+        parts.append({"text": url, "href": url})
+        pos = match.start() + len(url)
+    if pos < len(text):
+        parts.append({"text": text[pos:]})
+    return parts
+
+
+def fhem_state(value):
+    """STATE of a device as parts [{text, href?}] for a tile: HTML of
+    stateFormat is left out, links (<a href> and web addresses) stay
+    clickable. None when there is nothing to show."""
+    # STATE is short, a long one can't be shown anyway
+    text = str(value or "")[:FHEM_STATE_INPUT]
+    parts = []
+    pos = 0
+    for match in _LINK.finditer(text):
+        parts += _plain_parts(text[pos : match.start()])
+        href = _web_link(next((g for g in match.groups()[:3] if g is not None), ""))
+        label = " ".join(html.unescape(_TAG.sub("", match.group(4))).split())
+        if href:
+            parts.append({"text": label or href, "href": href})
+        elif label:
+            parts.append({"text": label})
+        pos = match.end()
+    parts += _plain_parts(text[pos:])
+    return _join_parts(parts)
+
+
+def _join_parts(parts):
+    """one space between words, at most FHEM_STATE_MAX characters"""
+    result = []
+    left = FHEM_STATE_MAX
+    for part in parts:
+        words = re.sub(r"\s+", " ", part["text"])
+        if not words or left <= 0:
+            continue
+        if len(words) > left:
+            words = words[: left - 1].rstrip() + "…"
+        left -= len(words)
+        if result and "href" not in part and "href" not in result[-1]:
+            result[-1]["text"] += words
+        else:
+            result.append({**part, "text": words})
+    if result:
+        result[0]["text"] = result[0]["text"].lstrip()
+        result[-1]["text"] = result[-1]["text"].rstrip()
+    return [p for p in result if p["text"]] or None
+
+
+def apply_fhem_state(item, info):
+    """tiles chosen to show the state like FHEMWEB (attr fhem_state)"""
+    if not item.get("fhem_state"):
+        item["state"].pop("fhem", None)
+        return
+    parts = fhem_state(info.get("STATE"))
+    if parts:
+        item["state"]["fhem"] = parts
+    else:
+        item["state"].pop("fhem", None)
 
 
 # --- colour and white of lights ---
@@ -914,8 +1055,24 @@ def _set_keep_on(item, name, info, keep_on, measure):
         item["keep_on"] = True
 
 
-def build(infos, order=None, keep_on=None, measure=None, device_views=None):
+def _set_christmas(item, name, christmas):
+    """decoration: plugs and lights chosen as Christmas decoration"""
+    if christmas and name in christmas and item["kind"] in SWITCHABLE:
+        item["christmas"] = True
+
+
+def build(
+    infos,
+    order=None,
+    keep_on=None,
+    measure=None,
+    device_views=None,
+    christmas=None,
+    fhem_states=None,
+):
     """rooms and tiles of all devices.
+    christmas: decoration for Christmas, see christmas_header
+    fhem_states: devices whose tiles show the state like FHEMWEB
     order: names of rooms in the wanted order (others follow sorted)
     keep_on: devices 'All off' leaves on, None: found by their names
     measure: plugs which only measure, the tablets never switch them
@@ -936,6 +1093,10 @@ def build(infos, order=None, keep_on=None, measure=None, device_views=None):
         if item is None:
             continue
         _set_keep_on(item, name, info, keep_on, measure)
+        _set_christmas(item, name, christmas)
+        if fhem_states and name in fhem_states:
+            item["fhem_state"] = True
+            apply_fhem_state(item, info)
         tiles[name] = item
         for room in device_rooms:
             rooms.setdefault(room, []).append(item)
@@ -1177,6 +1338,7 @@ def running(tiles):
                     "room": (item["rooms"] or [""])[0],
                     "power": item["state"].get("power"),
                     "keep_on": bool(item.get("keep_on")),
+                    "christmas": bool(item.get("christmas")),
                     "measure": bool(item.get("measure")),
                 }
             )
@@ -1323,6 +1485,8 @@ def clean_pin(value):
 # --- calendars and waste collection ---
 
 CALENDAR_DAYS = 14
+# entries of the calendars sent to the tablets at most
+CALENDAR_ENTRIES = 60
 # a pickup of waste, from the summary of a calendar entry
 _BIN_RE = re.compile(
     r"(rest|bio|papier|wertstoff|plastik|verpackungs?)?(m(ü|ue)ll|tonne|abfall)"
@@ -1374,22 +1538,30 @@ def _day(epoch, now):
     return (then - datetime.datetime.fromtimestamp(now).date()).days
 
 
+def _bin_shown(event, day, allday, now):
+    """pickups of today and tomorrow, of today only until an hour after"""
+    if day > 1:
+        return False
+    return allday or day == 1 or event["start"] > now - 3600
+
+
 def calendar(events, now):
-    """what the tablets show of the calendars: the entries of today and
-    tomorrow and the pickups of waste of today and tomorrow"""
+    """what the tablets show of the calendars: the entries of the next
+    CALENDAR_DAYS days (each tablet chooses how many of them it shows) and
+    the pickups of waste of today and tomorrow"""
     bin_cals = bin_calendars(events)
     entries, bins = [], []
     for event in events:
         if event["end"] <= now:
             continue
         day = max(0, _day(event["start"], now))
-        if day > 1:
+        if day >= CALENDAR_DAYS:
             continue
         allday = event["end"] - event["start"] >= 86400 and (
             datetime.datetime.fromtimestamp(event["start"]).strftime("%H:%M") == "00:00"
         )
         if event["cal"] in bin_cals or is_bin(event["summary"]):
-            if allday or day == 1 or event["start"] > now - 3600:
+            if _bin_shown(event, day, allday, now):
                 bins.append({"what": event["summary"], "day": day})
             continue
         entries.append(
@@ -1407,7 +1579,7 @@ def calendar(events, now):
                 "now": event["start"] <= now,
             }
         )
-    return {"entries": entries[:12], "bins": bins}
+    return {"entries": entries[:CALENDAR_ENTRIES], "bins": bins}
 
 
 def bin_devices(infos):
@@ -1509,6 +1681,9 @@ def command(item, info, action, value=None):
         return _fan_toggle(item, info, action)
     if item["kind"] in LIGHTS and action in ("rgb", "ct"):
         return color_command(info, action, value)
+    if item["kind"] == "blind" and action == "slats":
+        slats = slat_set(info)
+        return [f"{slats} {_clamp(value, 0, 100)}"] if slats else []
     return _state_command(item, info, action, value)
 
 
@@ -1580,6 +1755,54 @@ def all_off(tiles, room=None):
         and not t.get("keep_on")
         and (room is None or room in t["rooms"])
     ]
+
+
+# --- Christmas: decoration which is on on purpose ---
+
+# words in names which hint at decoration: only offered as a suggestion
+CHRISTMAS_HINTS = (
+    "weihnacht",
+    "christbaum",
+    "tannenbaum",
+    "adventskranz",
+    "lichterkette",
+    "krippe",
+    "xmas",
+    "christmas",
+    "fairy",
+)
+CHRISTMAS_MODES = ("auto", "on", "off")
+
+
+def christmas_hint(info):
+    text = f"{info.get('NAME', '')} {info.get('alias', '')}".lower()
+    return any(h in text for h in CHRISTMAS_HINTS)
+
+
+def first_advent(year):
+    """the first Sunday of Advent: four Sundays before Christmas"""
+    eve = datetime.date(year, 12, 24)
+    fourth = eve - datetime.timedelta(days=(eve.weekday() + 1) % 7)
+    return fourth - datetime.timedelta(days=21)
+
+
+def christmas_season(day, mode="auto"):
+    """from the first Sunday of Advent to Epiphany (6 January)"""
+    if mode in ("on", "off"):
+        return mode == "on"
+    return day >= first_advent(day.year) or (day.month == 1 and day.day <= 6)
+
+
+def christmas_header(day, mode, tiles):
+    """what the tablets need: in season, days until Christmas Eve, devices"""
+    ids = sorted(i for i, t in tiles.items() if t.get("christmas"))
+    eve = datetime.date(day.year, 12, 24)
+    return {
+        "season": christmas_season(day, mode),
+        "mode": mode if mode in CHRISTMAS_MODES else "auto",
+        "days": (eve - day).days if day <= eve else None,
+        "ids": ids,
+    }
 
 
 # --- good night and leaving home ---

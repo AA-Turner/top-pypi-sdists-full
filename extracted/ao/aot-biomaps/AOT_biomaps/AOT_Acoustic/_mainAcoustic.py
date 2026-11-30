@@ -14,6 +14,7 @@ host memory asynchronously.
 from __future__ import annotations
 
 import copy
+import gc
 import logging
 import math
 import os
@@ -22,6 +23,8 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+import queue 
+import threading
 from abc import ABC, abstractmethod
 
 import h5py
@@ -34,6 +37,9 @@ from AOT_biomaps.Config import config
 from AOT_biomaps.AOT_Acoustic.AcousticEnums import Dim, FormatSave, TypeSim, WaveType
 from AOT_biomaps.AOT_Acoustic.AcousticTools import (
     get_gpu_memory_info,
+    gpu_mem_checkpoint,
+    resample_host_history_gpu,
+    calculate_hilbert_memmap_gpu,
     _resample_axis,
     allocate_pinned_staging_buffers,
     calculate_envelope,
@@ -217,7 +223,6 @@ class AcousticField(ABC):
         accumulate_max_bytes=None,
         host_staging_fraction=1.0 / 16.0,
         host_output_path=None,
-        validate_iq=False,
         simulation_mode=None,
     ):
         """Generate the acoustic field for the selected simulation type.
@@ -239,8 +244,6 @@ class AcousticField(ABC):
             Fraction of currently available host RAM offered to the two pinned transfer buffers. Their actual size is computed dynamically.
         host_output_path : str or None
             Optional .npy path for streamed output. When omitted, host RAM is used for the assembled result.
-        validate_iq : bool
-            Store one central-voxel pressure trace and compare the I/Q envelope against a Hilbert reference after the simulation. Disabled by default to avoid diagnostic allocations.
         """
         if isGPU is None:
             isGPU = config.get_process() == "gpu"
@@ -278,7 +281,6 @@ class AcousticField(ABC):
                 vram_fraction=vram_fraction,
                 host_staging_fraction=host_staging_fraction,
                 host_output_path=host_output_path,
-                validate_iq=validate_iq,
                 simulation_mode=simulation_mode,
             )
         elif simulation_type == TypeSim.HYDRO.value:
@@ -532,6 +534,35 @@ class AcousticField(ABC):
             print(f"[AOT-biomaps] Error in _generate_burst_signal method: {e}")
             raise
 
+    def _get_simulation_grid_config(self):
+        """Return the physical simulation-grid dimensions and sampling."""
+
+        return {
+            "Nx": int(self.medium.Nx_reshaped),
+            "Nz": int(self.medium.Nz_reshaped),
+            "dx": float(self.medium.dx_reshaped),
+            "dz": float(self.medium.dz_reshaped),
+            "dt": float(self.medium.kgrid.dt),
+        }
+
+    def _get_pml_config(self):
+        """Return normalized 2D PML parameters."""
+
+        medium_params = self.params.acoustic["medium"]
+        pml_size = medium_params.get("pml_size", 0)     
+        pml_size = (int(pml_size),) * 2 if np.isscalar(pml_size) else tuple(int(v) for v in pml_size)
+
+        if len(pml_size) != 2:
+            raise ValueError("pml_size must contain two values.")
+
+        pml_alpha = medium_params.get("pml_alpha", 2.0)
+        pml_alpha = (float(pml_alpha),) * 2 if np.isscalar(pml_alpha) else tuple(float(v) for v in pml_alpha)
+
+        if len(pml_alpha) != 2:
+            raise ValueError("pml_alpha must contain two values.")
+
+        return pml_size, pml_alpha
+
     def _generate_acoustic_field_KWAVE_2D(
         self,
         burst=None,
@@ -614,7 +645,10 @@ class AcousticField(ABC):
             keep_on_gpu=keep_on_gpu,
             free_vram=free_vram,
             host_output_path=host_output_path,
-            backend=backend,     
+            backend=backend,
+            vram_fraction=vram_fraction,
+            host_staging_fraction=host_staging_fraction,
+            accumulate_max_bytes=accumulate_max_bytes,
         )
 
     def _stream_acoustic_field_KWAVE_2D(
@@ -632,7 +666,7 @@ class AcousticField(ABC):
         vram_fraction=0.95,
         host_staging_fraction=1.0 / 16.0,
         host_output_path=None,
-        validate_iq=False,
+
     ):
         """Run k-Wave and fused I/Q demodulation with GPU-side spatial resampling.
 
@@ -650,15 +684,11 @@ class AcousticField(ABC):
             show_log: Whether to print log messages.
             keep_on_gpu: Whether to keep the final result on the GPU if it fits in VRAM.
             free_vram: Whether to free VRAM after the simulation.
-            target_dt: Target temporal sampling interval (seconds).
-            target_dx: Target spatial sampling interval in x (meters).
-            target_dz: Target spatial sampling interval in z (meters).
             envelope_lpf_hz: Low-pass filter cutoff frequency for envelope extraction (Hz).
             accumulate_max_bytes: Optional maximum bytes for output accumulation.
             vram_fraction: Fraction of available VRAM to use for output buffers.
             host_staging_fraction: Fraction of available host RAM for pinned staging buffers.
             host_output_path: Optional path to save streamed output on host.
-            validate_iq: Whether to validate I/Q envelope against a reference.
         """
 
         # ------------------------------------------------------------------
@@ -677,50 +707,27 @@ class AcousticField(ABC):
         if not (0.0 < float(host_staging_fraction) <= 1.0):
             raise ValueError("host_staging_fraction must be in (0, 1].")
 
-        Nx = int(self.medium.Nx_reshaped)
-        Nz = int(self.medium.Nz_reshaped)
+        medium_copy = copy.deepcopy(self.medium)
+        grid = self._get_simulation_grid_config()
+        Nx, Nz = grid["Nx"], grid["Nz"]
         n_voxels = Nx * Nz
         frame_bytes = n_voxels * np.dtype(np.float32).itemsize
-        medium_copy = copy.deepcopy(self.medium)
-        dt = float(medium_copy.kgrid.dt)
-        dx = float(self.medium.dx_reshaped)
-        dz = float(getattr(self.medium, "dz_reshaped", dx))
+        dx_sim, dz_sim, dt_sim = grid["dx"], grid["dz"], grid["dt"]
+        dx_out, dz_out, dt_out = self.params.general["dx"], self.params.general["dz"], 1.0/self.params.general["ft"]
+        pml_size, pml_alpha = self._get_pml_config() # PML configuration
+
         f_us = float(self.params.acoustic["f_US"])
-
-        target_dt = dt if target_dt is None else float(target_dt)
-        target_dx = dx if target_dx is None else float(target_dx)
-        target_dz = dz if target_dz is None else float(target_dz)
-
-        if min(target_dt, target_dx, target_dz) <= 0.0:
-            raise ValueError("Target sample spacings must be positive.")
-
-        decimation = max(1, int(target_dt / dt))
-
-        output_dt = decimation * dt
-        output_fs = 1.0 / output_dt
 
         if envelope_lpf_hz is None:
             envelope_lpf_hz = 0.25 * f_us
 
         envelope_lpf_hz = float(envelope_lpf_hz)
 
-        if not (0.0 < envelope_lpf_hz < output_fs / 2.0):
-            raise ValueError("envelope_lpf_hz must lie between zero and the output Nyquist frequency.")
 
         # Two cascaded first-order low-pass stages approximate a second-order baseband filter.
         pole_corner = envelope_lpf_hz / math.sqrt(math.sqrt(2.0) - 1.0)
-        alpha = 1.0 - math.exp(-2.0 * math.pi * pole_corner * dt)
-        group_delay = 2.0 * (1.0 - alpha) / alpha * dt
-        pml_value = self.params.acoustic["medium"].get("pml_size", 0)
-
-        if isinstance(pml_value, (int, np.integer)):
-            pml_size = (int(pml_value), int(pml_value))
-        else:
-            if len(pml_value) != 2:
-                raise ValueError("pml_size must be an integer or a two-element sequence.")
-            pml_size = (int(pml_value[0]), int(pml_value[1]))
-
-        pml_alpha = float(self.params.acoustic["medium"].get("pml_alpha", 2.0))
+        alpha = 1.0 - math.exp(-2.0 * math.pi * pole_corner * dt_sim)
+        group_delay = 2.0 * (1.0 - alpha) / alpha * dt_sim
 
         # ------------------------------------------------------------------
         # 2. k-Wave source, sensor and simulation setup
@@ -731,11 +738,15 @@ class AcousticField(ABC):
         sensor = kSensor()
         sensor.mask = np.ones((Nx, Nz), dtype=bool)
         sensor.record = ["p_final"] # Do not request the pressure time series from Simulation. p_final is a valid non-empty record request, preventing the default ("p", "p_final") behavior when record is empty.
+
+        # ------------------------------------------------------------------
+        # 3. Validate and expand the simulation grid with external PML
+        # ------------------------------------------------------------------
         validate_simulation(medium_copy.kgrid, medium_copy.kmedium, source, sensor, pml_size=list(pml_size))
         kgrid_sim, medium_sim, source_sim, sensor_sim = _expand_for_pml_outside(medium_copy.kgrid, medium_copy.kmedium, source, sensor, list(pml_size))
-        kernel = get_iq_envelope_kernel()
-
-        debug_enabled = bool(validate_iq)
+        sensor_sim.mask = None
+        kernel = (get_iq_envelope_kernel() if generation_type != "field" else None)
+        
         gpu_output = None
         cpu_output = None
         pinned_owners = []
@@ -752,19 +763,19 @@ class AcousticField(ABC):
         # ------------------------------------------------------------------
         with cp.cuda.Device(int(GPUdevice)):
             compute_stream = cp.cuda.get_current_stream()
-            sim = Simulation(kgrid_sim, medium_sim, source_sim, sensor_sim, device="gpu", use_sg=False, use_kspace=True, smooth_p0=False, pml_size=pml_size, pml_alpha=(pml_alpha, pml_alpha), quiet=not show_log, dtype=np.float32)
+            sim = Simulation(kgrid_sim, medium_sim, source_sim, sensor_sim, device="gpu", use_sg=False, use_kspace=True, smooth_p0=True, pml_size=pml_size, pml_alpha=pml_alpha, quiet=not show_log, dtype=np.float32)
             sim.setup()
             Nt = int(sim.Nt)
             _, Nz_padded = sim.grid_shape
-            start_n = decimation * int(math.ceil(group_delay / output_dt))
-            n_output_max = max(0,(Nt - start_n + decimation - 1) // decimation)
+            start_n = 0 if generation_type == "field" else int(math.ceil(group_delay / dt_sim))
+            n_output_max = max(0, Nt - start_n)
             if n_output_max <= 0:
                 raise RuntimeError( "The simulation is too short to produce an envelope frame.")
 
             # ------------------------------------------------------------------
             # 4. Target dimensions
             # ------------------------------------------------------------------
-            predicted_sizes, _ = compute_target_sizes(Nx, Nz, n_output_max, dx, dz, output_dt, target_dt, target_dx, target_dz)
+            predicted_sizes, _ = compute_target_sizes(Nx, Nz, n_output_max, dx_sim, dz_sim, dt_sim, dt_out, dx_out, dz_out)
             target_Nt_pred, target_Nz, target_Nx = map(int, predicted_sizes)
             target_n_voxels = target_Nz * target_Nx
             target_frame_bytes = (target_n_voxels * np.dtype(np.float32).itemsize)
@@ -773,15 +784,10 @@ class AcousticField(ABC):
             # ------------------------------------------------------------------
             # 5. I/Q state allocation
             # ------------------------------------------------------------------
-            iq_states = cp.zeros((4, n_voxels),  dtype=cp.float64)
-            i_state1, i_state2, q_state1, q_state2 = iq_states
-
-            if debug_enabled:
-                debug_pressure_gpu = cp.empty(Nt, dtype=cp.float32)
-                debug_env2_gpu = cp.empty(n_output_max, dtype=cp.float32)
-            else:
-                debug_pressure_gpu = cp.empty(1, dtype=cp.float32)
-                debug_env2_gpu = cp.empty(1, dtype=cp.float32)
+            iq_states = None
+            if generation_type != "field":
+                iq_states = cp.zeros((4, n_voxels), dtype=cp.float64)
+                i_state1, i_state2, q_state1, q_state2 = iq_states
 
             # ------------------------------------------------------------------
             # 6. Dynamic VRAM budget
@@ -791,21 +797,22 @@ class AcousticField(ABC):
             output_bytes = n_output_max * frame_bytes
             streamed = output_bytes > budget_bytes
 
-            # Try a complete native-resolution output allocation first.
+            # Try allocating the complete output first.
             if not streamed:
                 try:
                     gpu_output = cp.empty(n_output_max * n_voxels, dtype=cp.float32)
                 except (cp.cuda.memory.OutOfMemoryError, MemoryError):
+                    gpu_output = None
                     streamed = True
 
             # ------------------------------------------------------------------
-            # 7. Streaming ring allocation
+            # 7. Streaming ring and asynchronous host staging
             # ------------------------------------------------------------------
-            ring_frames = 0
-            chunk_frames = 0
-            n_segments = 0
             if streamed:
-                ring_frames = min(n_output_max, int(budget_bytes // frame_bytes)) # Use as much memory as possible for the native-resolution ring. Reduce its size only after an actual allocation failure.
+                # --------------------------------------------------------------
+                # 7.1 Allocate native-resolution GPU ring
+                # --------------------------------------------------------------
+                ring_frames = min(n_output_max, max(1, int(budget_bytes // frame_bytes)))
                 allocation_error = None
                 while ring_frames >= 1:
                     try:
@@ -815,104 +822,201 @@ class AcousticField(ABC):
                         allocation_error = exc
                         cp.get_default_memory_pool().free_all_blocks()
                         ring_frames //= 2
-
                 else:
-                    raise MemoryError("Insufficient VRAM for a one-frame I/Q output buffer. Reduce the spatial grid or free GPU memory before simulation.") from allocation_error
+                    raise MemoryError("Insufficient VRAM for a one-frame output ring.") from allocation_error
 
-                # The transfer chunk is defined using the RESAMPLED frame size. The ring itself remains in native resolution.
-                requested_chunk_frames = get_transfer_chunk_frames(ring_frames, target_frame_bytes, host_staging_fraction=host_staging_fraction)
-                requested_chunk_frames = max(1, min(ring_frames, int(requested_chunk_frames)))
-
-                # Allocate two pinned buffers at the final spatial resolution.
-                pinned_owners, host_staging, chunk_frames = (allocate_pinned_staging_buffers(frame_shape=(target_Nz, target_Nx), requested_frames=requested_chunk_frames, n_buffers=2, dtype=np.float32))
+                # --------------------------------------------------------------
+                # 7.2 Pinned staging buffers
+                # --------------------------------------------------------------
+                n_host_buffers = 4
+                target_ring_segments = 32
+                requested_chunk_frames = get_transfer_chunk_frames(ring_frames, target_frame_bytes, host_staging_fraction=host_staging_fraction, n_buffers=n_host_buffers, target_segments=target_ring_segments)
+                pinned_owners, host_staging, chunk_frames = (allocate_pinned_staging_buffers(frame_shape=(target_Nz, target_Nx), requested_frames=requested_chunk_frames, n_buffers=n_host_buffers, dtype=np.float32))
                 chunk_frames = max(1, min(ring_frames, int(chunk_frames)))
-                n_segments = max(1, ring_frames // chunk_frames) # Round the ring down to a whole number of segments.
+                n_segments = max(1, ring_frames // chunk_frames)
                 ring_frames = n_segments * chunk_frames
-                if ring_frames * n_voxels != gpu_output.size:
-                    gpu_output = gpu_output[:ring_frames * n_voxels]
-     
+                gpu_output = gpu_output[:ring_frames * n_voxels]
+                # --------------------------------------------------------------
+                # 7.3 Host output
+                # --------------------------------------------------------------
                 if host_output_path is None:
-                    cpu_output = np.empty((n_output_max, target_Nz, target_Nx), dtype=np.float32) # Host output contains already spatially resampled frames.
+                    cpu_output = np.empty((n_output_max, target_Nz, target_Nx), dtype=np.float32)
                 else:
                     host_directory = os.path.dirname(os.path.abspath(host_output_path))
                     os.makedirs(host_directory, exist_ok=True)
-                    cpu_output = np.lib.format.open_memmap(host_output_path, mode="w+", dtype=np.float32, shape=(n_output_max, target_Nz, target_Nx))
+                    cpu_output = np.lib.format.open_memmap(host_output_path, mode="w+",  dtype=np.float32, shape=(n_output_max, target_Nz, target_Nx))
 
-                # Dedicated streams:
-                # - compute_stream: k-Wave and I/Q kernel
-                # - resample_stream: spatial interpolation
-                # - copy_stream: asynchronous D2H
+                # --------------------------------------------------------------
+                # 7.4 CUDA streams and events
+                # --------------------------------------------------------------
                 copy_stream = cp.cuda.Stream(non_blocking=True)
                 if spatial_resampling:
                     resample_stream = cp.cuda.Stream(non_blocking=True)
 
                 ready_events = [cp.cuda.Event(disable_timing=True) for _ in range(n_segments)]
                 segment_done_events = [cp.cuda.Event(disable_timing=True) for _ in range(n_segments)]
-                host_done_events = [cp.cuda.Event(disable_timing=True) for _ in range(2)]
-                pending_host_copies = [None, None]
-                resampled_gpu_chunks = [None, None] # Keep resampled GPU chunks alive until their D2H transfers finish.
-                next_host_slot = 0
+                host_done_events = [cp.cuda.Event(disable_timing=True) for _ in range(n_host_buffers)]
+
+                # --------------------------------------------------------------
+                # 7.5 Host writer
+                # --------------------------------------------------------------
+
+                free_host_slots = queue.Queue(maxsize=n_host_buffers)
+                for slot in range(n_host_buffers):
+                    free_host_slots.put(slot)
+
+                writer_queue = queue.Queue(maxsize=n_host_buffers)
+                writer_errors = []
+
+                def host_writer_worker():
+
+                    with cp.cuda.Device(int(GPUdevice)):
+
+                        while True:
+
+                            job = writer_queue.get()
+
+                            if job is None:
+                                writer_queue.task_done()
+                                break
+
+                            slot, global_start, frame_count, keepalive = job
+
+                            try:
+                                host_done_events[slot].synchronize()
+
+                                np.copyto(
+                                    cpu_output[
+                                        global_start:global_start + frame_count
+                                    ],
+                                    host_staging[slot][:frame_count],
+                                )
+
+                            except Exception as exc:
+                                writer_errors.append(exc)
+
+                            finally:
+                                keepalive = None
+                                job = None
+
+                                free_host_slots.put(slot)
+                                writer_queue.task_done()
+
+                writer_thread = threading.Thread(
+                    target=host_writer_worker,
+                    name="AOT-kWave-host-writer",
+                    daemon=True,
+                )
+
+                writer_thread.start()
+
                 last_scheduled_end = 0
 
-                if keep_on_gpu and show_log:
-                    print("[AOT-biomaps] The native output exceeds the VRAM ring; the spatially resampled output will initially be assembled in host memory.")
-                if ring_frames < 2 and show_log:
-                    print("[AOT-biomaps] Only one frame fits in the output ring; asynchronous transfer overlap will be limited.")
-
                 if show_log:
-                    print(f"[AOT-biomaps] Asynchronous output: {ring_frames} native VRAM frames ({ring_frames * frame_bytes / 2**30:.2f} GiB), {n_segments} segment(s) x {chunk_frames} frames; spatial output frame={target_Nz} x {target_Nx}; CUDA free={memory_info['free_bytes'] / 2**30:.2f} GiB, CuPy reusable={memory_info['pool_free_bytes'] / 2**30:.2f} GiB.")
+                    print(
+                        f"[AOT-biomaps] Asynchronous output: "
+                        f"{ring_frames} native frames, "
+                        f"{n_segments} segments x {chunk_frames} frames, "
+                        f"{n_host_buffers} pinned buffers, "
+                        f"{chunk_frames * target_frame_bytes / 2**20:.1f} MiB per buffer."
+                    )
 
                 # --------------------------------------------------------------
-                # 7a. Host staging management
+                # 7.6 Segment scheduling
                 # --------------------------------------------------------------
-                def drain_host_slot(host_slot):
-                    """Wait for a pinned transfer and commit it to the host output."""
-                    pending = pending_host_copies[host_slot]
-                    if pending is None:
-                        return
-                    global_start, frame_count = pending
-                    host_done_events[host_slot].synchronize()
-                    np.copyto(cpu_output[global_start:global_start + frame_count], host_staging[host_slot][:frame_count])
-                    pending_host_copies[host_slot] = None
-                    resampled_gpu_chunks[host_slot] = None
 
-                # --------------------------------------------------------------
-                # 7b. Schedule one completed ring segment
-                # --------------------------------------------------------------
                 def schedule_segment(segment_id, global_start, frame_count):
-                    """Resample spatially on GPU, then schedule the D2H transfer."""
 
-                    nonlocal next_host_slot
                     nonlocal last_scheduled_end
-                    host_slot = next_host_slot
-                    drain_host_slot(host_slot) # The pinned buffer cannot be reused until its previous D2H transfer and host-side commit have both completed.                    
-                    ready_events[segment_id].record(compute_stream) # Mark the native ring segment as ready after all previous compute-stream operations have been submitted.
-                    device_start = (segment_id * chunk_frames * n_voxels)
-                    device_stop = (device_start + frame_count * n_voxels)
-                    device_chunk = gpu_output[device_start:device_stop].reshape(frame_count, Nz, Nx)
-                    
-                    if spatial_resampling:
-                        resample_stream.wait_event(ready_events[segment_id]) # Wait for the native segment before processing it.
-                        with resample_stream:
-                            processed_chunk = _resample_axis(device_chunk, target_Nz, axis=1, xp=cp)
-                            processed_chunk = _resample_axis(processed_chunk, target_Nx, axis=2, xp=cp)
-                            processed_chunk = cp.ascontiguousarray(processed_chunk) # Ensure an independent contiguous buffer. This is important because integer decimation can otherwise return a view into the native ring.
 
-                        resampled_gpu_chunks[host_slot] = processed_chunk # Keep the processed data alive until D2H completes.
-                        segment_done_events[segment_id].record(resample_stream) # The native ring can be reused as soon as spatial resampling has finished reading the segment.
-                        copy_stream.wait_event(segment_done_events[segment_id]) # D2H waits for the spatially processed data.
-                        processed_chunk.get(out=host_staging[host_slot][:frame_count], stream=copy_stream, blocking=False)
+                    if writer_errors:
+                        raise RuntimeError(
+                            "Asynchronous host writer failed."
+                        ) from writer_errors[0]
+
+                    host_slot = free_host_slots.get()
+
+                    if writer_errors:
+                        free_host_slots.put(host_slot)
+                        raise RuntimeError(
+                            "Asynchronous host writer failed."
+                        ) from writer_errors[0]
+
+                    ready_events[segment_id].record(compute_stream)
+
+                    device_start = segment_id * chunk_frames * n_voxels
+                    device_stop = device_start + frame_count * n_voxels
+
+                    device_chunk = gpu_output[
+                        device_start:device_stop
+                    ].reshape(frame_count, Nz, Nx)
+
+                    keepalive = None
+
+                    if spatial_resampling:
+
+                        resample_stream.wait_event(
+                            ready_events[segment_id]
+                        )
+
+                        with resample_stream:
+
+                            processed_chunk = _resample_axis(
+                                device_chunk,
+                                target_Nz,
+                                axis=1,
+                                xp=cp,
+                            )
+
+                            processed_chunk = _resample_axis(
+                                processed_chunk,
+                                target_Nx,
+                                axis=2,
+                                xp=cp,
+                            )
+
+                            processed_chunk = cp.ascontiguousarray(
+                                processed_chunk
+                            )
+
+                        keepalive = processed_chunk
+
+                        segment_done_events[segment_id].record(
+                            resample_stream
+                        )
+
+                        copy_stream.wait_event(
+                            segment_done_events[segment_id]
+                        )
+
+                        processed_chunk.get(
+                            out=host_staging[host_slot][:frame_count],
+                            stream=copy_stream,
+                            blocking=False,
+                        )
+
                     else:
-                        copy_stream.wait_event(ready_events[segment_id]) # No spatial processing is required. Copy the native segment directly to pinned memory.
-                        device_chunk.get(out=host_staging[host_slot][:frame_count], stream=copy_stream, blocking=False)
-                        segment_done_events[segment_id].record(copy_stream) # In this case, the native ring must not be overwritten until the D2H transfer has finished.
+
+                        copy_stream.wait_event(
+                            ready_events[segment_id]
+                        )
+
+                        device_chunk.get(
+                            out=host_staging[host_slot][:frame_count],
+                            stream=copy_stream,
+                            blocking=False,
+                        )
+
+                        segment_done_events[segment_id].record(
+                            copy_stream
+                        )
 
                     host_done_events[host_slot].record(copy_stream)
-                    pending_host_copies[host_slot] = (global_start, frame_count)
+                    writer_queue.put((host_slot, global_start, frame_count, keepalive))
                     last_scheduled_end = global_start + frame_count
-                    next_host_slot = (next_host_slot + 1) % 2
+
             else:
-                gpu_output = gpu_output.reshape(n_output_max, Nz, Nx) # Complete native output remains resident in VRAM.
+                gpu_output = gpu_output.reshape(n_output_max, Nz, Nx) # Complete output fits in VRAM.
 
             # ------------------------------------------------------------------
             # 8. I/Q simulation loop
@@ -926,7 +1030,7 @@ class AcousticField(ABC):
             try:
                 from tqdm.auto import tqdm
                 if show_log:
-                    iterator = tqdm(iterator, desc=f"Streaming k-Wave [{self.get_name_field()}]", unit="step")
+                    iterator = tqdm(iterator, desc=f"[AOT_biomaps] k-Wave stream[{self.get_name_field()}]", unit="step")
             except ImportError:
                 pass
 
@@ -935,8 +1039,8 @@ class AcousticField(ABC):
                 for _ in iterator:
                     time_index = int(sim.t)
                     sim.step()
-                    phase = math.remainder(2.0 * math.pi * f_us * (time_index * dt), 2.0 * math.pi)
-                    emit = (time_index >= start_n and time_index % decimation == 0 and n_rows < n_output_max)
+                    phase = math.remainder(2.0 * math.pi * f_us * (time_index * dt_sim), 2.0 * math.pi)
+                    emit = (time_index >= start_n) and (n_rows < n_output_max)
                     if streamed:
                         chunk_id = (n_rows // chunk_frames if emit else 0)
                         frame_in_chunk = (n_rows % chunk_frames if emit else 0)
@@ -947,14 +1051,19 @@ class AcousticField(ABC):
                     else:
                         output_slot = n_rows if emit else 0
 
-                    if sim.p.dtype == cp.float32:
-                        p_is_double = 0
-                    elif sim.p.dtype == cp.float64:
-                        p_is_double = 1
+                    if generation_type == "field":
+                        frame = sim.p[pml_size[0]:pml_size[0] + Nx, pml_size[1]:pml_size[1] + Nz].T # Extract the physical domain, excluding external PML.
+                        destination = gpu_output[output_slot * n_voxels:(output_slot + 1) * n_voxels].reshape(Nz, Nx) if streamed else gpu_output[output_slot]
+                        cp.copyto(destination, frame)
                     else:
-                        raise TypeError(f"Unsupported k-Wave pressure dtype: {sim.p.dtype}")
-                    kernel((blocks,), (threads,), (sim.p, np.int32(p_is_double), np.int32(Nx), np.int32(Nz_padded), np.int32(pml_size[0]), np.int32(pml_size[1]), i_state1, i_state2, q_state1, q_state2, gpu_output, debug_pressure_gpu, debug_env2_gpu, np.int32(debug_index), np.int32(time_index), np.int64(output_slot), np.int32(n_rows), np.int32(n_voxels), np.float64(math.cos(phase)), np.float64(math.sin(phase)), np.float64(alpha), np.int32(1 if emit else 0), np.int32(1 if debug_enabled else 0), np.int32(output_sqrt)), stream=compute_stream)
-
+                        phase = math.remainder(2.0 * math.pi * f_us * (time_index * dt_sim), 2.0 * math.pi)
+                        if sim.p.dtype == cp.float32:
+                            p_is_double = 0
+                        elif sim.p.dtype == cp.float64:
+                            p_is_double = 1
+                        else:
+                            raise TypeError(f"Unsupported k-Wave pressure dtype: {sim.p.dtype}")
+                        kernel((blocks,), (threads,), (sim.p, np.int32(p_is_double), np.int32(Nx), np.int32(Nz_padded), np.int32(pml_size[0]), np.int32(pml_size[1]), i_state1, i_state2, q_state1, q_state2, gpu_output, np.int64(output_slot), np.int32(n_voxels), np.float64(math.cos(phase)), np.float64(math.sin(phase)), np.float64(alpha), np.int32(1 if emit else 0), np.int32(output_sqrt)), stream=compute_stream)
                     if not emit:
                         continue
 
@@ -988,11 +1097,22 @@ class AcousticField(ABC):
             # 10. Collect streamed or complete GPU output
             # ------------------------------------------------------------------
             if streamed:
+                compute_stream.synchronize()
                 if resample_stream is not None:
                     resample_stream.synchronize()
-                drain_host_slot(0)
-                drain_host_slot(1)
                 copy_stream.synchronize()
+                writer_queue.join() # Wait for all CPU commits.
+                writer_queue.put(None) # Stop writer thread.
+                writer_queue.join()
+                writer_thread.join()
+                del schedule_segment
+                del host_writer_worker
+                del writer_thread
+
+                del writer_queue
+                del free_host_slots
+                if writer_errors:
+                    raise RuntimeError("Asynchronous host writer failed.") from writer_errors[0]
                 if hasattr(cpu_output, "flush"):
                     cpu_output.flush()
                 raw_output = cpu_output[:n_rows]
@@ -1082,31 +1202,60 @@ class AcousticField(ABC):
             # ------------------------------------------------------------------
             # 11. Actual output dimensions and metadata
             # ------------------------------------------------------------------
-            sizes, steps = compute_target_sizes(Nx, Nz, n_rows, dx, dz, output_dt, target_dt, target_dx, target_dz)
+            sizes, steps = compute_target_sizes(Nx, Nz, n_rows, dx_sim, dz_sim, dt_sim, dt_out, dx_out, dz_out)
             if int(sizes[1]) != target_Nz or int(sizes[2]) != target_Nx: # The spatial target dimensions must remain independent of the actual number of emitted temporal frames.
                 raise RuntimeError("Spatial target dimensions changed between the predicted and actual output sizes.")
 
             self.last_decimation = (dict(zip(("Nt", "Nz", "Nx"), sizes)) | dict(zip(("dt", "dz", "dx"), steps)))
-            self.last_decimation["t0"] = (start_n * dt - group_delay)
+            self.last_decimation["t0"] = (0.0 if generation_type == "field" else start_n * dt_sim - group_delay)
             if show_log:
-                print(f"[AOT-biomaps] Streaming output: {(n_rows, Nz, Nx)} -> {sizes}; dt={output_dt * 1e9:.2f} ns, saved dt={steps[0] * 1e9:.2f} ns, dz={steps[1] * 1e6:.1f} um, dx={steps[2] * 1e6:.1f} um.")
+                print(f"[AOT-biomaps] Streaming output: {(n_rows, Nz, Nx)} -> {sizes}; dt={dt_out * 1e9:.2f} ns, saved dt={steps[0] * 1e9:.2f} ns, dz={steps[1] * 1e6:.1f} um, dx={steps[2] * 1e6:.1f} um.")
 
             # ------------------------------------------------------------------
             # 12. Release simulation and temporary references
             # ------------------------------------------------------------------
-            del sim
-            del iq_states
-            del i_state1, i_state2, q_state1, q_state2
-            del debug_pressure_gpu, debug_env2_gpu
+            # All CUDA operations must have completed.
+            compute_stream.synchronize()
+
             if streamed:
-                # All transfers and resampling operations must have completed before releasing the ring and pinned staging allocations.
-                if copy_stream is not None:
-                    copy_stream.synchronize()
+                copy_stream.synchronize()
                 if resample_stream is not None:
                     resample_stream.synchronize()
-                del gpu_output
-                del host_staging
+
+            # In raw field mode, these views retain GPU allocations.
+            if generation_type == "field":
+                del frame
+                del destination
+
+            # Release k-Wave simulation and its GPU state.
+            del sim
+
+            # Release I/Q states when applicable.
+            if iq_states is not None:
+                del iq_states
+                del i_state1, i_state2, q_state1, q_state2
+
+            # Release k-Wave objects that may retain references.
+            del medium_sim
+            del source_sim
+            del sensor_sim
+            del kgrid_sim
+            del medium_copy
+            del source
+            del sensor
+
+            if streamed:
+                del gpu_output # Release GPU ring.
+                del host_staging # Release pinned host buffers.
                 del pinned_owners
+
+                # Release CUDA events and streams.
+                del ready_events
+                del segment_done_events
+                del host_done_events
+                del copy_stream
+                if resample_stream is not None:
+                    del resample_stream
             elif not output_on_gpu:
                 del gpu_output
 
@@ -1170,29 +1319,26 @@ class AcousticField(ABC):
         show_log=True,
         keep_on_gpu=False,
         free_vram=True,
-        target_dt=None,
-        target_dx=None,
-        target_dz=None,
         backend="python",
-        profile=False,
-        precimate_time=False, 
-        host_output_path=None,    
+        host_output_path=None,
+        vram_fraction=0.80,
+        host_staging_fraction=1.0 / 16.0,
+        accumulate_max_bytes=None,
+        target_ring_segments=32,
+        n_host_buffers=4,
     ):
-        """Run k-Wave batch simulation using Simulation.setup() and Simulation.step().
+        """Batch k-Wave acquisition with optional asynchronous ring-to-memmap I/O.
 
-        The complete pressure history is stored on the selected device directly
-        in the pipeline layout (Nt, Nz, Nx): each frame is transposed at write
-        time, so no full-size layout conversion is needed afterwards. Sensor
-        time-series recording is disabled to avoid allocating a second copy of
-        the pressure history.
+        Small histories are retained on the GPU. Histories larger than the GPU
+        output budget are acquired into a circular GPU ring, transferred in
+        segments to pinned host buffers, and committed by a dedicated writer
+        thread. Hilbert and band-limited resampling remain GPU operations; for a
+        host-resident history they are performed on spatial/orthogonal tiles.
+
+        Array layout throughout the reconstruction pipeline is (Nt, Nz, Nx).
         """
-
-        import time
         from contextlib import nullcontext
 
-        # ------------------------------------------------------------------
-        # 1. Configuration
-        # ------------------------------------------------------------------
         if Simulation is None or validate_simulation is None:
             raise RuntimeError("The installed k-Wave package does not expose the Simulation API.")
         if _expand_for_pml_outside is None:
@@ -1200,205 +1346,408 @@ class AcousticField(ABC):
         if generation_type not in ("envelope_squared", "envelope", "field"):
             raise ValueError(f"Unsupported generation_type: {generation_type!r}.")
         if backend not in (None, "python"):
-            raise ValueError("The Simulation.setup()/step() batch implementation uses the Python Simulation backend. backend must be 'python'.")
+            raise ValueError("The Simulation.setup()/step() batch implementation requires backend='python'.")
+        if not (0.0 < float(vram_fraction) <= 1.0):
+            raise ValueError("vram_fraction must be in (0, 1].")
+        if not (0.0 < float(host_staging_fraction) <= 1.0):
+            raise ValueError("host_staging_fraction must be in (0, 1].")
+        if int(target_ring_segments) <= 0 or int(n_host_buffers) <= 0:
+            raise ValueError("target_ring_segments and n_host_buffers must be positive.")
 
         if GPUdevice is None:
             GPUdevice = config.select_best_gpu()
+        if isGPU is None:
+            isGPU = config.get_process() == "gpu"
         if isGPU and not CUPY_AVAILABLE:
             isGPU = False
         if isGPU:
             GPUdevice = int(GPUdevice)
 
-        xp = cp if isGPU else np
-        device_context = (cp.cuda.Device(GPUdevice) if isGPU else nullcontext())
-        profile_times = {}
-        total_start = time.perf_counter() if profile else None
-
-        def synchronize():
-            if isGPU:
-                cp.cuda.get_current_stream().synchronize()
-
-        # ------------------------------------------------------------------
-        # 2. Original grid and sampling parameters
-        # ------------------------------------------------------------------
-        Nx = int(self.medium.Nx_reshaped)
-        Nz = int(self.medium.Nz_reshaped)
-        dx = float(self.medium.dx_reshaped)
-        dz = float(getattr(self.medium, "dz_reshaped", dx))
         medium_copy = copy.deepcopy(self.medium)
-        dt = float(medium_copy.kgrid.dt)
+        grid = self._get_simulation_grid_config()
+        Nx, Nz = int(grid["Nx"]), int(grid["Nz"])
+        dx_sim, dz_sim, dt_sim = float(grid["dx"]), float(grid["dz"]), float(grid["dt"])
+        dx_out = float(self.params.general["dx"])
+        dz_out = float(self.params.general["dz"])
+        dt_out = 1.0 / float(self.params.general["ft"])
+        pml_size, pml_alpha = self._get_pml_config()
 
-        target_dt = dt if target_dt is None else float(target_dt)
-        target_dx = dx if target_dx is None else float(target_dx)
-        target_dz = dz if target_dz is None else float(target_dz)
-
-        if min(dt, dx, dz, target_dt, target_dx, target_dz) <= 0:
-            raise ValueError("All spatial and temporal sampling intervals must be positive.")
-
-        # ------------------------------------------------------------------
-        # 3. PML configuration
-        # ------------------------------------------------------------------
-        pml_value = self.params.acoustic["medium"].get("pml_size", 0)
-
-        if isinstance(pml_value, (int, np.integer)):
-            pml_size = (int(pml_value), int(pml_value))
-        else:
-            if len(pml_value) != 2:
-                raise ValueError("pml_size must be an integer or a two-element sequence.")
-            pml_size = (int(pml_value[0]), int(pml_value[1]))
-
-        pml_alpha = float(self.params.acoustic["medium"].get("pml_alpha", 2.0))
-
-        # ------------------------------------------------------------------
-        # 4. Source and sensor
-        # ------------------------------------------------------------------
         source = kSource()
         source.p_mask = np.zeros((Nx, Nz), dtype=bool)
         source = self._set_up_source(source, dead_piezo=dead_piezo, burst=burst)
+
         sensor = kSensor()
         sensor.mask = np.ones((Nx, Nz), dtype=bool)
-        sensor.record = ["p_final"] # Do not request the pressure time series from Simulation. p_final is a valid non-empty record request, preventing the default ("p", "p_final") behavior when record is empty.
+        sensor.record = ["p_final"]
 
-        # ------------------------------------------------------------------
-        # 5. Validate and expand the simulation grid with external PML
-        # ------------------------------------------------------------------
         validate_simulation(medium_copy.kgrid, medium_copy.kmedium, source, sensor, pml_size=list(pml_size))
         kgrid_sim, medium_sim, source_sim, sensor_sim = _expand_for_pml_outside(medium_copy.kgrid, medium_copy.kmedium, source, sensor, list(pml_size))
-        sensor_sim.mask = None # The sensor is not used for recording. Setting its mask to None avoids constructing a large GPU sensor-index array during Simulation.setup().
+        sensor_sim.mask = None # The pressure history is read directly from sim.p, not from sensor data.
 
-        # ------------------------------------------------------------------
-        # 6. Simulation setup and batch pressure acquisition
-        # ------------------------------------------------------------------
-        grid_field = None
+        x_slice = slice(pml_size[0], pml_size[0] + Nx)
+        z_slice = slice(pml_size[1], pml_size[1] + Nz)
+        frame_bytes = Nx * Nz * np.dtype(np.float32).itemsize
+
+        # A temporary directory holds the raw pressure history when no persistent host_output_path was requested, plus intermediate resampling memmaps.
+        temp_parent = None
+        if host_output_path is not None:
+            temp_parent = os.path.dirname(os.path.abspath(host_output_path))
+            os.makedirs(temp_parent, exist_ok=True)
+        temp_dir_obj = tempfile.TemporaryDirectory(prefix="aot_kwave_batch_", dir=temp_parent)
+        work_directory = temp_dir_obj.name
+
         sim = None
+        grid_field = None
+        gpu_output = None
+        cpu_output = None
+        host_staging = []
+        pinned_owners = []
+        copy_stream = None
+        writer_thread = None
+        writer_queue = None
+        output_on_gpu = False
+        streamed_to_host = False
+        full_history_on_gpu = False
+        output = None
 
-        with device_context:
-            compute_stream = (cp.cuda.get_current_stream() if isGPU else None)
-            stream_context = (compute_stream if isGPU else nullcontext())
-            with stream_context:
+        try:
+            device_context = cp.cuda.Device(GPUdevice) if isGPU else nullcontext()
 
-                # ----------------------------------------------------------
-                # 6.1 Initialize the low-level k-Wave solver
-                # ----------------------------------------------------------
-                sim = Simulation(kgrid_sim, medium_sim, source_sim, sensor_sim, device="gpu" if isGPU else "cpu", use_sg=False, use_kspace=True, smooth_p0=True, pml_size=pml_size, pml_alpha=(pml_alpha, pml_alpha), quiet=not show_log, dtype=np.float32)
+            with device_context:
+                gpu_mem_checkpoint("Before Simulation")
+                compute_stream = cp.cuda.get_current_stream() if isGPU else None
+                stream_context = compute_stream if isGPU else nullcontext()
+                sim = Simulation(kgrid_sim, medium_sim, source_sim, sensor_sim, device="gpu" if isGPU else "cpu", use_sg=False, use_kspace=True, smooth_p0=True, pml_size=pml_size, pml_alpha=pml_alpha, quiet=not show_log, dtype=np.float32)
                 sim.setup()
+                gpu_mem_checkpoint("After Simulation.setup")
                 if "p" in sim.sensor_data:
                     raise RuntimeError("The pressure sensor history was unexpectedly allocated. Check sensor.record before Simulation.setup().")
 
                 Nt = int(sim.Nt)
-
-                # ----------------------------------------------------------
-                # 6.2 Extract the physical domain from the padded grid
-                # ----------------------------------------------------------
                 expected_shape = (Nx + 2 * pml_size[0], Nz + 2 * pml_size[1])
                 if tuple(sim.grid_shape) != expected_shape:
                     raise RuntimeError(f"Unexpected padded grid shape {sim.grid_shape}; expected {expected_shape}.")
 
-                x_slice = slice(pml_size[0], pml_size[0] + Nx)
-                z_slice = slice(pml_size[1], pml_size[1] + Nz)
-
-                # ----------------------------------------------------------
-                # 6.3 Pressure history: keep in VRAM if it fits, else host. Decision made AFTER sim.setup(): free VRAM already excludes the solver grids.
-                # ----------------------------------------------------------
-                time_stride = int(round(target_dt / dt)) if precimate_time else 1
-                if time_stride < 1 or abs(time_stride * dt - target_dt) > 0.25 * dt:
-                    time_stride = 1
-
-                stored = {int(i): int(j) for j, i in enumerate(range(0, Nt, time_stride))}
-                Ns = len(stored)
-                dt_eff = time_stride * dt
-                hist_bytes = Ns * Nx * Nz * np.dtype(np.float32).itemsize
-
-                store_on_gpu = False
+                sizes, steps = compute_target_sizes(Nx, Nz, Nt, dx_sim, dz_sim, dt_sim, dt_out, dx_out, dz_out)
+                sizes = tuple(int(v) for v in sizes)
+                self.last_decimation = (dict(zip(("Nt", "Nz", "Nx"), sizes)) | dict(zip(("dt", "dz", "dx"), steps)))
+                self.last_decimation["t0"] = 0.0
+                hist_bytes = Nt * frame_bytes
                 if isGPU:
-                    free_b, _ = cp.cuda.runtime.memGetInfo()
-                    store_on_gpu = hist_bytes <= int(free_b * 0.90)
+                    memory_info = get_gpu_memory_info(cp)
+                    budget_bytes = get_gpu_output_budget_bytes(cp, fraction=vram_fraction, cap_bytes=accumulate_max_bytes)
+                    full_history_limit = int(budget_bytes * 0.55) # Full history mode is used only when enough headroom remains for Hilbert/resampling workspaces. Otherwise use the ring.
+                    full_history_on_gpu = hist_bytes <= full_history_limit
 
-                if store_on_gpu:
-                    grid_field = cp.empty((Ns, Nz, Nx), dtype=cp.float32)
+                    if full_history_on_gpu:
+                        try:
+                            grid_field = cp.empty((Nt, Nz, Nx), dtype=cp.float32)
+                        except (cp.cuda.memory.OutOfMemoryError, MemoryError):
+                            full_history_on_gpu = False
+
+                    if not full_history_on_gpu:
+                        streamed_to_host = True
+                        # ------------------------------------------------------
+                        # Allocate a large native-resolution circular ring.
+                        # ------------------------------------------------------
+                        ring_frames = min(Nt, max(1, int(budget_bytes // frame_bytes)))
+                        allocation_error = None
+
+                        while ring_frames >= 1:
+                            try:
+                                gpu_output = cp.empty((ring_frames, Nz, Nx), dtype=cp.float32)
+                                break
+                            except (cp.cuda.memory.OutOfMemoryError, MemoryError) as exc:
+                                allocation_error = exc
+                                cp.get_default_memory_pool().free_all_blocks()
+                                ring_frames //= 2
+                        else:
+                            raise MemoryError("Insufficient VRAM for a one-frame batch ring.") from allocation_error
+                        gpu_mem_checkpoint("After ring allocation")
+                        print(f"Ring allocation: {gpu_output.nbytes / 1024**3:.2f} GiB")
+                        # ------------------------------------------------------
+                        # Choose segment size from ring and available host RAM.
+                        # ------------------------------------------------------
+                        requested_chunk_frames = min(256, get_transfer_chunk_frames(ring_frames, frame_bytes, host_staging_fraction=host_staging_fraction, n_buffers=int(n_host_buffers), target_segments=int(target_ring_segments)))
+                        pinned_owners, host_staging, chunk_frames = (allocate_pinned_staging_buffers(frame_shape=(Nz, Nx), requested_frames=requested_chunk_frames, n_buffers=int(n_host_buffers), dtype=np.float32))
+                        chunk_frames = max(1, min(ring_frames, int(chunk_frames)))
+                        n_segments = max(1, ring_frames // chunk_frames)
+                        ring_frames = n_segments * chunk_frames
+                        gpu_output = gpu_output[:ring_frames]
+                        pressure_path = host_output_path or os.path.join(work_directory, "pressure_history.npy") # Pressure output is a memmap so the complete raw history never has to reside in host RAM.
+                        pressure_parent = os.path.dirname(os.path.abspath(pressure_path))
+                        os.makedirs(pressure_parent, exist_ok=True)
+                        grid_field = np.lib.format.open_memmap(pressure_path, mode="w+", dtype=np.float32, shape=(Nt, Nz, Nx))
+                        copy_stream = cp.cuda.Stream(non_blocking=True)
+                        ready_events = [cp.cuda.Event(disable_timing=True) for _ in range(n_segments)]
+                        segment_done_events = [cp.cuda.Event(disable_timing=True) for _ in range(n_segments)]
+                        host_done_events = [cp.cuda.Event(disable_timing=True) for _ in range(int(n_host_buffers))]
+                        free_host_slots = queue.Queue(maxsize=int(n_host_buffers))
+                        for slot in range(int(n_host_buffers)):
+                            free_host_slots.put(slot)
+
+                        writer_queue = queue.Queue(maxsize=int(n_host_buffers))
+                        writer_errors = []
+
+                        def host_writer_worker():
+                            with cp.cuda.Device(int(GPUdevice)):
+                                while True:
+                                    job = writer_queue.get()
+                                    if job is None:
+                                        writer_queue.task_done()
+                                        break
+                                    slot, global_start, frame_count = job
+                                    try:
+                                        host_done_events[slot].synchronize()
+                                        np.copyto(grid_field[global_start:global_start + frame_count], host_staging[slot][:frame_count])
+                                    except Exception as exc:
+                                        writer_errors.append(exc)
+                                    finally:
+                                        free_host_slots.put(slot)
+                                        writer_queue.task_done()
+
+                        writer_thread = threading.Thread(target=host_writer_worker, name="AOT-kWave-batch-writer", daemon=True)
+                        writer_thread.start()
+                        last_scheduled_end = 0
+
+                        def schedule_segment(segment_id, global_start, frame_count):
+                            nonlocal last_scheduled_end
+                            if writer_errors:
+                                raise RuntimeError("Asynchronous batch writer failed.") from writer_errors[0]
+
+                            host_slot = free_host_slots.get()
+
+                            if writer_errors:
+                                free_host_slots.put(host_slot)
+                                raise RuntimeError("Asynchronous batch writer failed.") from writer_errors[0]
+
+                            ready_events[segment_id].record(compute_stream)
+                            device_chunk = gpu_output[segment_id * chunk_frames:segment_id * chunk_frames + frame_count]
+                            copy_stream.wait_event(ready_events[segment_id])
+                            device_chunk.get(out=host_staging[host_slot][:frame_count], stream=copy_stream, blocking=False)
+                            segment_done_events[segment_id].record(copy_stream)
+                            host_done_events[host_slot].record(copy_stream)
+                            writer_queue.put((host_slot, global_start, frame_count))
+                            last_scheduled_end = global_start + frame_count
+                        if show_log:
+                            print(f"[AOT-biomaps] Batch asynchronous pressure output: {ring_frames} ring frames, {n_segments} segments x {chunk_frames} frames, {n_host_buffers} pinned buffers, {ring_frames * frame_bytes / 2**30:.2f} GiB GPU ring.")
+
                 else:
-                    if host_output_path is not None:
-                        os.makedirs(os.path.dirname(os.path.abspath(host_output_path)), exist_ok=True)
-                        grid_field = np.lib.format.open_memmap(host_output_path, mode="w+", dtype=np.float32, shape=(Ns, Nz, Nx))
+                    # CPU mode retains the original full host-history behavior.
+                    pressure_path = host_output_path
+                    if pressure_path is not None:
+                        os.makedirs(os.path.dirname(os.path.abspath(pressure_path)), exist_ok=True)
+                        grid_field = np.lib.format.open_memmap(pressure_path, mode="w+", dtype=np.float32, shape=(Nt, Nz, Nx))
                     else:
-                        grid_field = np.empty((Ns, Nz, Nx), dtype=np.float32)
-                    if show_log:
-                        where = "memmap " + host_output_path if host_output_path else "host RAM"
-                        print(f"[AOT-biomaps] Batch history {hist_bytes/2**30:.1f} GiB > free VRAM -> {where}")
+                        grid_field = np.empty((Nt, Nz, Nx), dtype=np.float32)
 
-                # ----------------------------------------------------------
-                # 6.4 run: store one frame at a time, D2H per frame on the host path
-                # ----------------------------------------------------------
+                # --------------------------------------------------------------
+                # Run the simulation and capture the physical pressure field.
+                # --------------------------------------------------------------
                 iterator = range(Nt)
                 if show_log:
                     try:
                         from tqdm.auto import tqdm
-                        iterator = tqdm(iterator, desc=f"k-Wave batch [{self.get_name_field()}]", unit="step")
+                        iterator = tqdm(iterator, desc=f"[AOT_biomaps] k-Wave batch [{self.get_name_field()}]", unit="step")
                     except ImportError:
                         pass
 
-                for _ in iterator:
-                    time_index = int(sim.t)
-                    sim.step()
-                    j = stored.get(time_index)
-                    if j is not None:
-                        frame = sim.p[x_slice, z_slice]      # (Nx, Nz) float32 on GPU
-                        if store_on_gpu:
-                            grid_field[j] = frame.T           # (Nz, Nx) written in place
-                        else:
-                            grid_field[j] = cp.asnumpy(frame).T
+                with stream_context:
+                    n_rows = 0
+                    for t in iterator:
+                        sim.step()
+                        frame = sim.p[x_slice, z_slice].T
+                        if full_history_on_gpu:
+                            cp.copyto(grid_field[t], frame)
+                            n_rows = t + 1
 
-                synchronize()
+                        elif streamed_to_host:
+                            n_rows = t + 1
+                            chunk_id = t // chunk_frames
+                            frame_in_chunk = t % chunk_frames
+                            segment_id = chunk_id % n_segments
+                            if frame_in_chunk == 0 and chunk_id >= n_segments:
+                                # Do not overwrite this ring segment until its previous D2H transfer has finished reading it.
+                                compute_stream.wait_event(segment_done_events[segment_id])
+
+                            ring_slot = segment_id * chunk_frames + frame_in_chunk
+                            cp.copyto(gpu_output[ring_slot], frame)
+
+                            chunk_finished = (frame_in_chunk + 1 == chunk_frames or n_rows == Nt)
+                            if chunk_finished:
+                                global_start = chunk_id * chunk_frames
+                                completed_frames = n_rows - global_start
+                                schedule_segment(segment_id, global_start, completed_frames)
+
+                        else:
+                            grid_field[t] = np.asarray(frame, dtype=np.float32)
+                            n_rows = t + 1
+
+                # The last frame is a view into sim.p; release it before deleting sim.
+                if "frame" in locals():
+                    del frame
+
+                if n_rows != Nt:
+                    raise RuntimeError(f"Batch acquisition produced {n_rows} frames; expected {Nt}.")
+
+                # --------------------------------------------------------------
+                # Finish asynchronous capture before post-processing.
+                # --------------------------------------------------------------
+                if streamed_to_host:
+                    compute_stream.synchronize()
+                    copy_stream.synchronize()
+                    writer_queue.join()
+                    writer_queue.put(None)
+                    writer_queue.join()
+                    writer_thread.join()
+
+                    if writer_errors:
+                        raise RuntimeError(
+                            "Asynchronous batch writer failed."
+                        ) from writer_errors[0]
+
+                    if hasattr(grid_field, "flush"):
+                        grid_field.flush()
+
+                    # Remove closures and queue references before releasing buffers.
+                    del schedule_segment
+                    del host_writer_worker
+                    del writer_thread
+                    del writer_queue
+                    del free_host_slots
+
+                    del gpu_output
+                    gpu_output = None
+
+                    gc.collect()
+                    compute_stream.synchronize()
+
+                    gpu_mem_checkpoint("After ring deletion")
+                    del host_staging
+                    host_staging = []
+                    del pinned_owners
+                    pinned_owners = []
+                    del ready_events
+                    del segment_done_events
+                    del host_done_events
+                    del copy_stream
+                    copy_stream = None
+
+                # ---------------------------------------------------------
+                # Release k-Wave simulation and its FFT workspaces
+                # ---------------------------------------------------------
                 del sim
                 sim = None
-                
-        # ------------------------------------------------------------------
-        # 6.5 Post-processing namespace follows the data location
-        # ------------------------------------------------------------------
-        xp = cp if (isGPU and store_on_gpu) else np        
-        post_context = device_context if (isGPU and store_on_gpu) else nullcontext() # Steps 7-11 run inside the device context when the data lives on the GPU
-        with post_context:
-            # ------------------------------------------------------------------
-            # 7. Target dimensions and decimation (dt_eff + Ns)
-            # ------------------------------------------------------------------
-            Ns = int(grid_field.shape[0])
-            sizes, steps = compute_target_sizes(Nx, Nz, Ns, dx, dz, dt_eff, target_dt, target_dx, target_dz)
-            self.last_decimation = (dict(zip(("Nt", "Nz", "Nx"), sizes)) | dict(zip(("dt", "dz", "dx"), steps)))
+                del medium_sim, source_sim, sensor_sim, kgrid_sim
+                del medium_copy, source, sensor
+                gc.collect() # Release remaining Python references and synchronize CUDA.
+                cp.cuda.get_current_stream().synchronize()
+                compute_stream.synchronize()
+                gpu_mem_checkpoint("After Simulation deletion")
+                fft_cache = cp.fft.config.get_plan_cache() # The cuFFT plan cache can retain large work areas. Bound its memory usage for subsequent Hilbert processing.
+                fft_cache.set_memsize(1 * 1024**3)
+                fft_cache.clear()
+                gc.collect()
+                cp.cuda.get_current_stream().synchronize()
+                cp.get_default_memory_pool().free_all_blocks() # Return unused CuPy allocations to the CUDA driver.
 
-            # ------------------------------------------------------------------
-            # 8. Envelope computation
-            # ------------------------------------------------------------------
-            if generation_type == "envelope_squared":
-                output = calculate_envelope_squared(grid_field, time_axis=0, xp=xp, show_log=show_log)
+            # ==================================================================
+            # Post-processing
+            # ==================================================================
+            if show_log:
+                location = "GPU history" if full_history_on_gpu else ("GPU-streamed host history" if streamed_to_host else "CPU history")
+                print(f"[AOT-biomaps] Batch post-processing from {location}.")
+
+            if full_history_on_gpu:
+                output = grid_field
+
+                if generation_type in ("envelope_squared", "envelope"):
+                    output = calculate_envelope_squared(output,  xp=cp, time_axis=0, show_log=show_log)
+                    if generation_type == "envelope":
+                        cp.sqrt(output, out=output)
+
+                output = resample_bandlimited(output, 0, sizes[0], xp=cp)
+                # After temporal resampling, output no longer aliases the original history when the time dimension changed. Release its extra ref.
+                if output is not grid_field:
+                    del grid_field
+                output = resample_bandlimited(output, 1, sizes[1], xp=cp)
+                output = resample_bandlimited(output, 2, sizes[2], xp=cp)
+                output_on_gpu = True
                 del grid_field
-            elif generation_type == "envelope":
-                output = calculate_envelope(grid_field, time_axis=0, xp=xp, show_log=show_log)
+
+            elif isGPU:
+                # Host-resident pressure history: Hilbert remains on GPU, spatially tiled over the complete time axis, then bandlimited resampling is performed on GPU tiles with memmap destinations.
+                if generation_type in ("envelope_squared", "envelope"):
+                    calculate_hilbert_memmap_gpu(grid_field, GPUdevice=GPUdevice, generation_type=generation_type, show_log=show_log)
+
+                if hasattr(grid_field, "flush"):
+                    grid_field.flush()
+
+                output = resample_host_history_gpu(grid_field, sizes=sizes, GPUdevice=GPUdevice, work_directory=work_directory, show_log=show_log)
+                output_on_gpu = False
                 del grid_field
+
             else:
-                output = grid_field  # Raw pressure field.
+                output = grid_field
 
-            # ------------------------------------------------------------------
-            # 9. Resampling directly on the pipeline layout: axes (0, 1, 2) match the (Nt, Nz, Nx) order of `sizes`.
-            # ------------------------------------------------------------------
-            output = resample_bandlimited(output, 0, int(sizes[0]), xp=xp)  # time
-            output = resample_bandlimited(output, 1, int(sizes[1]), xp=xp)  # z
-            output = resample_bandlimited(output, 2, int(sizes[2]), xp=xp)  # x
+                if generation_type in ("envelope_squared", "envelope"):
+                    output = calculate_envelope_squared(output, xp=np, time_axis=0, show_log=show_log)
+                    if generation_type == "envelope":
+                        np.sqrt(output, out=output)
 
-            # ------------------------------------------------------------------
-            # 10. Return output
-            # ------------------------------------------------------------------
-            if isGPU and not keep_on_gpu:
-                output_host = _to_numpy_array(output)
-                del output
-                output = output_host
+                output = resample_bandlimited(output, 0, sizes[0], xp=np)
+                output = resample_bandlimited(output, 1, sizes[1], xp=np)
+                output = resample_bandlimited(output, 2, sizes[2], xp=np)
+                del grid_field
+                output_on_gpu = False
 
-        if isGPU and not keep_on_gpu and free_vram:
-            with cp.cuda.Device(GPUdevice):
-                from AOT_biomaps.AOT_Acoustic.AcousticTools import clear_gpu_memory
-                clear_gpu_memory(cp, clear_fft_plans=True)   # plans + pool
-                cp.get_default_pinned_memory_pool().free_all_blocks()
+            # Preserve the existing return convention: host array unless the user requested GPU output and the final allocation fits comfortably.
+            if isGPU and keep_on_gpu and not output_on_gpu:
+                with cp.cuda.Device(int(GPUdevice)):
+                    free_bytes, _ = cp.cuda.runtime.memGetInfo()
+                    if int(output.nbytes) <= int(free_bytes * 0.70):
+                        try:
+                            output = cp.asarray(output)
+                            output_on_gpu = True
+                        except (cp.cuda.memory.OutOfMemoryError, MemoryError):
+                            if show_log:
+                                print("[AOT-biomaps] Final output did not fit in VRAM; returning host array.")
+                    elif show_log:
+                        print("[AOT-biomaps] Final output exceeds available VRAM; returning host array.")
 
-        return output
+            if isGPU and not keep_on_gpu and output_on_gpu:
+                output = cp.asnumpy(output)
+                output_on_gpu = False
+
+            if isGPU and free_vram:
+                with cp.cuda.Device(int(GPUdevice)):
+                    cp.cuda.get_current_stream().synchronize()
+                    gc.collect()
+                    from AOT_biomaps.AOT_Acoustic.AcousticTools import clear_gpu_memory
+                    clear_gpu_memory(cp, clear_fft_plans=True)
+                    cp.get_default_pinned_memory_pool().free_all_blocks()
+
+            # A temporary raw-history memmap can now be removed because the final result has been materialized as an ndarray (or a CuPy array).
+            if temp_dir_obj is not None:
+                temp_dir_obj.cleanup()
+
+            return output
+
+        except Exception:
+            # Best-effort cleanup of the writer and temporary files on failure.
+            try:
+                if writer_queue is not None and writer_thread is not None and writer_thread.is_alive():
+                    writer_queue.put(None)
+                    writer_queue.join()
+                    writer_thread.join(timeout=10.0)
+            except Exception:
+                pass
+            try:
+                if temp_dir_obj is not None:
+                    temp_dir_obj.cleanup()
+            except Exception:
+                pass
+            raise
 
     def _generate_acoustic_field_KWAVE_2D_old(
         self,
@@ -1615,10 +1964,8 @@ class AcousticField(ABC):
                         acoustic_field[i, j, :] = data[index]
                         index += 1
 
-            # Calculate the analytic envelope
-            envelope = np.abs(scipy_hilbert(acoustic_field, axis=2))
-            # Reorganize the array to have the shape (Times, Z, X)
-            envelope_transposed = np.transpose(envelope, (2, 0, 1))
+            envelope = np.abs(scipy_hilbert(acoustic_field, axis=2)) # Calculate the analytic envelope
+            envelope_transposed = np.transpose(envelope, (2, 0, 1)) # Reorganize the array to have the shape (Times, Z, X)
 
             self.field = envelope_transposed
             self.params.general["Xrange"] = x_range

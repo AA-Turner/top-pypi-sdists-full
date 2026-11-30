@@ -20,12 +20,12 @@ from strictdoc.helpers.frozen import get_strictdoc_command
 STRICTDOC_RES = files("strictdoc")
 
 LOGO = STRICTDOC_RES / "sw_logo.png"
-ICON = STRICTDOC_RES / "export" / "html" / "_static" / "favicon.ico"
+ICON = STRICTDOC_RES / "html" / "_static" / "favicon.ico"
 
 LOGO_PATH = str(LOGO)
 ICON_PATH = str(ICON)
 
-from strictdoc.commands.export import EXPORT_FORMATS
+from strictdoc.cli.commands.export import EXPORT_FORMATS
 from strictdoc.helpers.module import import_from_path
 
 if sys.platform == "win32":
@@ -668,44 +668,6 @@ class StrictDocLauncher(tk.Tk):
 
     def _on_auto_open_browser_changed(self) -> None:
         self._save_auto_open_browser_state()
-
-    def _busy_cursor_name(self) -> str:
-        return {"win32": "wait"}.get(sys.platform, "watch")
-
-    def _start_export_progress(self) -> None:
-        """Show and start the indeterminate export progress bar."""
-        self._export_in_progress = True
-
-        self.export_btn.configure(state="disabled", text="Export läuft...")
-
-        # Disable controls that should not be changed during export.
-        self.workspace_entry.configure(state="disabled")
-        self.workspace_select_btn.configure(state="disabled")
-        self.change_config_btn.configure(state="disabled")
-        self.open_folder_btn.configure(state="disabled")
-        self.repair_id_btn.configure(state="disabled")
-        self.server_btn.configure(state="disabled")
-        self.open_browser_btn.configure(state="disabled")
-
-        try:
-            self.configure(cursor=self._busy_cursor_name())
-        except Exception:  # noqa: BLE001
-            pass
-
-    def _stop_export_progress(self) -> None:
-        """Stop and hide the export progress bar."""
-        self._export_in_progress = False
-
-        try:
-            self.configure(cursor="")
-        except Exception:  # noqa: BLE001
-            pass
-
-        # Restore UI depending on server state.
-        if self._is_server_running():
-            self._set_server_running_ui()
-        else:
-            self._set_server_stopped_ui()
 
     def choose_workspace(self) -> None:
         """Open a directory selection dialog to choose the StrictDoc workspace."""

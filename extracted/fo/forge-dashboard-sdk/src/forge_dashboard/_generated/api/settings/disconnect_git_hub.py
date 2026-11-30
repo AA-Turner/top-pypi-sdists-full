@@ -74,12 +74,17 @@ def sync_detailed(
 ) -> Response[Any | DisconnectGitHubResponse200 | Error]:
     """ Unlink the GitHub account
 
-     Asks GitHub to revoke the App's grant for the linked user (the access
-    and refresh token both stop working), then deletes the stored token
-    pair. If GitHub is unreachable or refuses, the pair is deleted anyway
-    and the answer is 200 with `revoked: false`; nothing is retried. Nothing
-    else changes: a saved personal access token, the GitHub App
-    installation and the other settings stay. Passkey sign-in is unaffected.
+     Asks GitHub to revoke the App's grant for the linked user, if there is
+    one (the access and refresh token both stop working), then removes
+    everything saved for GitHub: the token pair, every GitHub App
+    installation, a personal access token and the username. There is no
+    fallback, and it works with or without a sign-in. The dashboard stops
+    reading GitHub at once, and a pending sign-in can no longer finish. If
+    GitHub is unreachable or refuses the revocation, everything is removed
+    all the same and the answer is 200 with `revoked: false`; nothing is
+    retried. Forgejo, the webhook token and secret, and the choices made per
+    repository stay. The App stays installed on GitHub and webhooks
+    registered there stay too. Passkey sign-in is unaffected.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -107,12 +112,17 @@ def sync(
 ) -> Any | DisconnectGitHubResponse200 | Error | None:
     """ Unlink the GitHub account
 
-     Asks GitHub to revoke the App's grant for the linked user (the access
-    and refresh token both stop working), then deletes the stored token
-    pair. If GitHub is unreachable or refuses, the pair is deleted anyway
-    and the answer is 200 with `revoked: false`; nothing is retried. Nothing
-    else changes: a saved personal access token, the GitHub App
-    installation and the other settings stay. Passkey sign-in is unaffected.
+     Asks GitHub to revoke the App's grant for the linked user, if there is
+    one (the access and refresh token both stop working), then removes
+    everything saved for GitHub: the token pair, every GitHub App
+    installation, a personal access token and the username. There is no
+    fallback, and it works with or without a sign-in. The dashboard stops
+    reading GitHub at once, and a pending sign-in can no longer finish. If
+    GitHub is unreachable or refuses the revocation, everything is removed
+    all the same and the answer is 200 with `revoked: false`; nothing is
+    retried. Forgejo, the webhook token and secret, and the choices made per
+    repository stay. The App stays installed on GitHub and webhooks
+    registered there stay too. Passkey sign-in is unaffected.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -135,12 +145,17 @@ async def asyncio_detailed(
 ) -> Response[Any | DisconnectGitHubResponse200 | Error]:
     """ Unlink the GitHub account
 
-     Asks GitHub to revoke the App's grant for the linked user (the access
-    and refresh token both stop working), then deletes the stored token
-    pair. If GitHub is unreachable or refuses, the pair is deleted anyway
-    and the answer is 200 with `revoked: false`; nothing is retried. Nothing
-    else changes: a saved personal access token, the GitHub App
-    installation and the other settings stay. Passkey sign-in is unaffected.
+     Asks GitHub to revoke the App's grant for the linked user, if there is
+    one (the access and refresh token both stop working), then removes
+    everything saved for GitHub: the token pair, every GitHub App
+    installation, a personal access token and the username. There is no
+    fallback, and it works with or without a sign-in. The dashboard stops
+    reading GitHub at once, and a pending sign-in can no longer finish. If
+    GitHub is unreachable or refuses the revocation, everything is removed
+    all the same and the answer is 200 with `revoked: false`; nothing is
+    retried. Forgejo, the webhook token and secret, and the choices made per
+    repository stay. The App stays installed on GitHub and webhooks
+    registered there stay too. Passkey sign-in is unaffected.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -168,12 +183,17 @@ async def asyncio(
 ) -> Any | DisconnectGitHubResponse200 | Error | None:
     """ Unlink the GitHub account
 
-     Asks GitHub to revoke the App's grant for the linked user (the access
-    and refresh token both stop working), then deletes the stored token
-    pair. If GitHub is unreachable or refuses, the pair is deleted anyway
-    and the answer is 200 with `revoked: false`; nothing is retried. Nothing
-    else changes: a saved personal access token, the GitHub App
-    installation and the other settings stay. Passkey sign-in is unaffected.
+     Asks GitHub to revoke the App's grant for the linked user, if there is
+    one (the access and refresh token both stop working), then removes
+    everything saved for GitHub: the token pair, every GitHub App
+    installation, a personal access token and the username. There is no
+    fallback, and it works with or without a sign-in. The dashboard stops
+    reading GitHub at once, and a pending sign-in can no longer finish. If
+    GitHub is unreachable or refuses the revocation, everything is removed
+    all the same and the answer is 200 with `revoked: false`; nothing is
+    retried. Forgejo, the webhook token and secret, and the choices made per
+    repository stay. The App stays installed on GitHub and webhooks
+    registered there stay too. Passkey sign-in is unaffected.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

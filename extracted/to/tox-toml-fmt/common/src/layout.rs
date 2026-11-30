@@ -91,23 +91,31 @@ impl Layout {
     }
 
     fn array(self, array: &mut Array<'_>, depth: usize, prefix: usize, suffix: usize) -> Written {
-        let was_open = array.members.iter().any(|member| member.lead.is_multiline());
-        // a comma follows a member wherever the array ends up, so it is part of how wide the line
-        // that member closes on runs
+        // a comma follows a member wherever the array ends up, and the first comment after it closes
+        // its line, so both are part of how wide the line that member closes on runs
         let held: Vec<Written> = array
             .members
             .iter_mut()
-            .map(|member| self.value(&mut member.item, depth + 1, self.indent * (depth + 1), 1))
+            .map(|member| {
+                let comment = comments_of(&member.trail)
+                    .into_iter()
+                    .chain(comments_of(&member.after))
+                    .next()
+                    .map_or(0, |text| crate::width::columns(&text) + COMMENT_GAP.len());
+                self.value(&mut member.item, depth + 1, self.indent * (depth + 1), 1 + comment)
+            })
             .collect();
         let one_line = one_line_written(&held);
-        // Opening cannot make room for the members if their indent already fills the column.
-        let wraps_for_width = self.indent.saturating_mul(depth + 1) < self.column_width
+        // Opening cannot make room for the members if their indent already fills the column, and
+        // an empty array has no members to make room for.
+        let wraps_for_width = !array.members.is_empty()
+            && self.indent.saturating_mul(depth + 1) < self.column_width
             && prefix + suffix + one_line.columns > self.column_width;
         if !(array.trailing_comma || wraps_for_width || holds_a_comment(&array.members, &array.trailing)) {
             self.inline_array(array);
             return one_line;
         }
-        let trailing = array.trailing_comma || (wraps_for_width && !was_open && !array.members.is_empty());
+        let trailing = array.trailing_comma || wraps_for_width;
         self.explode_array(array, depth, trailing);
         written_members(&array.members, &held, array.trailing_comma, &array.trailing)
     }

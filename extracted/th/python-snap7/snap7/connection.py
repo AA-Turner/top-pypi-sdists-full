@@ -9,6 +9,7 @@ import select
 import socket
 import struct
 import logging
+import time
 from enum import IntEnum
 from typing import Optional, Type, Union
 from types import TracebackType
@@ -66,6 +67,10 @@ class ISOTCPConnection:
     COTP_PARAM_SUBNET_ID = 0xC6
     COTP_PARAM_ROUTING_TSAP = 0xC7
 
+    # How long disconnect() waits, after closing its sending side, for the peer to close
+    # the connection too before it closes the socket itself (#972).
+    DISCONNECT_CLOSE_TIMEOUT = 1.0
+
     def __init__(
         self,
         host: str,
@@ -103,6 +108,12 @@ class ISOTCPConnection:
         self._routing: bool = False
         self._subnet_id: int = 0
         self._routing_tsap: int = 0
+
+    def set_receive_timeout(self, timeout: float) -> None:
+        """Set how long a receive waits for data, in seconds, from now on."""
+        self.timeout = timeout
+        if self.socket is not None:
+            self.socket.settimeout(timeout)
 
     def set_routing(self, subnet_id: int, dest_rack: int, dest_slot: int) -> None:
         """Configure S7 routing parameters for multi-subnet access.
@@ -155,12 +166,19 @@ class ISOTCPConnection:
         if self.socket:
             try:
                 if self.connected:
-                    # Send COTP disconnect request
-                    self._send_cotp_disconnect()
-                self.socket.close()
+                    # RFC 1006 releases a connection by closing the TCP connection; no
+                    # COTP disconnect request is sent. A CP 343-1 answered such a request
+                    # with a reset and kept the connection's resource (#972). Close our
+                    # sending side and let the peer close its own before the socket goes.
+                    self.socket.shutdown(socket.SHUT_WR)
+                    self._await_peer_close()
             except Exception:
                 pass  # Ignore errors during disconnect
             finally:
+                try:
+                    self.socket.close()
+                except Exception:
+                    pass
                 self.socket = None
                 self.connected = False
                 logger.info(f"Disconnected from {self.host}:{self.port}")
@@ -207,14 +225,21 @@ class ISOTCPConnection:
             version, reserved, length = struct.unpack(">BBH", tpkt_header)
 
             if version != 3:
+                self.connected = False
                 raise S7ConnectionError(f"Invalid TPKT version: {version}")
 
             # Receive remaining data
             remaining = length - 4
             if length < 7:
+                self.connected = False
                 raise S7ConnectionError("Invalid TPKT length")
 
-            payload = self._recv_exact(remaining)
+            try:
+                payload = self._recv_exact(remaining)
+
+            except S7TimeoutError:
+                self.connected = False
+                raise S7ConnectionError("Timeout receiving payload data")
 
             # Parse COTP header and extract data
             logger.debug(f"Received TPKT: version={version} length={length} payload ({len(payload)} bytes): {payload.hex(' ')}")
@@ -431,26 +456,26 @@ class ISOTCPConnection:
 
         return cotp_pdu[3:]  # Return data portion
 
-    def _send_cotp_disconnect(self) -> None:
-        """Send COTP Disconnect Request."""
+    def _await_peer_close(self) -> None:
+        """Wait, briefly, for the peer to close the connection after our FIN.
+
+        Returns when the peer closes or resets the connection, or when
+        :attr:`DISCONNECT_CLOSE_TIMEOUT` (at most the connection timeout) has passed.
+        Data still in flight is discarded.
+        """
         if self.socket is None:
-            return  # Nothing to disconnect
-
-        dr_pdu = struct.pack(
-            ">BBHHBB",
-            6,  # PDU length
-            self.COTP_DR,  # PDU type
-            self.dst_ref,  # Destination reference
-            self.src_ref,  # Source reference
-            0x00,  # Reason (normal disconnect)
-            0x00,  # Additional info
-        )
-
-        tpkt_frame = self._build_tpkt(dr_pdu)
-        try:
-            self.socket.sendall(tpkt_frame)
-        except socket.error:
-            pass  # Ignore errors during disconnect
+            return
+        deadline = time.monotonic() + min(self.timeout, self.DISCONNECT_CLOSE_TIMEOUT)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            self.socket.settimeout(remaining)
+            try:
+                if not self.socket.recv(1024):
+                    return  # the peer closed the connection
+            except (socket.timeout, OSError):
+                return
 
     def _recv_exact(self, size: int) -> bytes:
         """
@@ -478,8 +503,10 @@ class ISOTCPConnection:
                     self.connected = False
                     raise S7ConnectionError("Connection closed by peer")
                 data.extend(chunk)
-            except socket.timeout:
-                self.connected = False
+            except socket.timeout as e:
+                if len(data) > 0:
+                    self.connected = False
+                    raise S7ConnectionError(f"Receive error: {e}")
                 raise S7TimeoutError("Receive timeout")
             except socket.error as e:
                 self.connected = False

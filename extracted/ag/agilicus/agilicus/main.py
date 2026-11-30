@@ -7116,6 +7116,12 @@ def update_session(ctx, session_id, **kwargs):
 @cli.command(name="show-forwarder")
 @click.argument("id")
 @click.option("--org-id", default=None)
+@click.option(
+    "--expand-networks",
+    is_flag=True,
+    default=None,
+    help="Include expanded application services / network definitions",
+)
 @click.pass_context
 def show_forwarder(ctx, **kwargs):
     result = forwarders.get(ctx, **kwargs)
@@ -7131,15 +7137,63 @@ def delete_forwarder(ctx, **kwargs):
 
 
 @cli.command(name="add-forwarder")
-@click.argument("name")
-@click.argument("port", type=int)
-@click.argument("connector-id")
-@click.argument("application-service-id")
+@click.argument("name_arg", required=False, default=None, metavar="NAME")
+@click.argument("port_arg", required=False, type=int, default=None, metavar="PORT")
+@click.argument("connector_id_arg", required=False, default=None, metavar="CONNECTOR-ID")
+@click.argument(
+    "application_service_id_arg",
+    required=False,
+    default=None,
+    metavar="APPLICATION-SERVICE-ID",
+)
+@click.option("--name", default=None, help="Name of the forwarder")
+@click.option("--port", type=int, default=None, help="Port to forward")
+@click.option("--connector-id", default=None, help="Connector ID")
+@click.option("--application-service-id", default=None, help="Application Service ID")
+@click.option(
+    "--forwarding-mode",
+    type=click.Choice(["port", "sni", "proxy"], case_sensitive=False),
+    default=None,
+    help="Forwarding mode: port, sni, or proxy",
+)
+@click.option(
+    "--resource-group-ids",
+    multiple=True,
+    default=None,
+    help="Resource group IDs for sni or proxy forwarder (repeatable or comma-separated)",
+)
+@click.option(
+    "--allow-unauthenticated-clients",
+    is_flag=True,
+    default=False,
+    help="Allow unauthenticated requests falling back to connector identity",
+)
 @click.option("--org-id", default=None)
 @click.option("--bind-address", default="localhost")
 @click.option("--protocol", default="tcp")
 @click.pass_context
-def add_forwarder(ctx, **kwargs):
+def add_forwarder(
+    ctx,
+    name_arg,
+    port_arg,
+    connector_id_arg,
+    application_service_id_arg,
+    name,
+    port,
+    connector_id,
+    application_service_id,
+    **kwargs,
+):
+    final_name = name or name_arg
+    if not final_name:
+        raise click.UsageError("Missing required parameter: --name or NAME argument.")
+    final_port = port if port is not None else port_arg
+    final_connector_id = connector_id or connector_id_arg
+    final_app_svc_id = application_service_id or application_service_id_arg
+    kwargs["name"] = final_name
+    kwargs["port"] = final_port
+    kwargs["connector_id"] = final_connector_id
+    kwargs["application_service_id"] = final_app_svc_id
     result = forwarders.add(ctx, **kwargs)
     output_entry(ctx, result.to_dict())
 
@@ -7149,6 +7203,12 @@ def add_forwarder(ctx, **kwargs):
 @click.option("--limit", default=500)
 @click.option("--includes-any-label", type=str, multiple=True, default=None)
 @click.option("--has-label", type=bool, default=None)
+@click.option(
+    "--expand-networks",
+    is_flag=True,
+    default=None,
+    help="Include expanded application services / network definitions",
+)
 @click.pass_context
 def list_forwarders(ctx, **kwargs):
     ids = forwarders.query(ctx, **kwargs)
@@ -7169,6 +7229,23 @@ def list_forwarders(ctx, **kwargs):
     "--port-range", type=str, default=None, help="comma seperated list of port ranges"
 )
 @click.option("--source-port-override", default=None)
+@click.option(
+    "--forwarding-mode",
+    type=click.Choice(["port", "sni", "proxy"], case_sensitive=False),
+    default=None,
+    help="Forwarding mode: port, sni, or proxy",
+)
+@click.option(
+    "--resource-group-ids",
+    multiple=True,
+    default=None,
+    help="Resource group IDs for sni or proxy forwarder (repeatable or comma-separated)",
+)
+@click.option(
+    "--allow-unauthenticated-clients/--disallow-unauthenticated-clients",
+    default=None,
+    help="Allow/disallow unauthenticated requests",
+)
 @click.pass_context
 def update_forwarder(ctx, id, **kwargs):
     result = forwarders.replace(ctx, id, **kwargs)

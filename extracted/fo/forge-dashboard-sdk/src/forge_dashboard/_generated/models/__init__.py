@@ -141,9 +141,11 @@ from .setup_forgejo import SetupForgejo
 from .setup_git_hub import SetupGitHub
 from .setup_installation import SetupInstallation
 from .setup_response import SetupResponse
+from .sign_in_return_to import SignInReturnTo
 from .stack_position import StackPosition
 from .stack_ref import StackRef
 from .start_forgejo_connection_request import StartForgejoConnectionRequest
+from .start_git_hub_connection_request import StartGitHubConnectionRequest
 from .stream_watch_request import StreamWatchRequest
 from .theme_request import ThemeRequest
 from .theme_request_theme import ThemeRequestTheme
@@ -300,9 +302,11 @@ __all__ = (
     "SetupGitHub",
     "SetupInstallation",
     "SetupResponse",
+    "SignInReturnTo",
     "StackPosition",
     "StackRef",
     "StartForgejoConnectionRequest",
+    "StartGitHubConnectionRequest",
     "StreamWatchRequest",
     "ThemeRequest",
     "ThemeRequestTheme",

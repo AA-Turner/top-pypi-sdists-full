@@ -1,14 +1,14 @@
 """Flex-π deployments in the SDK: its base as the CLI and the policy runtime know it
 (``dreamscale.deploy_bases`` loads it by the family manifest's id).
 
-Scaffolded by scripts/new_model.py, unlisted (``listed_as=None``) until GA. Its deployments run
+Scaffolded by scripts/new_model.py, unlisted until Core releases its family. Its deployments run
 the robot preset its transport module declares (dreamscale_core.flexpi_deploy) or a custom
 robot (docs/plans/2026-11-14-flexpi-any-robot.md): its run's config.yaml gives its widths and the
 views it filmed; the create names its cameras' keys for those views (`--preset custom --camera
 <key>=<view>`), its rate (`--hz`, required: a run's config doesn't record it) and, for joint
 targets, their unit (`--joint-unit`; otherwise the model defines the values). `deployments
 create`, its robot line, Detect's lines and its RTC setting are the shared preset base's
-(deploy_bases/_preset.py) with those additions, and its sessions' contract is
+(deploy_bases/preset.py) with those additions, and its sessions' contract is
 dreamscale.policy.flexpi_deployment. `dreamscale run yam --deployment` drives the preset on the
 Bimanual YAM rig (the same cameras, joint radians and 0-1 grippers as π0.5's and GR00T N1.7's YAM
 deployments; the run loop sends the last executed command as the ``action_history`` Flex-π

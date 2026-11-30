@@ -45,20 +45,13 @@ bool QuantizedScale::operator<(const QuantizedScale &other) const
     return this->Dequantize() < other.Dequantize();
 }
 
-QuantizedScale::QuantizedScale(double scale_, bool reduced)
+QuantizedScale::QuantizedScale(double scale_)
 {
     int exponent = 0;
     double significand = std::frexp(scale_, &exponent);
     // convert from left to right-shift
     scale = int32_t(std::round(significand * double(1LL << 31)));
     shift = 31 - exponent;
-    if ( reduced )
-    {
-        scale = (scale >> 16) + (scale >> 15 & 1);
-        // make sure reduced scale does not overflow
-        scale = std::min<int32_t>(scale, 0x7FFF);
-        shift -= 16;
-    }
     // if shift is out of bounds [0,63], try to get back within bounds
     if ( shift > 63 )
     {
@@ -79,6 +72,35 @@ QuantizedScale::QuantizedScale(double scale_, bool reduced)
     {
         scale = scale << std::abs(shift);
         shift = 0;
+    }
+}
+
+QuantizedScale::QuantizedScale(double scale_, bool reduced)
+{
+    int exponent = 0;
+    double significand = std::frexp(scale_, &exponent);
+    // quantization checks to match the reference
+    auto qs = int64_t(std::round(significand * double(1LL << 31)));
+    if ( qs == (1LL << 31) )
+    {
+        qs = qs / 2;
+        exponent++;
+    }
+    if ( exponent < -31 )
+    {
+        shift = 0;
+        scale = 0;
+        return;
+    }
+    // convert from left to right-shift
+    scale = qs;
+    shift = 31 - exponent;
+    if ( reduced )
+    {
+        scale = (scale >> 16) + (scale >> 15 & 1);
+        // make sure reduced scale does not overflow
+        scale = std::min<int32_t>(scale, 0x7FFF);
+        shift -= 16;
     }
 }
 

@@ -25,7 +25,6 @@ from legit_api_client.models.scan_now_limits import ScanNowLimits
 from legit_api_client.models.scan_now_skipped_target import ScanNowSkippedTarget
 from legit_api_client.models.scan_now_status_actor import ScanNowStatusActor
 from legit_api_client.models.scan_now_target_status import ScanNowTargetStatus
-from legit_api_client.models.scan_now_trigger_status import ScanNowTriggerStatus
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -36,7 +35,7 @@ class ScanNowRequestResponse(BaseModel):
     """ # noqa: E501
     scan_request_id: Optional[UUID] = Field(default=None, alias="scanRequestId")
     repository_id: Optional[StrictStr] = Field(default=None, alias="repositoryId")
-    status: Optional[ScanNowTriggerStatus] = None
+    status: Optional[StrictStr] = Field(default=None, description="Present on HTTP 202: Pending. Omitted on HTTP 200 duplicate responses; poll the status endpoint for execution status.")
     already_running: Optional[StrictBool] = Field(default=None, alias="alreadyRunning")
     triggered_by: Optional[ScanNowStatusActor] = Field(default=None, alias="triggeredBy")
     requested_at: Optional[datetime] = Field(default=None, alias="requestedAt")
@@ -112,6 +111,11 @@ class ScanNowRequestResponse(BaseModel):
         # and model_fields_set contains the field
         if self.repository_id is None and "repository_id" in self.model_fields_set:
             _dict['repositoryId'] = None
+
+        # set to None if status (nullable) is None
+        # and model_fields_set contains the field
+        if self.status is None and "status" in self.model_fields_set:
+            _dict['status'] = None
 
         # set to None if triggered_by (nullable) is None
         # and model_fields_set contains the field

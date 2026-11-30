@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import numpy as np
+from flexcompute.core.validation import raise_first_error
 from pydantic import (
     Field,
     NonNegativeFloat,
@@ -18,7 +19,8 @@ from pydantic import (
 
 from tidy3d._runtime import always_validate
 from tidy3d.components.types import TYPE_TAG_STR
-from tidy3d.constants import HERTZ, MICROMETER, RADIAN, SECOND, inf
+from tidy3d.constants import HERTZ, MICROMETER, RADIAN, SECOND
+from tidy3d.em.translate.components import _present
 from tidy3d.exceptions import SetupError, ValidationError
 from tidy3d.log import log
 
@@ -29,7 +31,7 @@ from .autograd.parallel_adjoint_bases import (
     _build_point_field_bases,
 )
 from .base import Tidy3dBaseModel, cached_property
-from .base_sim.monitor import AbstractMonitor
+from .base_sim.monitor import AbstractMonitor, BoxMonitor
 from .data.data_array import PointDataArray
 from .data.point_cloud import (
     POINT_CLOUD_PERMITTIVITY_COMPONENTS,
@@ -47,6 +49,7 @@ from .diffraction import (
     reciprocal_coords,
     sim_bloch_vecs,
 )
+from .geometry.base import Box
 from .medium import MediumType
 from .microwave.base import MicrowaveBaseModel
 from .mode_spec import ModeSpec
@@ -76,8 +79,6 @@ from .validators import (
 from .viz import ARROW_ALPHA, ARROW_COLOR_MONITOR
 
 if TYPE_CHECKING:
-    from pydantic import FieldValidationInfo
-
     from tidy3d.compat import Self
 
     from .autograd.parallel_adjoint_bases import DiffractionAdjointBasis, ParallelAdjointBasis
@@ -87,7 +88,6 @@ if TYPE_CHECKING:
 BYTES_REAL = 4
 BYTES_COMPLEX = 8
 WARN_NUM_FREQS = 2000
-WARN_NUM_MODES = 100
 MAX_POINT_CLOUD_FIELD_MONITOR_POINTS = 10_000_000
 MAX_POINT_CLOUD_PERMITTIVITY_MONITOR_POINTS = 10_000_000
 DIPOLE_EMISSION_FIELD_COMPONENTS = ("Ex", "Ey", "Ez")
@@ -182,7 +182,7 @@ class Monitor(AbstractMonitor):
     """
 
     interval_space: tuple[Literal[1], Literal[1], Literal[1]] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Spatial Interval",
         description="Number of grid step intervals between monitor recordings. If equal to 1, "
         "there will be no downsampling. If greater than 1, the step will be applied, but the "
@@ -191,7 +191,7 @@ class Monitor(AbstractMonitor):
     )
 
     colocate: Literal[True] = Field(
-        True,
+        default=True,
         title="Colocate Fields",
         description="Defines whether fields are colocated to grid cell boundaries (i.e. to the "
         "primal grid). Can be toggled for field recording monitors and is hard-coded for other "
@@ -199,12 +199,17 @@ class Monitor(AbstractMonitor):
     )
 
     use_colocated_integration: Literal[True] = Field(
-        True,
+        default=True,
         title="Use Colocated Integration",
         description="Whether to use colocated fields for flux, dot products, and overlap "
         "integrals. Hard-coded to ``True`` for most monitor types. Can be toggled on field, "
         "overlap, and flux monitors.",
     )
+
+    @property
+    def _record_colocated(self) -> bool:
+        """Whether the recorded field samples are colocated to primal grid nodes."""
+        return self.colocate
 
     @property
     def _to_solver_monitor(self) -> Self:
@@ -231,6 +236,22 @@ class Monitor(AbstractMonitor):
         return []
 
 
+class AbstractRecordInPMLMonitor(Monitor, BoxMonitor, ABC):
+    """:class:`~tidy3d.Monitor` whose recorded region can be truncated to exclude the absorbing
+    boundary layers."""
+
+    record_in_pml: bool = Field(
+        default=True,
+        title="Record in PML",
+        description="Whether to record data inside the :class:`.PML`, :class:`.StablePML`, and "
+        ":class:`.Absorber` layers at the simulation boundaries, where the fields are not "
+        "physical. If ``False``, the recorded region is truncated to the simulation domain "
+        "(``Simulation.bounds``), keeping only the cells needed to interpolate the data up to "
+        "the domain edge. Surface-integration monitors (flux, field projection) then also only "
+        "integrate over the simulation domain.",
+    )
+
+
 class FreqMonitor(Monitor, ABC):
     """:class:`~tidy3d.Monitor` that records data in the frequency-domain."""
 
@@ -250,8 +271,6 @@ class FreqMonitor(Monitor, ABC):
         "affects the normalization of the frequency-domain fields.",
     )
 
-    _freqs_not_empty = validate_freqs_not_empty()
-    _freqs_lower_bound = validate_freqs_min()
     _warn_num_freqs = validate_freqs_num_not_too_many(WARN_NUM_FREQS)
 
     @cached_property
@@ -267,17 +286,46 @@ class FreqMonitor(Monitor, ABC):
 
 
 class TimeMonitor(Monitor, ABC):
-    """:class:`~tidy3d.Monitor` that records data in the time-domain."""
+    """:class:`~tidy3d.Monitor` that records data in the time-domain.
+
+    Notes
+    -----
+
+        **How is the recording cadence specified?** By at most one of three mutually exclusive
+        fields: ``interval`` (an integer number of time steps between samples), ``sampling_dt``
+        (physical time between samples, in seconds), or ``num_samples`` (a fixed number of
+        uniformly spaced samples over the recording window). When none is provided, the monitor
+        records every time step, as with ``interval=1``; ``interval`` itself stays unset.
+
+        **Which time instants do the recorded fields correspond to?** In FDTD, field components
+        are natively defined at either integer time steps (``E`` in the standard scheme) or
+        half-integer time steps (``H``). All sampling methods linearly interpolate in time as
+        needed so that every returned component corresponds to the same requested instants. With
+        ``interval``, ``E`` is taken from the simulation directly while ``H`` is interpolated to
+        the integer steps; with ``sampling_dt`` / ``num_samples``, the requested instants
+        generally fall between native time steps and both fields are interpolated. The returned
+        time coordinates match the request exactly — there is no snapping to the nearest time
+        step.
+
+        **How is flux recorded in time?** Flux-type monitors first colocate ``E`` and ``H`` to
+        the same sample time and then compute the flux from the colocated fields; the flux is
+        never itself interpolated between time steps.
+
+        **Is the number of samples guaranteed?** The schedule covers the ``[start, stop]`` window
+        assuming the simulation runs its full ``run_time``. If the field-decay shutoff ends the
+        run earlier, samples past the shutoff are not recorded. Cadences finer than the
+        simulation time step ``dt`` are clamped to one sample per time step (with a warning).
+    """
 
     start: NonNegativeFloat = Field(
-        0.0,
+        default=0.0,
         title="Start Time",
         description="Time at which to start monitor recording.",
         json_schema_extra={"units": SECOND},
     )
 
     stop: NonNegativeFloat | None = Field(
-        None,
+        default=None,
         title="Stop Time",
         description="Time at which to stop monitor recording.  "
         "If not specified, record until end of simulation.",
@@ -285,50 +333,112 @@ class TimeMonitor(Monitor, ABC):
     )
 
     interval: PositiveInt | None = Field(
-        None,
+        default=None,
         title="Time Interval",
         description="Sampling rate of the monitor: number of time steps between each measurement. "
         "Set ``interval`` to 1 for the highest possible resolution in time. "
         "Higher integer values downsample the data by measuring every ``interval`` time steps. "
-        "This can be useful for reducing data storage as needed by the application.",
+        "This can be useful for reducing data storage as needed by the application. "
+        "Mutually exclusive with ``sampling_dt`` and ``num_samples``; when none of the three is "
+        "provided, the monitor records every time step.",
+    )
+
+    sampling_dt: PositiveFloat | None = Field(
+        default=None,
+        title="Sampling Time Step",
+        description="Time between recorded samples, in seconds. Unlike ``interval`` (an integer "
+        "number of time steps), this specifies the cadence in physical units. Mutually exclusive "
+        "with ``interval`` and ``num_samples``. If the requested step is finer than the "
+        "simulation time step ``dt``, it is clamped to record every time step.",
+        json_schema_extra={"units": SECOND},
+    )
+
+    num_samples: PositiveInt | None = Field(
+        default=None,
+        title="Number of Samples",
+        description="Number of samples to record, spaced uniformly over the monitor's "
+        "``[start, stop]`` window. The count is exact when the simulation runs its full "
+        "``run_time``; if the field-decay shutoff ends the run earlier, correspondingly fewer "
+        "samples are recorded. Mutually exclusive with ``interval`` and ``sampling_dt``. If "
+        "more samples than available time steps are requested, the count is reduced to one "
+        "sample per time step.",
     )
 
     @model_validator(mode="after")
     @always_validate
-    def _warn_interval_default(self) -> Self:
-        """If all defaults used for time sampler, warn and set ``interval=1`` internally."""
-        val = self.interval
+    def _validate_single_sampling_spec(self) -> Self:
+        """At most one of ``interval`` / ``sampling_dt`` / ``num_samples`` may be set: they are
+        mutually exclusive ways to define the temporal recording cadence."""
+        # A value equal to the field's declared default carries no user signal and is skipped:
+        # subtypes that pin ``interval`` (``ModeTimeMonitor``'s ``Literal[1]``, declared default
+        # ``1``) would otherwise raise this generic error on ``copy()``-revalidated payloads and
+        # shadow their actionable per-field rejection of the physical-sampling fields.
+        set_fields = [
+            name
+            for name, value in (
+                ("interval", self.interval),
+                ("sampling_dt", self.sampling_dt),
+                ("num_samples", self.num_samples),
+            )
+            if value is not None
+            and value != type(self).model_fields[name].default
+            and name in self.model_fields_set
+        ]
+        # Which fields count as set reads their presence, which a loaded schema no longer has:
+        # the core facade passes the fields that are not None to the same rule.
+        from flexcompute.em.monitor.validation import validate_sampling_spec_fields
 
-        if val is None:
-            start = self.start
-            stop = self.stop
-            if start == 0.0 and stop is None:
-                log.warning(
-                    "The monitor 'interval' field was left as its default value, "
-                    "which will set it to 1 internally. "
-                    "A value of 1 means that the data will be sampled at every time step, "
-                    "which may potentially produce more data than desired, "
-                    "depending on the use case. "
-                    "To reduce data storage, one may downsample the data by setting 'interval > 1'"
-                    " or by choosing alternative 'start' and 'stop' values for the time sampling. "
-                    "If you intended to use the highest resolution time sampling, "
-                    "you may suppress this warning "
-                    "by explicitly setting 'interval=1' in the monitor."
-                )
+        _present(self, validate_sampling_spec_fields(set_fields))
+        return self
 
-            # set 'interval = 1' for backwards compatibility
-            object.__setattr__(self, "interval", 1)
+    def _reject_sampling_spec(self, schema: type, fixed_interval: bool = False) -> Self:
+        """Reject ``sampling_dt`` / ``num_samples``, for monitors that support only ``interval``.
 
+        ``schema`` is the moved schema class of the monitor, which carries the fields the core
+        rule reads. With ``fixed_interval``, the monitor records at every step and cannot be
+        downsampled at all, so pointing at ``interval`` would only produce a second failure.
+        """
+        # The subclasses override the presence-sensitive base check by name and call this, so
+        # the actionable message also wins on copies; the condition itself lives in core. It also
+        # runs in fast mode, so it fills a schema with the three fields instead of translating.
+        from flexcompute.em.monitor.validation import (
+            validate_sampling_not_supported,
+        )
+
+        monitor = schema.model_construct(
+            type=self.type, sampling_dt=self.sampling_dt, num_samples=self.num_samples
+        )
+        _present(self, validate_sampling_not_supported(monitor, fixed_interval=fixed_interval))
         return self
 
     @model_validator(mode="after")
-    def stop_greater_than_start(self) -> Self:
-        """Ensure sure stop is greater than or equal to start."""
-        stop = self.stop
-        start = self.start
-        if stop and stop < start:
-            raise SetupError("Monitor start time is greater than stop time.")
+    def _warn_default_interval(self) -> Self:
+        """Warn when no sampling spec is given for the full recording window: the monitor then
+        records every time step (see ``_interval``)."""
+        no_cadence = self.interval is None and self.sampling_dt is None and self.num_samples is None
+        if no_cadence and self.start == 0.0 and self.stop is None:
+            log.warning(
+                "The monitor 'interval' field was left as its default value, "
+                "which will set it to 1 internally. "
+                "A value of 1 means that the data will be sampled at every time step, "
+                "which may potentially produce more data than desired, "
+                "depending on the use case. "
+                "To reduce data storage, one may downsample the data by setting 'interval > 1'"
+                " or by choosing alternative 'start' and 'stop' values for the time sampling. "
+                "If you intended to use the highest resolution time sampling, "
+                "you may suppress this warning "
+                "by explicitly setting 'interval=1' in the monitor.",
+                log_once=True,
+            )
         return self
+
+    @property
+    def _interval(self) -> int | None:
+        """Number of time steps between samples: ``interval`` when given, 1 when no sampling
+        spec is given, and ``None`` when ``sampling_dt`` or ``num_samples`` sets the cadence."""
+        if self.interval is None and self.sampling_dt is None and self.num_samples is None:
+            return 1
+        return self.interval
 
     def time_inds(self, tmesh: ArrayFloat1D) -> tuple[int, int]:
         """Compute the starting and stopping index of the monitor in a given discrete time mesh."""
@@ -359,24 +469,86 @@ class TimeMonitor(Monitor, ABC):
             tind_beg = tbeg[0] if tbeg.size > 0 else tind_end
         return (tind_beg, tind_end)
 
+    def _time_interval(self, tmesh: ArrayFloat1D) -> tuple[float, float]:
+        """Resolve the physical ``[start, stop]`` recording window, in seconds, capped at the given
+        time mesh: the stop is capped at ``max(tmesh)`` (cannot record past the simulation). Used to
+        place ``sampling_dt`` / ``num_samples`` samples exactly; the integer ``interval`` path uses
+        the integer :meth:`time_inds` window directly. The window is returned as requested with no
+        widening: a degenerate ``start == stop`` collapses to a single sample at ``start`` and a
+        window starting past the mesh end yields no samples, matching :meth:`time_inds`."""
+        tmesh = np.array(tmesh)
+        t_beg = self.start
+        t_end = float(tmesh[-1]) if self.stop is None else min(self.stop, float(tmesh[-1]))
+        return (t_beg, t_end)
+
+    def _time_inds_array(self, tmesh: ArrayFloat1D) -> ArrayFloat1D:
+        """The (possibly fractional) FDTD time-step indices at which the monitor records — the
+        single source of truth for the sampling cadence, from which ``num_steps`` and
+        ``time_coords`` derive."""
+        tmesh = np.array(tmesh)
+        if tmesh.size == 0:
+            return np.array([], dtype=float)
+
+        if self.sampling_dt is None and self.num_samples is None:
+            tind_beg, tind_end = self.time_inds(tmesh)
+            return np.arange(tind_beg, tind_end, self._interval, dtype=float)
+
+        dt = 1e-20 if tmesh.size < 2 else float(tmesh[1] - tmesh[0])
+        t_beg, t_end = self._time_interval(tmesh)
+        span = t_end - t_beg
+        if span < 0.0:  # window starts past the simulation end -> no samples (matches time_inds)
+            return np.array([], dtype=float)
+
+        # ``num_samples`` places N endpoint-inclusive samples (N - 1 gaps); a single sample has no
+        # spacing, so use a ``sample_dt`` wider than the window (the count below then yields one).
+        if self.num_samples is not None:
+            sample_dt = span / (self.num_samples - 1) if self.num_samples > 1 else span + dt
+        else:  # sampling_dt
+            sample_dt = self.sampling_dt
+
+        if sample_dt < dt:  # cannot sample finer than the simulation time step
+            self._warn_finer_than_dt()
+            sample_dt = dt
+
+        n = int(np.floor(span / sample_dt + 1e-9)) + 1
+        times = t_beg + np.arange(n) * sample_dt
+        return (times - float(tmesh[0])) / dt
+
+    def _warn_finer_than_dt(self) -> None:
+        """Warn that this monitor's requested sampling was clamped to the time step ``dt``."""
+        # Naming the monitor also keys the once-per-message suppression to it, so each clamped
+        # monitor is reported exactly once however often its cadence is resolved.
+        log.warning(
+            f"The requested time sampling of monitor '{self.name}' is finer than the simulation "
+            "time step 'dt'; it has been clamped to record at every time step. Specify a larger "
+            "'sampling_dt' or a smaller 'num_samples' to suppress this warning.",
+            log_once=True,
+        )
+
     def num_steps(self, tmesh: ArrayFloat1D) -> int:
-        """Compute number of time steps for a time monitor."""
+        """Number of recorded time samples: the length of the resolved sample-index array."""
+        return len(self._time_inds_array(tmesh))
 
-        tind_beg, tind_end = self.time_inds(tmesh)
-        return int((tind_end - tind_beg) / self.interval)
+    def time_coords(self, tmesh: ArrayFloat1D) -> ArrayFloat1D:
+        """Time coordinates at which the monitor records, obtained by interpolating the time mesh at
+        the (possibly fractional) sample indices."""
+        tmesh = np.array(tmesh)
+        if tmesh.size == 0:  # np.interp rejects an empty sample-point array
+            return np.array([], dtype=float)
+        return np.interp(self._time_inds_array(tmesh), np.arange(tmesh.size), tmesh)
 
 
-class AbstractFieldMonitor(Monitor, ABC):
+class AbstractFieldMonitor(AbstractRecordInPMLMonitor, ABC):
     """:class:`~tidy3d.Monitor` that records electromagnetic field data as a function of x,y,z."""
 
     fields: tuple[EMField, ...] = Field(
-        ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"],
+        default=["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"],
         title="Field Components",
         description="Collection of field components to store in the monitor.",
     )
 
     interval_space: tuple[PositiveInt, PositiveInt, PositiveInt] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Spatial Interval",
         description="Number of grid step intervals between monitor recordings. If equal to 1, "
         "there will be no downsampling. If greater than 1, the step will be applied, but the "
@@ -384,14 +556,14 @@ class AbstractFieldMonitor(Monitor, ABC):
     )
 
     colocate: bool = Field(
-        True,
+        default=True,
         title="Colocate Fields",
         description="Toggle whether fields should be colocated to grid cell boundaries (i.e. "
         "primal grid nodes).",
     )
 
     use_colocated_integration: bool = Field(
-        True,
+        default=True,
         title="Use Colocated Integration",
         description="Only takes effect when ``colocate=False``. If ``True``, flux, dot "
         "products, and overlap integrals still use fields interpolated to grid cell "
@@ -399,8 +571,6 @@ class AbstractFieldMonitor(Monitor, ABC):
         "positions. Experimental feature that can give improved accuracy by avoiding "
         "interpolation of fields to Yee cell positions for integration.",
     )
-
-    _colocated_integration_validator = validate_colocated_integration()
 
     def _storage_size_solver(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
         """Size of intermediate data recorded by the monitor during a solver run."""
@@ -420,7 +590,7 @@ class AbstractFieldMonitor(Monitor, ABC):
         return solver_data_size
 
 
-class AbstractAuxFieldMonitor(Monitor, ABC):
+class AbstractAuxFieldMonitor(Monitor, BoxMonitor, ABC):
     """:class:`.Monitor` that records auxiliary fields as a function of x,y,z.
 
     Notes
@@ -431,14 +601,14 @@ class AbstractAuxFieldMonitor(Monitor, ABC):
     """
 
     fields: tuple[AuxField, ...] = Field(
-        (),
+        default=(),
         title="Aux Field Components",
         description="Collection of auxiliary field components to store in the monitor. "
         "Auxiliary fields which are not present in the simulation will be zero.",
     )
 
     interval_space: tuple[PositiveInt, PositiveInt, PositiveInt] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Spatial Interval",
         description="Number of grid step intervals between monitor recordings. If equal to 1, "
         "there will be no downsampling. If greater than 1, the step will be applied, but the "
@@ -446,7 +616,7 @@ class AbstractAuxFieldMonitor(Monitor, ABC):
     )
 
     colocate: bool = Field(
-        True,
+        default=True,
         title="Colocate Fields",
         description="Toggle whether fields should be colocated to grid cell boundaries (i.e. "
         "primal grid nodes).",
@@ -466,10 +636,8 @@ class AbstractAuxFieldMonitor(Monitor, ABC):
         return solver_data_size
 
 
-class PlanarMonitor(Monitor, ABC):
+class PlanarMonitor(Monitor, BoxMonitor, ABC):
     """:class:`~tidy3d.Monitor` that has a planar geometry."""
-
-    _plane_validator = assert_plane()
 
     @cached_property
     def normal_axis(self) -> Axis:
@@ -484,19 +652,19 @@ class AbstractOverlapMonitor(PlanarMonitor, FreqMonitor):
     """
 
     store_fields_direction: Direction | None = Field(
-        None,
+        default=None,
         title="Store Fields",
         description="Propagation direction for the field profiles stored from overlap calculation.",
     )
 
     colocate: bool = Field(
-        True,
+        default=True,
         title="Colocate Fields",
         description="Toggle whether fields should be colocated to grid cell boundaries (i.e. primal grid nodes).",
     )
 
     use_colocated_integration: bool = Field(
-        True,
+        default=True,
         title="Use Colocated Integration",
         description="Only takes effect when ``colocate=False``. If ``True``, dot products "
         "and overlap integrals still use fields interpolated to grid cell boundaries "
@@ -505,16 +673,19 @@ class AbstractOverlapMonitor(PlanarMonitor, FreqMonitor):
         "fields to Yee cell positions for integration.",
     )
 
-    _colocated_integration_validator = validate_colocated_integration()
-
     conjugated_dot_product: bool = Field(
-        True,
+        default=True,
         title="Conjugated Dot Product",
         description="Use conjugated or non-conjugated dot product for overlap/decomposition.",
     )
 
     _draw_overlap_arrows: bool = True
     """Whether to draw arrows in AbstractOverlapMonitor.plot(). Subclasses override to False."""
+
+    @property
+    def _store_fields_direction(self) -> Direction | None:
+        """Propagation direction of the stored field profiles, ``None`` when none are stored."""
+        return self.store_fields_direction
 
     def plot(
         self,
@@ -572,6 +743,11 @@ class AbstractModeMonitor(AbstractOverlapMonitor):
 
     _draw_overlap_arrows: bool = False  # AbstractModeMonitor.plot() draws its own arrows
 
+    _plane_validator = assert_plane()
+    _colocated_integration_validator = validate_colocated_integration()
+    _freqs_not_empty = validate_freqs_not_empty()
+    _freqs_lower_bound = validate_freqs_min()
+
     mode_spec: ModeSpec = Field(
         default_factory=ModeSpec,
         title="Mode Specification",
@@ -579,20 +755,20 @@ class AbstractModeMonitor(AbstractOverlapMonitor):
     )
 
     store_fields_direction: Direction | None = Field(
-        None,
+        default=None,
         title="Store Fields",
         description="Propagation direction for the mode field profiles stored from mode solving.",
     )
 
     colocate: bool = Field(
-        True,
+        default=True,
         title="Colocate Fields",
         description="Toggle whether fields should be colocated to grid cell boundaries (i.e. "
         "primal grid nodes).",
     )
 
     conjugated_dot_product: bool = Field(
-        True,
+        default=True,
         title="Conjugated Dot Product",
         description="Use conjugated or non-conjugated dot product for mode decomposition.",
     )
@@ -647,19 +823,11 @@ class AbstractModeMonitor(AbstractOverlapMonitor):
 
     @field_validator("mode_spec")
     @classmethod
-    def _warn_num_modes(
-        cls: type[ModeMonitor], val: ModeSpec, info: FieldValidationInfo
-    ) -> ModeSpec:
+    def _warn_num_modes(cls: type[ModeMonitor], val: ModeSpec) -> ModeSpec:
         """Warn if number of modes is too large."""
-        if isinstance(val.num_modes, int) and val.num_modes > WARN_NUM_MODES:
-            log.warning(
-                f"A large number ({val.num_modes}) of modes requested in monitor "
-                f"'{info.field_name}'. This can lead to solver slow-down and increased cost. "
-                "Consider decreasing the number of modes and using 'ModeSpec.target_neff' "
-                "to target the modes of interest. This may become a hard limit in future "
-                "Tidy3D versions.",
-                custom_loc=["mode_spec", "num_modes"],
-            )
+        from tidy3d.em.translate.monitor import warn_num_modes
+
+        warn_num_modes(val.num_modes)
         return val
 
     @property
@@ -686,21 +854,21 @@ class AbstractGaussianOverlapMonitor(AbstractOverlapMonitor):
     """
 
     angle_theta: float = Field(
-        0.0,
+        default=0.0,
         title="Polar Angle",
         description="Polar angle of propagation direction.",
         json_schema_extra={"units": RADIAN},
     )
 
     angle_phi: float = Field(
-        0.0,
+        default=0.0,
         title="Azimuth Angle",
         description="Azimuth angle of propagation direction.",
         json_schema_extra={"units": RADIAN},
     )
 
     pol_angle: float = Field(
-        0,
+        default=0,
         title="Polarization Angle",
         description="Specifies the angle between the electric field polarization of the "
         "source and the plane defined by the injection axis and the propagation axis (rad). "
@@ -748,14 +916,14 @@ class GaussianOverlapMonitor(AbstractGaussianOverlapMonitor):
     """
 
     waist_radius: PositiveFloat = Field(
-        1.0,
+        default=1.0,
         title="Waist Radius",
         description="Radius of the beam at the waist.",
         json_schema_extra={"units": MICROMETER},
     )
 
     waist_distance: float = Field(
-        0.0,
+        default=0.0,
         title="Waist Distance",
         description="Distance from the beam waist along the propagation direction. "
         "A positive value places the waist behind the monitor plane (toward the negative normal axis). "
@@ -794,14 +962,14 @@ class AstigmaticGaussianOverlapMonitor(AbstractGaussianOverlapMonitor):
     """
 
     waist_sizes: tuple[PositiveFloat, PositiveFloat] = Field(
-        (1.0, 1.0),
+        default=(1.0, 1.0),
         title="Waist sizes",
         description="Size of the beam at the waist in the local x and y directions.",
         json_schema_extra={"units": MICROMETER},
     )
 
     waist_distances: tuple[float, float] = Field(
-        (0.0, 0.0),
+        default=(0.0, 0.0),
         title="Waist distances",
         description="Distance to the beam waist along the propagation direction "
         "for the waist sizes in the local x and y directions. "
@@ -876,7 +1044,203 @@ class FieldMonitor(AbstractFieldMonitor, FreqMonitor):
         )
 
 
-class PointCloudFieldMonitor(FreqMonitor):
+class FieldStructureMonitor(AbstractFieldMonitor, FreqMonitor):
+    """:class:`~tidy3d.Monitor` that records matched electric field, permittivity, and per-Yee
+    structure-ownership data on their native Yee grids.
+
+    Notes
+    -----
+
+        A composite (frequency-domain) monitor that records, over the same region and frequencies,
+        three matched primitives on their native Yee grids:
+
+        - the electric field components ``Ex``, ``Ey``, ``Ez`` (stored on the Yee grid,
+          ``colocate=False``);
+        - the diagonal, complex relative permittivity ``eps_xx``, ``eps_yy``, ``eps_zz`` (each on
+          the matching ``Ex``/``Ey``/``Ez`` grid);
+        - the per-component structure-ownership maps ``structure_index_x``, ``structure_index_y``,
+          ``structure_index_z``, recording which structure owns each Yee point
+          (``-1`` for the background medium, ``-2`` for a lumped element or an automatic PEC
+          frame, ``i`` for ``simulation.structures[i]``).
+
+        These primitives serve the derived displacement field ``D`` (see :class:`.FieldStructureData`),
+        the absorbed power density, and optical carrier generation
+        (:meth:`.SimulationData.optical_generation`) from a single monitor. The structure-ownership
+        index records structure ownership rather than deduplicated medium identity, so regions that
+        share an optical medium but carry different ``charge`` media (and hence band gaps) stay
+        distinct.
+
+    Example
+    -------
+    >>> monitor = FieldStructureMonitor(
+    ...     center=(1,2,3),
+    ...     size=(2,2,2),
+    ...     freqs=[250e12, 300e12],
+    ...     name='field_structure')
+    """
+
+    # Fixed to the full electric-field set (in order): the displacement field and absorbed power
+    # sum over all three components and the backend reconstructs Ex/Ey/Ez unconditionally, so a
+    # partial or reordered set would silently undercount absorption. A Literal makes this a
+    # schema-level constraint, so no separate validator is needed.
+    fields: tuple[Literal["Ex"], Literal["Ey"], Literal["Ez"]] = Field(
+        default=("Ex", "Ey", "Ez"),
+        title="Field Components",
+        description="Electric field components to record. Fixed to ``Ex``, ``Ey``, and ``Ez``; "
+        "the displacement field and absorbed power require all three.",
+    )
+
+    colocate: Literal[False] = Field(
+        default=False,
+        title="Colocate Fields",
+        description="Field–medium monitors record their constituents on the native Yee grid. "
+        "Colocation is applied only when a colocated derived quantity is requested from "
+        ":class:`.FieldStructureData`.",
+    )
+
+    def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
+        """Size of monitor storage given the number of points after discretization."""
+        # per cell, per frequency: one complex E and one complex eps per requested component
+        field_structure_size = BYTES_COMPLEX * num_cells * len(self.freqs) * (2 * len(self.fields))
+        # per cell: one int32 structure-ownership index per requested component (freq-independent)
+        field_structure_size += BYTES_REAL * num_cells * len(self.fields)
+        return field_structure_size
+
+
+class ModeStructureMonitor(PlanarMonitor):
+    """:class:`~tidy3d.Monitor` that records permittivity and per-Yee structure ownership in the
+    plane of a :class:`.ModeSimulation`, to be paired with the mode fields.
+
+    Notes
+    -----
+
+        The mode-solver counterpart of :class:`.FieldStructureMonitor`, and a deliberately thinner
+        one: it records only the half of the matched set the mode solve does not already produce,
+
+        - the diagonal, complex relative permittivity ``eps_xx``, ``eps_yy``, ``eps_zz`` (each on
+          the matching ``Ex``/``Ey``/``Ez`` Yee grid), at every :attr:`.ModeSimulation.freqs`;
+        - the per-component structure-ownership maps ``structure_index_x``, ``structure_index_y``,
+          ``structure_index_z`` (``-1`` for the background medium, ``-2`` for a lumped element
+          or an automatic PEC frame, ``i`` for ``simulation.structures[i]``), recorded once -- ownership is frequency- and
+          mode-independent.
+
+        The electric field comes from the ordinary mode result, paired with these arrays at read
+        time by :meth:`.ModeSimulationData.field_structure` and
+        :meth:`.ModeSimulationData.optical_generation`, which take the ``mode_index`` and ``freq``
+        to evaluate. Selection stays with :class:`.ModeSimulation` and :class:`.ModeSpec`, which
+        already own ``freqs``, frequency interpolation, and the filtering and sorting that define
+        what ``mode_index`` means, so the monitor carries no ``fields``, ``freqs`` or
+        ``mode_index`` of its own.
+
+        That pairing is only matched while the fields sit at the same Yee positions as the
+        recorded permittivity, so a :class:`.ModeSimulation` carrying this monitor must set
+        ``colocate=False`` and keep all three electric-field components in its ``fields``; both are
+        validated.
+
+        Because mode fields are power-normalized to 1 W, the ``power_scale`` of
+        :meth:`.ModeSimulationData.optical_generation` is the guided power in watts.
+
+        The permittivity recorded here is subpixel-averaged, which
+        :meth:`.ModeSimulation.run_local` can only produce with ``tidy3d-extras`` installed --
+        without it a simulation carrying this monitor is rejected rather than run at reduced
+        accuracy.
+
+    Example
+    -------
+    >>> monitor = ModeStructureMonitor(
+    ...     center=(1,2,0),
+    ...     size=(2,2,0),
+    ...     name='mode_structure')
+    """
+
+    colocate: Literal[False] = Field(
+        default=False,
+        title="Colocate Fields",
+        description="Mode–structure monitors record their constituents on the native Yee grid. "
+        "Colocation is applied only when a colocated derived quantity is requested from the "
+        "matched set assembled by :meth:`.ModeSimulationData.field_structure`.",
+    )
+
+    # ``interval_space`` stays at the base ``Monitor``'s pinned ``(1, 1, 1)``, a deliberate
+    # divergence from :class:`.FieldStructureMonitor` (which inherits a ``PositiveInt`` triple from
+    # ``AbstractFieldMonitor``): downsampling buys little on a single mode cross-section, each
+    # downsampled ownership map is another way for the band-gap gate to land on the wrong side of a
+    # material interface, and downsampled permittivity would no longer line up with the mode fields
+    # it has to pair with.
+
+    # Thin check kept for ``performance``: the planar check is this monitor's only rule, and
+    # translating it on every construction would make it slower to build.
+    _plane_validator = assert_plane()
+
+    def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
+        """Size of monitor storage given the number of points after discretization.
+
+        The recorded frequencies are the simulation's, which a monitor does not know on its own;
+        this sizes one frequency, and :attr:`.ModeSimulation.monitors_data_size` resolves the rest.
+        """
+        return self._storage_size_freqs(num_cells=num_cells, num_freqs=1)
+
+    def _storage_size_freqs(self, num_cells: int, num_freqs: int) -> int:
+        """Storage for ``num_freqs`` recorded frequencies over ``num_cells`` cells."""
+        # per cell, per frequency: one complex permittivity per component
+        mode_structure_size = BYTES_COMPLEX * num_cells * num_freqs * 3
+        # per cell: one int32 structure-ownership index per component (frequency-independent)
+        mode_structure_size += BYTES_REAL * num_cells * 3
+        return mode_structure_size
+
+
+class AbstractPointCloudMonitor(AbstractMonitor, ABC):
+    """Abstract base class for monitors that record at the coordinates of their ``points``.
+
+    ``geometry`` is the bounding box of ``points``; ``center``, ``size`` and ``bounds`` read it,
+    and other :class:`~tidy3d.Box` members are reached through ``geometry``. Each subclass
+    declares ``points`` with its own limits.
+    """
+
+    _skip_sim_bounds_intersection_validation: ClassVar[bool] = True
+
+    @cached_property
+    def geometry(self) -> Box:
+        """Bounding box of ``points``."""
+        values = np.asarray(self.points.values, dtype=float)
+        return Box.from_bounds(values.min(axis=0), values.max(axis=0))
+
+    @property
+    def center(self) -> Coordinate:
+        """Center of the bounding box of ``points``."""
+        return self.geometry.center
+
+    @property
+    def size(self) -> Size:
+        """Size of the bounding box of ``points``."""
+        return self.geometry.size
+
+    @property
+    def bounds(self) -> Bound:
+        """Bounds of the bounding box of ``points``."""
+        return self.geometry.bounds
+
+    @property
+    def num_points(self) -> int:
+        """Number of points sampled by this monitor."""
+        return self.points.sizes["index"]
+
+    def plot(
+        self,
+        x: float | None = None,
+        y: float | None = None,
+        z: float | None = None,
+        ax: Ax = None,
+        **patch_kwargs: Any,
+    ) -> Ax:
+        """Plot the bounding box of ``points`` at a cross section, with this monitor's plot
+        parameters; see :meth:`.Geometry.plot`."""
+        overrides = {key: value for key, value in patch_kwargs.items() if value is not None}
+        patch_kwargs = {**self.plot_params.model_dump(exclude={"type", "attrs"}), **overrides}
+        return self.geometry.plot(x=x, y=y, z=z, ax=ax, **patch_kwargs)
+
+
+class PointCloudFieldMonitor(AbstractPointCloudMonitor, FreqMonitor):
     """:class:`~tidy3d.Monitor` that records electromagnetic fields at arbitrary points.
 
     The monitor stores field components indexed by point and frequency. Point coordinates are
@@ -904,22 +1268,6 @@ class PointCloudFieldMonitor(FreqMonitor):
     ... )
     """
 
-    _skip_sim_bounds_intersection_validation: ClassVar[bool] = True
-
-    center: Coordinate = Field(
-        (0.0, 0.0, 0.0),
-        title="Derived Center",
-        description="Bounding-box center derived from the point cloud coordinates.",
-        json_schema_extra={"units": MICROMETER, "doc_hidden": True},
-    )
-
-    size: tuple[NonNegativeFloat, NonNegativeFloat, NonNegativeFloat] = Field(
-        (0.0, 0.0, 0.0),
-        title="Derived Size",
-        description="Bounding-box size derived from the point cloud coordinates.",
-        json_schema_extra={"units": MICROMETER, "doc_hidden": True},
-    )
-
     points: PointDataArray = Field(
         ...,
         title="Points",
@@ -929,25 +1277,28 @@ class PointCloudFieldMonitor(FreqMonitor):
     )
 
     fields: tuple[PointCloudFieldComponent, ...] = Field(
-        ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"],
+        default=["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"],
         title="Field Components",
         description="Collection of field components to store in the monitor.",
     )
 
     interval_space: tuple[Literal[1], Literal[1], Literal[1]] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Spatial Interval",
         description="Point-cloud field monitors do not support spatial downsampling.",
     )
 
     colocate: Literal[False] = Field(
-        False,
+        default=False,
         title="Colocate Fields",
         description="Point-cloud field monitors do not support field colocation. E and H "
         "components are sampled from native Yee-grid field values; D components are "
         "reconstructed as D / epsilon_0 from raw E samples and matching directional relative "
         "permittivity.",
     )
+
+    _freqs_not_empty = validate_freqs_not_empty()
+    _freqs_lower_bound = validate_freqs_min()
 
     @field_validator("points")
     @classmethod
@@ -964,56 +1315,25 @@ class PointCloudFieldMonitor(FreqMonitor):
             preserve_index=True,
         )
 
+    # Point-cloud monitors pass the core rules a schema that holds only the checked fields,
+    # instead of using the construction path: translating one dumps and reparses the point
+    # array, which about doubles the construction time of a million-point cloud.
     @field_validator("fields")
     @classmethod
     def _validate_unique_fields(
         cls, val: tuple[PointCloudFieldComponent, ...]
     ) -> tuple[PointCloudFieldComponent, ...]:
         """Reject duplicate point-cloud field components before sparse reconstruction."""
-        if len(set(val)) != len(val):
-            raise ValueError("Point-cloud field monitor components must be unique.")
+        from flexcompute.em.monitor.schema import (
+            PointCloudFieldMonitor as PointCloudFieldMonitorSchema,
+        )
+        from flexcompute.em.monitor.validation import (
+            validate_point_cloud_fields_unique,
+        )
+
+        monitor = PointCloudFieldMonitorSchema.model_construct(fields=val)
+        raise_first_error(validate_point_cloud_fields_unique(monitor), ValueError)
         return val
-
-    @staticmethod
-    def _geometry_from_points(
-        points: PointDataArray,
-    ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-        """Compute inherited box geometry from point-cloud bounds."""
-        point_values = np.asarray(points.values, dtype=float)
-        rmin = point_values.min(axis=0)
-        rmax = point_values.max(axis=0)
-        center = tuple(float(val) for val in (rmin + rmax) / 2)
-        size = tuple(float(val) for val in rmax - rmin)
-        return center, size
-
-    @model_validator(mode="after")
-    @always_validate
-    def _derive_geometry_from_points(self) -> Self:
-        """Keep inherited box geometry consistent with the point-cloud bounds."""
-
-        center, size = self._geometry_from_points(self.points)
-        for field_name, derived_value in (("center", center), ("size", size)):
-            if field_name in self.model_fields_set and not np.allclose(
-                getattr(self, field_name), derived_value
-            ):
-                log.warning(
-                    f"PointCloudFieldMonitor '{self.name}' derives '{field_name}' from "
-                    f"'points'; the supplied '{field_name}' value will be ignored.",
-                    custom_loc=[field_name],
-                )
-
-        # ``center`` and ``size`` are inherited box-monitor fields, but for point-cloud monitors
-        # they are derived metadata used by existing monitor bounds paths, not user-controlled
-        # inputs. Normal validation keeps them synchronized; ``validate=False`` callers accept
-        # the usual risk that derived fields may become stale.
-        object.__setattr__(self, "center", center)
-        object.__setattr__(self, "size", size)
-        return self
-
-    @property
-    def num_points(self) -> int:
-        """Number of points sampled by this monitor."""
-        return self.points.sizes["index"]
 
     def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
         """Size of monitor storage given the number of point-cloud samples."""
@@ -1068,7 +1388,7 @@ class DipoleEmissionMonitor(PointCloudFieldMonitor):
     """
 
     fields: tuple[Literal["Ex"], Literal["Ey"], Literal["Ez"]] = Field(
-        DIPOLE_EMISSION_FIELD_COMPONENTS,
+        default=DIPOLE_EMISSION_FIELD_COMPONENTS,
         title="Field Components",
         description="Electric-field components used to evaluate Cartesian dipole orientations.",
         json_schema_extra={"doc_hidden": True},
@@ -1085,7 +1405,7 @@ class DipoleEmissionMonitor(PointCloudFieldMonitor):
     )
 
     store_position_indexes: tuple[NonNegativeInt, ...] = Field(
-        (),
+        default=(),
         title="Stored Position Indexes",
         description=(
             "Zero-based indexes into ``points`` for positions whose individual radiation "
@@ -1096,34 +1416,21 @@ class DipoleEmissionMonitor(PointCloudFieldMonitor):
     @model_validator(mode="after")
     def _validate_dipole_emission_metadata(self) -> Self:
         """Validate reduction metadata dimensions."""
-        position_weights = np.asarray(self.position_weights, dtype=float)
-        if position_weights.shape not in ((self.num_points,), np.asarray(self.points.values).shape):
-            self._raise_validation_error_at_loc(
-                "'position_weights' must have one value per point or match the shape of 'points'.",
-                "position_weights",
-            )
-        if not np.all(np.isfinite(position_weights)) or np.any(position_weights < 0):
-            self._raise_validation_error_at_loc(
-                "'position_weights' must contain finite nonnegative values.",
-                "position_weights",
-            )
-        if not np.any(position_weights > 0):
-            self._raise_validation_error_at_loc(
-                "'position_weights' must not be all zero (no emitters).",
-                "position_weights",
-            )
+        # Same reason as ``PointCloudFieldMonitor._validate_unique_fields`` above: the point
+        # array makes translating this class on construction expensive.
+        from flexcompute.em.monitor.schema import (
+            DipoleEmissionMonitor as DipoleEmissionMonitorSchema,
+        )
+        from flexcompute.em.monitor.validation import (
+            validate_dipole_emission_metadata,
+        )
 
-        if len(set(self.store_position_indexes)) != len(self.store_position_indexes):
-            self._raise_validation_error_at_loc(
-                "'store_position_indexes' must not contain duplicates.",
-                "store_position_indexes",
-            )
-        if self.store_position_indexes and max(self.store_position_indexes) >= self.num_points:
-            self._raise_validation_error_at_loc(
-                "'store_position_indexes' entries must be valid point indexes.",
-                "store_position_indexes",
-            )
-
+        monitor = DipoleEmissionMonitorSchema.model_construct(
+            points=self.points,
+            position_weights=self.position_weights,
+            store_position_indexes=self.store_position_indexes,
+        )
+        _present(self, validate_dipole_emission_metadata(monitor))
         return self
 
     def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
@@ -1188,6 +1495,84 @@ class FieldTimeMonitor(AbstractFieldMonitor, TimeMonitor):
         return BYTES_REAL * num_steps * num_cells * len(self.fields)
 
 
+class FieldStructureTimeMonitor(AbstractFieldMonitor, TimeMonitor):
+    """:class:`~tidy3d.Monitor` that records the electric field over time together with the
+    permittivity and conductivity the time stepping applies and the per-Yee structure ownership,
+    on their native Yee grids.
+
+    Notes
+    -----
+
+        The time-domain counterpart of :class:`.FieldStructureMonitor`. Over the same region it
+        records:
+
+        - the electric field components ``Ex``, ``Ey``, ``Ez`` at the sampled times (on the Yee
+          grid, ``colocate=False``);
+        - the frequency-independent relative permittivity ``eps_xx``, ``eps_yy``, ``eps_zz`` and
+          conductivity ``sigma_xx``, ``sigma_yy``, ``sigma_zz`` the solver applies to each
+          component, including the averaging at material interfaces and the correction near PEC
+          edges; the permittivity is NaN at PEC points and in dispersive media, whose update
+          also carries their pole currents;
+        - the per-component structure-ownership maps ``structure_index_x``, ``structure_index_y``,
+          ``structure_index_z`` (``-1`` for the background medium, ``-2`` for a lumped element
+          or an automatic PEC frame, ``i`` for ``simulation.structures[i]``).
+
+        These serve the loss current density ``J = sigma * E(t)``, the loss power density
+        ``p = sum_i sigma_ii E_i(t)^2`` (see :class:`.FieldStructureTimeData`), and the loss per
+        structure over time (:meth:`.SimulationData.per_structure_loss`).
+
+        Only loss through a static conductivity is recorded: a :class:`.Medium` with
+        ``conductivity``, or a lossy metal solved as a volume (``subpixel=False`` on a grid that
+        resolves the skin depth). Most RF models carry little of their loss that way:
+
+        - A dispersive medium carries all of its loss or gain, its conductivity included, in pole
+          currents, which are not recorded. This includes the dielectrics of the RF material
+          library and loss-tangent fits. One with loss or gain in the simulation band is accepted
+          with a warning, and :meth:`.SimulationData.per_structure_loss` reports NaN for it; a
+          lossless one is recorded exactly. A nonlinear medium is treated the same way.
+        - A lossy metal under the surface impedance method, the default, loses power at its
+          surface, which no time-domain monitor records: ``per_structure_loss`` reports NaN for
+          it, with a warning. A PEC loses no power and is reported as 0 W.
+        - A fully anisotropic or time-modulated medium has no static per-component conductivity,
+          so a simulation where one reaches the monitor is rejected.
+
+    Example
+    -------
+    >>> monitor = FieldStructureTimeMonitor(
+    ...     center=(1,2,3),
+    ...     size=(2,2,2),
+    ...     interval=10,
+    ...     name='loss_time')
+    """
+
+    # Fixed to the full electric-field set (in order): the loss power density sums over all three
+    # components, so a partial set would silently undercount it.
+    fields: tuple[Literal["Ex"], Literal["Ey"], Literal["Ez"]] = Field(
+        default=("Ex", "Ey", "Ez"),
+        title="Field Components",
+        description="Electric field components to record. Fixed to ``Ex``, ``Ey``, and ``Ez``; "
+        "the loss power density requires all three.",
+    )
+
+    colocate: Literal[False] = Field(
+        default=False,
+        title="Colocate Fields",
+        description="The field, conductivity and structure ownership are recorded on the native "
+        "Yee grid. Colocation is applied only when a colocated derived quantity is requested from "
+        ":class:`.FieldStructureTimeData`.",
+    )
+
+    def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
+        """Size of monitor storage given the number of points after discretization."""
+        # per cell, per time step: one real E per component
+        num_steps = self.num_steps(tmesh)
+        size = BYTES_REAL * num_steps * num_cells * len(self.fields)
+        # per cell, per component: one real permittivity, one real conductivity and one int32
+        # structure-ownership index
+        size += 3 * BYTES_REAL * num_cells * len(self.fields)
+        return size
+
+
 class AuxFieldTimeMonitor(AbstractAuxFieldMonitor, TimeMonitor):
     """:class:`.Monitor` that records auxiliary fields in the time domain.
 
@@ -1210,6 +1595,21 @@ class AuxFieldTimeMonitor(AbstractAuxFieldMonitor, TimeMonitor):
     ...     name='aux_monitor')
     """
 
+    @model_validator(mode="after")
+    @always_validate
+    def _validate_single_sampling_spec(self) -> Self:
+        """Time sampling for this monitor is specified via ``interval`` only.
+
+        Overrides the base mutual-exclusivity check by name so the actionable per-field
+        rejection fires on every path -- construction and ``copy()``/``updated_copy()``
+        re-validation alike -- and is never shadowed by the generic error when the payload
+        carries an ``interval`` alongside a physical-sampling field."""
+        from flexcompute.em.monitor.schema import (
+            AuxFieldTimeMonitor as AuxFieldTimeMonitorSchema,
+        )
+
+        return self._reject_sampling_spec(AuxFieldTimeMonitorSchema)
+
     def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
         """Size of monitor storage given the number of points after discretization."""
         # stores 1 real number per grid cell, per time step, per field
@@ -1221,14 +1621,14 @@ class AbstractMediumPropertyMonitor(FreqMonitor, ABC):
     """:class:`~tidy3d.Monitor` that records material properties in the frequency domain."""
 
     colocate: Literal[False] = Field(
-        False,
+        default=False,
         title="Colocate Fields",
         description="Colocation turned off, since colocated medium property values do not have a "
         "physical meaning - they do not correspond to the subpixel-averaged ones.",
     )
 
     interval_space: tuple[PositiveInt, PositiveInt, PositiveInt] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Spatial Interval",
         description="Number of grid step intervals between monitor recordings. If equal to 1, "
         "there will be no downsampling. If greater than 1, the step will be applied, but the "
@@ -1241,8 +1641,13 @@ class AbstractMediumPropertyMonitor(FreqMonitor, ABC):
         description="This field is ignored in this monitor.",
     )
 
+    # Thin checks kept for ``performance``: the freqs checks are these monitors' only rules, and
+    # translating one on every construction would make it slower to build.
+    _freqs_not_empty = validate_freqs_not_empty()
+    _freqs_lower_bound = validate_freqs_min()
 
-class MediumMonitor(AbstractMediumPropertyMonitor):
+
+class MediumMonitor(AbstractMediumPropertyMonitor, AbstractRecordInPMLMonitor):
     """:class:`~tidy3d.Monitor` that records the diagonal components of the complex-valued relative
     permittivity and permeability tensor in the frequency domain. The recorded data has the same shape as a
     :class:`.FieldMonitor` of the same geometry: the permittivity and permeability values are saved at the
@@ -1271,7 +1676,7 @@ class MediumMonitor(AbstractMediumPropertyMonitor):
         return BYTES_COMPLEX * num_cells * len(self.freqs) * 6
 
 
-class PermittivityMonitor(AbstractMediumPropertyMonitor):
+class PermittivityMonitor(AbstractMediumPropertyMonitor, AbstractRecordInPMLMonitor):
     """:class:`~tidy3d.Monitor` that records the diagonal components of the complex-valued relative
     permittivity tensor in the frequency domain. The recorded data has the same shape as a
     :class:`.FieldMonitor` of the same geometry: the permittivity values are saved at the
@@ -1300,7 +1705,7 @@ class PermittivityMonitor(AbstractMediumPropertyMonitor):
         return BYTES_COMPLEX * num_cells * len(self.freqs) * 3
 
 
-class PointCloudPermittivityMonitor(AbstractMediumPropertyMonitor):
+class PointCloudPermittivityMonitor(AbstractPointCloudMonitor, AbstractMediumPropertyMonitor):
     """:class:`~tidy3d.Monitor` that records permittivity for arbitrary requested points.
 
     The monitor samples diagonal permittivity components using nearest-neighbor selection on each
@@ -1309,22 +1714,6 @@ class PointCloudPermittivityMonitor(AbstractMediumPropertyMonitor):
     of the permittivity tensor, matching :class:`.PermittivityMonitor`. Point order and duplicate
     points are preserved.
     """
-
-    _skip_sim_bounds_intersection_validation: ClassVar[bool] = True
-
-    center: Coordinate = Field(
-        (0.0, 0.0, 0.0),
-        title="Derived Center",
-        description="Bounding-box center derived from the point cloud coordinates.",
-        json_schema_extra={"units": MICROMETER, "doc_hidden": True},
-    )
-
-    size: tuple[NonNegativeFloat, NonNegativeFloat, NonNegativeFloat] = Field(
-        (0.0, 0.0, 0.0),
-        title="Derived Size",
-        description="Bounding-box size derived from the point cloud coordinates.",
-        json_schema_extra={"units": MICROMETER, "doc_hidden": True},
-    )
 
     points: PointDataArray = Field(
         ...,
@@ -1337,7 +1726,7 @@ class PointCloudPermittivityMonitor(AbstractMediumPropertyMonitor):
     )
 
     interval_space: tuple[Literal[1], Literal[1], Literal[1]] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Spatial Interval",
         description="Point-cloud permittivity monitors do not support spatial downsampling.",
     )
@@ -1357,31 +1746,6 @@ class PointCloudPermittivityMonitor(AbstractMediumPropertyMonitor):
             preserve_index=True,
         )
 
-    @model_validator(mode="after")
-    @always_validate
-    def _derive_geometry_from_points(self) -> Self:
-        """Keep inherited box geometry consistent with the point-cloud bounds."""
-
-        center, size = PointCloudFieldMonitor._geometry_from_points(self.points)
-        for field_name, derived_value in (("center", center), ("size", size)):
-            if field_name in self.model_fields_set and not np.allclose(
-                getattr(self, field_name), derived_value
-            ):
-                log.warning(
-                    f"PointCloudPermittivityMonitor '{self.name}' derives '{field_name}' from "
-                    f"'points'; the supplied '{field_name}' value will be ignored.",
-                    custom_loc=[field_name],
-                )
-
-        object.__setattr__(self, "center", center)
-        object.__setattr__(self, "size", size)
-        return self
-
-    @property
-    def num_points(self) -> int:
-        """Number of points sampled by this monitor."""
-        return self.points.sizes["index"]
-
     def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
         """Size of monitor storage given the number of point-cloud samples."""
         points_size = self.points.values.nbytes
@@ -1400,12 +1764,12 @@ class PointCloudPermittivityMonitor(AbstractMediumPropertyMonitor):
         )
 
 
-class SurfaceIntegrationMonitor(Monitor, ABC):
+class SurfaceIntegrationMonitor(AbstractRecordInPMLMonitor, ABC):
     """Abstract class for monitors that perform surface integrals during the solver run, as in
     flux and near to far transformations."""
 
     use_colocated_integration: bool = Field(
-        True,
+        default=True,
         title="Use Colocated Integration",
         description="Selects the surface-integration scheme. If ``True`` (default), the integral "
         "is computed from fields colocated to the grid cell boundaries (primal nodes). If "
@@ -1413,33 +1777,29 @@ class SurfaceIntegrationMonitor(Monitor, ABC):
         "field components stay at their tangential positions.",
     )
 
-    colocate: bool = Field(
-        True,
+    colocate: Literal[True] = Field(
+        default=True,
         title="Colocate Fields",
-        description="Governed by ``use_colocated_integration`` and not set independently for "
-        "surface-integration monitors: it mirrors that value, so the solver records colocated "
-        "fields exactly when the integration is colocated.",
+        description="Always ``True`` for surface-integration monitors; select the integration "
+        "scheme with ``use_colocated_integration``.",
+        json_schema_extra={"doc_hidden": True},
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def _colocate_follows_integration(cls, data: Any) -> Any:
-        """``colocate`` is derived from ``use_colocated_integration`` for surface-integration
-        monitors (it is not a user knob), giving every consumer a single source of truth."""
-        if isinstance(data, dict):
-            data = {**data, "colocate": data.get("use_colocated_integration", True)}
-        return data
+    @property
+    def _record_colocated(self) -> bool:
+        """Whether the recorded field samples are colocated to primal grid nodes."""
+        return self.use_colocated_integration
 
     normal_dir: Direction | None = Field(
-        None,
+        default=None,
         title="Normal Vector Orientation",
         description="Direction of the surface monitor's normal vector w.r.t. "
         "the positive x, y or z unit vectors. Must be one of ``'+'`` or ``'-'``. "
-        "Applies to surface monitors only, and defaults to ``'+'`` if not provided.",
+        "Applies to surface monitors only; surfaces use ``'+'`` when it is not provided.",
     )
 
     exclude_surfaces: tuple[BoxSurface, ...] | None = Field(
-        None,
+        default=None,
         title="Excluded Surfaces",
         description="Surfaces to exclude in the integration, if a volume monitor.",
     )
@@ -1452,35 +1812,22 @@ class SurfaceIntegrationMonitor(Monitor, ABC):
         return [self]
 
     @model_validator(mode="after")
-    @always_validate
-    def normal_dir_exists_for_surface(self) -> Self:
-        """If the monitor is a surface, set default ``normal_dir`` if not provided.
-        If the monitor is a box, warn that ``normal_dir`` is relevant only for surfaces."""
-        if self.size.count(0.0) != 1:
-            if self.normal_dir is not None:
-                log.warning(
-                    "The ``normal_dir`` field is relevant only for surface monitors "
-                    f"and will be ignored for monitor {self.name}, which is a box."
-                )
-        else:
-            if self.normal_dir is None:
-                object.__setattr__(self, "normal_dir", "+")
-        return self
-
-    @model_validator(mode="after")
-    def check_excluded_surfaces(self) -> Self:
-        """Error if ``exclude_surfaces`` is provided for a surface monitor."""
-        exclude_surfaces = self.exclude_surfaces
-        if exclude_surfaces is None:
-            return self
-        name = self.name
-        size = self.size
-        if size.count(0.0) > 0:
-            raise SetupError(
-                f"Can't specify ``exclude_surfaces`` for surface monitor {name}; "
-                "valid for box monitors only."
+    def _warn_normal_dir_on_box(self) -> Self:
+        """If the monitor is a box, warn that ``normal_dir`` is relevant only for surfaces."""
+        if self.size.count(0.0) != 1 and self.normal_dir is not None:
+            log.warning(
+                "The ``normal_dir`` field is relevant only for surface monitors "
+                f"and will be ignored for monitor {self.name}, which is a box."
             )
         return self
+
+    @property
+    def _normal_dir(self) -> Direction | None:
+        """Direction of the normal vector: ``normal_dir`` when given, ``'+'`` for a surface
+        without one, and ``None`` for a box without one."""
+        if self.normal_dir is None and self.size.count(0.0) == 1:
+            return "+"
+        return self.normal_dir
 
     def _storage_size_solver(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
         """Size of intermediate data recorded by the monitor during a solver run."""
@@ -1539,7 +1886,7 @@ class FluxMonitor(AbstractFluxMonitor, FreqMonitor):
     """
 
     enable_adjoint: bool = Field(
-        False,
+        default=False,
         title="Enable Adjoint",
         description="Enable adjoint differentiation for this flux monitor. When ``True``, "
         "autograd forward runs store hidden tangential field data on this monitor's "
@@ -1573,21 +1920,8 @@ class FluxMonitor(AbstractFluxMonitor, FreqMonitor):
             name=name,
             colocate=self.use_colocated_integration,
             use_colocated_integration=self.use_colocated_integration,
+            record_in_pml=self.record_in_pml,
         )
-
-    @model_validator(mode="after")
-    def _validate_adjoint_surfaces_exist(self) -> Self:
-        """Adjoint tracking requires at least one surface for hidden field storage."""
-        if self.enable_adjoint and not self.integration_surfaces:
-            self._raise_validation_error_at_loc(
-                SetupError(
-                    f"FluxMonitor '{self.name}' has 'enable_adjoint=True' but no "
-                    "integration surfaces. Remove at least one entry from 'exclude_surfaces' "
-                    "or set 'enable_adjoint=False' for this monitor."
-                ),
-                "exclude_surfaces",
-            )
-        return self
 
     def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
         """Size of monitor storage given the number of points after discretization."""
@@ -1739,14 +2073,14 @@ class ModeSolverMonitor(AbstractModeMonitor):
     """
 
     direction: Direction = Field(
-        "+",
+        default="+",
         title="Propagation Direction",
         description="Direction of waveguide mode propagation along the axis defined by its normal "
         "dimension.",
     )
 
     fields: tuple[EMField, ...] = Field(
-        ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"),
+        default=("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"),
         title="Field Components",
         description="Collection of field components to store in the monitor. Note that some "
         "methods like ``flux``, ``dot`` require all tangential field components, while others "
@@ -1759,20 +2093,30 @@ class ModeSolverMonitor(AbstractModeMonitor):
         return self.mode_spec._sampling_freqs_mode_solver_data(freqs=self.freqs)
 
     @model_validator(mode="after")
-    @always_validate
-    def set_store_fields(self) -> Self:
+    def _check_store_fields_direction(self) -> Self:
         """Ensure 'store_fields_direction' is compatible with 'direction'."""
-        store_fields_direction = self.store_fields_direction
-        direction = self.direction
-        if store_fields_direction is None:
-            object.__setattr__(self, "store_fields_direction", direction)
-        elif store_fields_direction != direction:
-            self._raise_validation_error_at_loc(
-                f"The values of 'direction' ({direction}) and 'store_fields_direction' "
-                f"({store_fields_direction}) must be equal.",
-                "store_fields_direction",
-            )
+        # Not on the construction path: ``MicrowaveModeSolverMonitor`` subclasses this class
+        # and is not migrated yet, so the check stays here.
+        from flexcompute.em.monitor.schema import (
+            ModeSolverMonitor as ModeSolverMonitorSchema,
+        )
+        from flexcompute.em.monitor.validation import (
+            validate_store_fields_direction,
+        )
+
+        monitor = ModeSolverMonitorSchema.model_construct(
+            direction=self.direction, store_fields_direction=self.store_fields_direction
+        )
+        _present(self, validate_store_fields_direction(monitor))
         return self
+
+    @property
+    def _store_fields_direction(self) -> Direction:
+        """Propagation direction of the stored mode fields: ``store_fields_direction`` when
+        given, else ``direction``."""
+        if self.store_fields_direction is None:
+            return self.direction
+        return self.store_fields_direction
 
     def storage_size(self, num_cells: int, tmesh: int) -> int:
         """Size of monitor storage given the number of points after discretization."""
@@ -1828,7 +2172,7 @@ class ModeTimeMonitor(TimeMonitor, PlanarMonitor):
     )
 
     freq_spec: PositiveFloat | None = Field(
-        None,
+        default=None,
         title="Frequency Specification",
         description="Single frequency at which the mode profiles are solved for the time-domain "
         "modal decomposition. If ``None``, the central frequency of the first source is used (so "
@@ -1836,15 +2180,26 @@ class ModeTimeMonitor(TimeMonitor, PlanarMonitor):
     )
 
     interval: Literal[1] = Field(
-        1,
+        default=1,
         title="Time Interval",
         description="Sampling rate of the monitor: number of time steps between each measurement. "
         "Currently must be ``1`` (downsampling of time-domain modal amplitudes is not yet "
         "supported).",
     )
 
+    @field_validator("interval", mode="before")
+    @classmethod
+    def _interval_none_is_default(cls, val: int | None) -> int:
+        """Accept ``interval=None`` as "use the default" (which is the pinned ``1``).
+
+        ``None`` means an unset cadence throughout ``TimeMonitor`` (the base clearing idiom
+        ``updated_copy(interval=None, sampling_dt=...)``); without this coercion the pinned
+        ``Literal[1]`` rejects ``None`` at field parsing, before the model validator can raise
+        the actionable "does not support" error for the physical-sampling fields."""
+        return 1 if val is None else val
+
     colocate: Literal[False] = Field(
-        False,
+        default=False,
         title="Colocate Fields",
         description="Hard-coded to ``False``: ``ModeTimeMonitor`` overlaps Yee-native fields "
         "against per-component primal / dual mode profiles, so colocation to the primal "
@@ -1852,23 +2207,28 @@ class ModeTimeMonitor(TimeMonitor, PlanarMonitor):
     )
 
     use_colocated_integration: Literal[False] = Field(
-        False,
+        default=False,
         title="Use Colocated Integration",
         description="Hard-coded to ``False``: overlap weights are built from per-axis primal × "
         "dual cell widths, matching the Yee-staggered field sampling.",
     )
 
     @model_validator(mode="after")
-    def _validate_no_rotated_plane(self) -> Self:
-        """ModeTimeMonitor doesn't support rotated mode planes yet."""
-        if abs(self.mode_spec.angle_theta) > 0 and self.mode_spec.angle_rotation:
-            self._raise_validation_error_at_loc(
-                "'ModeTimeMonitor' does not yet support rotated mode planes "
-                f"('angle_rotation=True' with 'angle_theta={self.mode_spec.angle_theta}'). "
-                "Use 'angle_theta=0' or set 'angle_rotation=False'.",
-                "mode_spec",
-            )
-        return self
+    @always_validate
+    def _validate_single_sampling_spec(self) -> Self:
+        """Time sampling for this monitor is specified via ``interval`` only.
+
+        Overrides the base mutual-exclusivity check by name so the actionable per-field
+        rejection fires on every path -- construction and ``copy()``/``updated_copy()``
+        re-validation alike -- and is never shadowed by the generic error when the payload
+        carries the pinned ``interval`` alongside a physical-sampling field.
+
+        ``interval`` is pinned to 1 here, so the message must not send the user to it."""
+        from flexcompute.em.monitor.schema import (
+            ModeTimeMonitor as ModeTimeMonitorSchema,
+        )
+
+        return self._reject_sampling_spec(ModeTimeMonitorSchema, fixed_interval=True)
 
     def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
         """Size of the final ``modeAmps`` payload returned to the user."""
@@ -1882,10 +2242,13 @@ class ModeTimeMonitor(TimeMonitor, PlanarMonitor):
         num_modes = self.mode_spec.num_modes
         num_dirs = 2
 
-        # Per-point sampled E + H (3 complex components each) plus per-point mode
-        # weights for the feedthrough overlap.
+        # Per-point sampled E + H (3 complex components each), per-point mode weights for the
+        # feedthrough overlap, and one complex-equivalent each for the staggered-area prefactor
+        # pair and the overlap accumulators — in lockstep with the backend estimate
+        # (``tidy3d_backend.memory.monitors_memory``: ``8*num_modes*num_dirs + 4`` floats/point on
+        # top of the curr/snap base).
         per_pt = num_cells * (
-            6 * BYTES_COMPLEX + num_modes * num_dirs * 4 * BYTES_COMPLEX + BYTES_COMPLEX
+            6 * BYTES_COMPLEX + num_modes * num_dirs * 4 * BYTES_COMPLEX + 2 * BYTES_COMPLEX
         )
 
         # Final payload (running modeAmps over all sampled timesteps).
@@ -1928,9 +2291,21 @@ class FieldProjectionSurface(Tidy3dBaseModel):
     @classmethod
     def is_plane(cls, val: FieldMonitor) -> FieldMonitor:
         """Ensures that the monitor is a plane, i.e., its ``size`` attribute has exactly 1 zero"""
-        size = val.size
-        if size.count(0.0) != 1:
-            raise ValidationError(f"Monitor '{val.name}' must be planar, given size={size}")
+        from flexcompute.em.monitor.schema import (
+            FieldMonitor as FieldMonitorSchema,
+        )
+        from flexcompute.em.monitor.schema import (
+            FieldProjectionSurface as FieldProjectionSurfaceSchema,
+        )
+        from flexcompute.em.monitor.validation import (
+            validate_projection_surface_planar,
+        )
+
+        # Thin check kept for ``field order``: it reports next to the other field errors, which the
+        # construction path cannot reproduce. The facade repeats it after construction.
+        monitor = FieldMonitorSchema.model_construct(name=val.name, size=val.size)
+        surface = FieldProjectionSurfaceSchema.model_construct(monitor=monitor)
+        raise_first_error(validate_projection_surface_planar(surface), ValidationError)
         return val
 
 
@@ -1939,24 +2314,8 @@ class AbstractFieldProjectionMonitor(SurfaceIntegrationMonitor, FreqMonitor):
     and projects them to a given set of observation points.
     """
 
-    colocate: Literal[True] = Field(
-        True,
-        title="Colocate Fields",
-        description="Field projection evaluates the equivalent surface currents from fields "
-        "colocated to the grid boundaries (i.e. primal grid nodes), so colocation cannot be "
-        "disabled for field-projection monitors.",
-    )
-
-    use_colocated_integration: Literal[True] = Field(
-        True,
-        title="Use Colocated Integration",
-        description="Field projection always integrates colocated surface currents; the "
-        "native-Yee surface integration is not yet supported for field-projection monitors. "
-        "The inherited validator derives ``colocate=True`` from this.",
-    )
-
     custom_origin: Coordinate | None = Field(
-        None,
+        default=None,
         title="Local Origin",
         description="Local origin used for defining observation points. If ``None``, uses the "
         "monitor's center.",
@@ -1964,7 +2323,7 @@ class AbstractFieldProjectionMonitor(SurfaceIntegrationMonitor, FreqMonitor):
     )
 
     far_field_approx: bool = Field(
-        True,
+        default=True,
         title="Far Field Approximation",
         description="Whether to enable the far field approximation when projecting fields. "
         "If ``True``, terms that decay as O(1/r^2) are ignored, as are the radial components "
@@ -1974,7 +2333,7 @@ class AbstractFieldProjectionMonitor(SurfaceIntegrationMonitor, FreqMonitor):
     )
 
     interval_space: tuple[PositiveInt, PositiveInt, PositiveInt] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Spatial Interval",
         description="Number of grid step intervals at which near fields are recorded for "
         "projection to the far field, along each direction. If equal to 1, there will be no "
@@ -1987,7 +2346,7 @@ class AbstractFieldProjectionMonitor(SurfaceIntegrationMonitor, FreqMonitor):
     )
 
     window_size: tuple[NonNegativeFloat, NonNegativeFloat] = Field(
-        (0, 0),
+        default=(0, 0),
         title="Spatial filtering window size",
         description="Size of the transition region of the windowing function used to ensure that "
         "the recorded near fields decay to zero near the edges of the monitor. "
@@ -2004,7 +2363,7 @@ class AbstractFieldProjectionMonitor(SurfaceIntegrationMonitor, FreqMonitor):
     )
 
     medium: MediumType | None = Field(
-        None,
+        default=None,
         discriminator=TYPE_TAG_STR,
         title="Projection medium",
         description="Medium through which to project fields. Generally, the fields should be "
@@ -2014,34 +2373,20 @@ class AbstractFieldProjectionMonitor(SurfaceIntegrationMonitor, FreqMonitor):
         "non-default ``medium``.",
     )
 
-    @model_validator(mode="after")
-    def window_size_for_surface(self) -> Self:
-        """Ensures that windowing is applied for surface monitors only."""
-        val = self.window_size
-        size = self.size
-        name = self.name
-
-        if size.count(0.0) != 1:
-            if val != (0, 0):
-                raise ValidationError(
-                    f"A non-zero 'window_size' cannot be used for projection monitor '{name}'. "
-                    "Windowing can be applied only for surface projection monitors."
-                )
-        return self
-
     @field_validator("window_size")
     @classmethod
-    def window_size_leq_one(
-        cls: type[AbstractFieldProjectionMonitor],
-        val: tuple[float, float],
-        info: FieldValidationInfo,
-    ) -> tuple[float, float]:
+    def window_size_leq_one(cls, val: tuple[float, float]) -> tuple[float, float]:
         """Ensures that each component of the window size is less than or equal to 1."""
-        if val[0] > 1 or val[1] > 1:
-            raise ValidationError(
-                f"Each component of 'window_size' for monitor '{info.field_name}' "
-                "must be less than or equal to 1."
-            )
+        from flexcompute.em.monitor.schema import (
+            FieldProjectionAngleMonitor as FieldProjectionAngleMonitorSchema,
+        )
+        from flexcompute.em.monitor.validation import validate_window_size_leq_one
+
+        # Thin check kept for ``field order``: it reports next to the other field errors, which the
+        # construction path cannot reproduce. The facade repeats it after construction. The rule
+        # reads only ``window_size``, which every projection monitor schema declares.
+        monitor = FieldProjectionAngleMonitorSchema.model_construct(window_size=val)
+        raise_first_error(validate_window_size_leq_one(monitor), ValidationError)
         return val
 
     @property
@@ -2055,9 +2400,12 @@ class AbstractFieldProjectionMonitor(SurfaceIntegrationMonitor, FreqMonitor):
                     size=surface.size,
                     freqs=self.freqs,
                     name=surface.name,
-                    colocate=True,
+                    colocate=self.use_colocated_integration,
+                    use_colocated_integration=self.use_colocated_integration,
+                    interval_space=self.interval_space,
+                    record_in_pml=self.record_in_pml,
                 ),
-                normal_dir=surface.normal_dir,
+                normal_dir=surface._normal_dir,
             )
             for surface in surfaces
         ]
@@ -2182,7 +2530,7 @@ class FieldProjectionAngleMonitor(AbstractFieldProjectionMonitor):
         If the projection distance is comparable to the size of the device, we recommend setting
         :attr:`far_field_approx` to ``False``.
 
-        .. image:: ../../notebooks/img/n2f_diagram.png
+        .. image:: ../../notebooks/ZonePlateFieldProjection/assets/n2f_diagram.png
 
         .. TODO Fix that image so remove right irrelevant side
 
@@ -2232,7 +2580,7 @@ class FieldProjectionAngleMonitor(AbstractFieldProjectionMonitor):
     """
 
     proj_distance: float = Field(
-        1e6,
+        default=1e6,
         title="Projection Distance",
         description="Radial distance of the projection points from ``local_origin``.",
         json_schema_extra={"units": MICROMETER},
@@ -2297,7 +2645,7 @@ class DirectivityMonitor(MicrowaveBaseModel, FieldProjectionAngleMonitor, FluxMo
     enable_adjoint: ClassVar[bool] = False
 
     far_field_approx: Literal[True] = Field(
-        True,
+        default=True,
         title="Far Field Approximation",
         description="Directivity calculations require the far field approximation. "
         "This field is hard-coded to be ``True`` and cannot be changed.",
@@ -2344,7 +2692,7 @@ class FieldProjectionCartesianMonitor(AbstractFieldProjectionMonitor):
         encloses the device, it is advisable to pick the size of the monitor such that the
         recorded near fields decay to negligible values near the edges of the monitor.
 
-        .. image:: ../../notebooks/img/n2f_diagram.png
+        .. image:: ../../notebooks/ZonePlateFieldProjection/assets/n2f_diagram.png
 
         .. TODO unsure if add on params?
 
@@ -2423,7 +2771,7 @@ class FieldProjectionCartesianMonitor(AbstractFieldProjectionMonitor):
     )
 
     proj_distance: float = Field(
-        1e6,
+        default=1e6,
         title="Projection Distance",
         description="Signed distance of the projection plane along ``proj_axis``. "
         "from the plane containing ``local_origin``.",
@@ -2529,7 +2877,7 @@ class FieldProjectionKSpaceMonitor(AbstractFieldProjectionMonitor):
     )
 
     proj_distance: float = Field(
-        1e6,
+        default=1e6,
         title="Projection Distance",
         description="Radial distance of the projection points from ``local_origin``.",
         json_schema_extra={"units": MICROMETER},
@@ -2550,24 +2898,6 @@ class FieldProjectionKSpaceMonitor(AbstractFieldProjectionMonitor):
         "normalized by (2*pi/lambda) where lambda is the wavelength "
         "associated with the background medium. Must be in the range [-1, 1].",
     )
-
-    @model_validator(mode="after")
-    def reciprocal_vector_range(self) -> Self:
-        """Ensure that ux, uy are in [-1, 1]."""
-        maxabs_ux = max(list(self.ux), key=abs)
-        maxabs_uy = max(list(self.uy), key=abs)
-        name = self.name
-        if maxabs_ux > 1:
-            self._raise_validation_error_at_loc(
-                SetupError(f"Entries of 'ux' must lie in the range [-1, 1] for monitor {name}."),
-                "ux",
-            )
-        if maxabs_uy > 1:
-            self._raise_validation_error_at_loc(
-                SetupError(f"Entries of 'uy' must lie in the range [-1, 1] for monitor {name}."),
-                "uy",
-            )
-        return self
 
     def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
         """Size of monitor storage given the number of points after discretization."""
@@ -2601,6 +2931,7 @@ class DiffractionMonitor(PlanarMonitor, FreqMonitor):
 
     Example
     -------
+    >>> from tidy3d.constants import inf
     >>> monitor = DiffractionMonitor(
     ...     center=(1,2,3),
     ...     size=(inf,inf,0),
@@ -2617,7 +2948,7 @@ class DiffractionMonitor(PlanarMonitor, FreqMonitor):
     """
 
     normal_dir: Direction = Field(
-        "+",
+        default="+",
         title="Normal Vector Orientation",
         description="Direction of the surface monitor's normal vector w.r.t. "
         "the positive x, y or z unit vectors. Must be one of ``'+'`` or ``'-'``. "
@@ -2625,7 +2956,7 @@ class DiffractionMonitor(PlanarMonitor, FreqMonitor):
     )
 
     colocate: Literal[False] = Field(
-        False,
+        default=False,
         title="Colocate Fields",
         description="Defines whether fields are colocated to grid cell boundaries (i.e. to the "
         "primal grid). Can be toggled for field recording monitors and is hard-coded for other "
@@ -2636,11 +2967,18 @@ class DiffractionMonitor(PlanarMonitor, FreqMonitor):
     @classmethod
     def diffraction_monitor_size(cls: type[DiffractionMonitor], val: Size) -> Size:
         """Ensure that the monitor is infinite in the transverse direction."""
-        if val.count(inf) != 2:
-            raise SetupError(
-                "A 'DiffractionMonitor' must have a size of 'td.inf' along both "
-                f"transverse directions, given size={val}."
-            )
+        from flexcompute.em.geometry.validation import validate_size_planar
+        from flexcompute.em.monitor.schema import (
+            DiffractionMonitor as DiffractionMonitorSchema,
+        )
+        from flexcompute.em.monitor.validation import validate_diffraction_size
+
+        # Thin check kept for ``field order``: it reports next to the other field errors, which the
+        # construction path cannot reproduce, and the planar rule, which the facade runs first,
+        # keeps its place ahead of it. The facade repeats both after construction.
+        monitor = DiffractionMonitorSchema.model_construct(size=val)
+        raise_first_error(validate_size_planar(monitor), ValidationError)
+        raise_first_error(validate_diffraction_size(monitor), SetupError)
         return val
 
     def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
@@ -2663,24 +3001,26 @@ class DiffractionMonitor(PlanarMonitor, FreqMonitor):
         return BYTES_COMPLEX * num_cells * len(self.freqs) * 6
 
 
-class AbstractSurfaceMonitor(Monitor, ABC):
+class AbstractSurfaceMonitor(Monitor, BoxMonitor, ABC):
     """:class:`Monitor` that records electromagnetic field data as a function of x,y,z on PEC and lossy metal surfaces."""
 
     fields: tuple[EMSurfaceField, ...] = Field(
-        ["E", "H"],
+        default=["E", "H"],
         title="Field Components",
-        description="Collection of field components to store in the monitor.",
+        description="Collection of field components to store in the monitor. 'E' must be recorded "
+        "for intensity and Poynting vector calculations, and 'H' for surface current density and "
+        "Poynting vector calculations.",
     )
 
     interval_space: tuple[Literal[1], Literal[1], Literal[1]] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Spatial Interval",
         description="Number of grid step intervals between monitor recordings. "
         "Only the value of 1 (no downsampling) is currently supported for surface monitors.",
     )
 
     colocate: Literal[True] = Field(
-        True,
+        default=True,
         title="Colocate Fields",
         description="For surface monitors fields are always colocated on surface.",
     )
@@ -2709,7 +3049,11 @@ class SurfaceFieldMonitor(AbstractSurfaceMonitor, FreqMonitor):
         :class:`SurfaceFieldMonitor` objects operate by running a discrete Fourier transform of the fields at a given set of
         frequencies to perform the calculation "in-place" with the time stepping. These monitors are designed
         to record fields on PEC (:class:`PECMedium`) and lossy metal (:class:`LossyMetalMedium`) with
-        ``penetrable=False``, storing the normal E and tangential H fields.
+        ``penetrable=False``, storing the full E and/or H field vectors.
+
+        Surface current density is computed from ``H``, field intensity from ``E``, and the Poynting
+        vector from both. Narrowing ``fields`` from the default ``['E', 'H']`` makes the quantities
+        that need the omitted component unavailable.
 
     Example
     -------
@@ -2763,6 +3107,72 @@ class SurfaceFieldMonitor(AbstractSurfaceMonitor, FreqMonitor):
         return storage
 
 
+class SurfaceFieldStructureMonitor(SurfaceFieldMonitor):
+    """:class:`Monitor` that records the magnetic field (and by default the electric field), the
+    interface normal, and per-vertex structure-ownership data on a triangulated PEC/lossy-metal
+    surface.
+
+    Notes
+    -----
+
+        A frequency-domain monitor that records, over the same triangulated surface mesh as
+        :class:`.SurfaceFieldMonitor`, one additional primitive: the per-vertex
+        structure-ownership index (``-1`` for the background medium, ``-2`` for an automatic PEC
+        frame, ``i`` for ``simulation.structures[i]``), recorded unconditionally regardless of which of ``fields``
+        is requested. ``fields`` must include ``"H"``, from which the surface loss is computed;
+        ``"E"`` is optional.
+
+        This primitive serves the derived surface loss density and per-structure total loss (see
+        :class:`.SurfaceFieldStructureData` and :meth:`.SimulationData.per_structure_loss`) from a
+        single monitor, the same way :class:`.FieldStructureMonitor`'s structure-ownership maps
+        serve the volumetric absorbed power density.
+
+    Example
+    -------
+    >>> import tidy3d as td
+    >>> old_logging_level = td.config.logging.level
+    >>> td.config.logging.level = "ERROR"
+    >>> monitor = SurfaceFieldStructureMonitor(
+    ...     center=(1,2,3),
+    ...     size=(2,2,2),
+    ...     freqs=[250e12, 300e12],
+    ...     name='surface_field_structure')
+    >>> td.config.logging.level = old_logging_level
+    """
+
+    @field_validator("fields")
+    @classmethod
+    def _require_magnetic_field(cls, val: tuple[EMSurfaceField, ...]) -> tuple[EMSurfaceField, ...]:
+        """Surface loss needs ``H``: reject a field selection without it before the solver runs."""
+        from flexcompute.em.monitor.schema import (
+            SurfaceFieldStructureMonitor as SurfaceFieldStructureMonitorSchema,
+        )
+        from flexcompute.em.monitor.validation import (
+            validate_surface_structure_fields,
+        )
+
+        # Thin check kept for ``field order``: it reports next to the other field errors, which the
+        # construction path cannot reproduce. The facade repeats it after construction.
+        monitor = SurfaceFieldStructureMonitorSchema.model_construct(fields=val)
+        raise_first_error(validate_surface_structure_fields(monitor), ValueError)
+        return val
+
+    def storage_size(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
+        """Size of monitor storage given the number of points after discretization: the
+        :class:`.SurfaceFieldMonitor` estimate plus one structure-ownership index per surface
+        point."""
+        num_points = num_cells * 4  # same surface-point estimate as the parent
+        return super().storage_size(num_cells, tmesh) + BYTES_REAL * num_points
+
+    def _storage_size_solver(self, num_cells: int, tmesh: ArrayFloat1D) -> int:
+        """Size of intermediate data recorded during a solver run: the
+        :class:`.SurfaceFieldMonitor` estimate plus the structure ownership at its peak: while the
+        solver builds the per-vertex owners (up to one per surface edge, 7 edges per cell), the
+        per-cell edge owners they are built from (7 per cell) are still allocated, so two such
+        buffers are counted."""
+        return super()._storage_size_solver(num_cells, tmesh) + BYTES_REAL * num_cells * 7 * 2
+
+
 class SurfaceFieldTimeMonitor(AbstractSurfaceMonitor, TimeMonitor):
     """:class:`Monitor` that records electromagnetic fields in the time domain on PEC and lossy metal surfaces.
 
@@ -2777,6 +3187,10 @@ class SurfaceFieldTimeMonitor(AbstractSurfaceMonitor, TimeMonitor):
         be done by using a :class:`SurfaceFieldTimeMonitor`. Usually a FDTD simulation contains a large number of time steps
         and grid points. Recording the field at every time step and grid point will result in a large dataset. For
         the purpose of making animations, this is usually unnecessary.
+
+        Surface current density is computed from ``H``, field intensity from ``E``, and the Poynting
+        vector from both. Narrowing ``fields`` from the default ``['E', 'H']`` makes the quantities
+        that need the omitted component unavailable.
 
 
     Example

@@ -5,6 +5,12 @@ pub(crate) const NODE_RUNNING: &str = "running";
 pub(crate) const NODE_FAILED: &str = "failed";
 /// The node states a rerun from failure, an automatic retry and a group treat as unfinished, as a SQL list.
 pub(crate) const UNFINISHED_NODE_STATUSES: &str = "'failed','skipped','cancelled','not_run'";
+/// The node states of a node a run built, as a SQL list.
+pub(crate) const BUILT_NODE_STATUSES: &str = "'success','warn'";
+/// The most node keys one statement lists.
+pub(crate) const NODES_PER_STATEMENT: usize = 500;
+/// Who requests a run's automatic `[retry]` follow-ups.
+pub(crate) const RETRY_ACTOR: &str = "system:retry";
 
 pub(crate) const HEARTBEAT_TIMEOUT_SECONDS: i64 = 45;
 pub(crate) const MONITOR_BATCH_SIZE: usize = 100;
@@ -17,6 +23,7 @@ pub(crate) const RECALL_INVOCATION_ID_BYTES: usize = 256;
 /// Manual requests derive their audit event ID from the run ID so retries find the original.
 pub(crate) const MANUAL_JOB_AUDIT_TAG: &[u8] = b"manual-job-request";
 pub(crate) const RERUN_AUDIT_TAG: &[u8] = b"rerun-request";
+pub(crate) const MEMBER_RETRY_AUDIT_TAG: &[u8] = b"member-retry-request";
 
 /// Ad-hoc requests derive their audit event ID from the run ID so retries find the original.
 pub(crate) const ADHOC_AUDIT_TAG: &[u8] = b"adhoc-run-request";
@@ -54,12 +61,22 @@ pub(crate) const VARS_SETTING: &str = "vars";
 pub(crate) const SUPERSEDED_CHILD: &str = "EXISTS(SELECT 1 FROM sqb_runs s WHERE s.parent_run_id=r.parent_run_id AND s.rerun_of_run_id=r.run_id)";
 /// The group run event recorded when a failed member is queued to run again.
 pub(crate) const MEMBER_RETRYING_EVENT: &str = "run_member_retrying";
+/// On a member running when a person retried another, the attempt that retry authorized for what it skips, queued once it ends.
+pub(crate) const MEMBER_RESUME_HELD_EVENT: &str = "run_member_resume_held";
+/// On a run whose failed nodes its automatic retry will build again.
+pub(crate) const RETRYING_EVENT: &str = "run_retrying";
+/// On a queued automatic retry whose nodes a person's rerun took over.
+pub(crate) const RETRY_NARROWED_EVENT: &str = "run_retry_narrowed";
 /// The scheduler's launch fact, which names the container a worker started in, if any.
 pub(crate) const RUN_LAUNCHED_EVENT: &str = "run_launched";
 /// A run's report of what its lifecycle event sinks delivered.
 pub(crate) const SINK_DELIVERIES_EVENT: &str = "run_sink_deliveries";
 /// The group run event recorded when a retried member succeeds.
 pub(crate) const MEMBER_RECOVERED_EVENT: &str = "run_member_recovered";
+/// The event a claimed run records for the nodes it waits for, each with the run holding it.
+pub(crate) const NODE_WAITS_EVENT: &str = "run_node_waits";
+/// The event a waiting run records when a release hands it nodes, with the run that released them.
+pub(crate) const NODE_WAITS_CLEARED_EVENT: &str = "run_node_waits_cleared";
 
 /// Prepared publications kept per location and target: the current snapshot and the one before it.
 pub(crate) const PUBLICATIONS_PER_TARGET: usize = 2;

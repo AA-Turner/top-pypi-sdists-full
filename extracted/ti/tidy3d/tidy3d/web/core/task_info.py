@@ -7,7 +7,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+from .workspace import Workspace
 
 
 class TaskBase(BaseModel, ABC):
@@ -57,6 +59,23 @@ class TaskInfo(TaskBase):
     taskName: str | None = None
     """Name of the task."""
 
+    workspace: Workspace | None = None
+    """Workspace containing the task, when supplied by the service."""
+
+    workspaceId: str | None = None
+    """Service workspace identifier."""
+
+    creator: str | None = Field(default=None, validation_alias=AliasChoices("creator", "createdBy"))
+    """Creator reported by the service; ``None`` when unavailable."""
+
+    folderId: str | None = Field(
+        default=None, validation_alias=AliasChoices("folderId", "projectId")
+    )
+    """Identifier of the containing folder."""
+
+    groupId: str | None = None
+    """Identifier of the containing project, shared by its saved revisions."""
+
     nodeSize: int | None = None
     """Size of the node allocated for the task."""
 
@@ -66,6 +85,12 @@ class TaskInfo(TaskBase):
     status: str | None = None
     """Current status of the task."""
 
+    operationStatus: str | None = None
+    """Project move/copy status when reported, separate from the solver status."""
+
+    useCaching: bool | None = None
+    """Whether results were reused from the remote cache in a private or shared workspace."""
+
     realCost: float | None = None
     """Actual cost incurred by the task."""
 
@@ -74,6 +99,15 @@ class TaskInfo(TaskBase):
 
     solverVersion: str | None = None
     """Version of the solver used for the task."""
+
+    protocolVersion: str | None = None
+    """Client protocol identifier recorded for the task."""
+
+    preprocessCacheCompatibilitySignature: str | None = None
+    """Opaque signature used to compare structural preprocess-cache inputs."""
+
+    storesPreprocessCache: bool | None = None
+    """Whether this task was configured to produce a structural preprocess cache."""
 
     createAt: datetime | None = None
     """Timestamp when the task was created."""
@@ -130,7 +164,7 @@ class TaskInfo(TaskBase):
     """Blocking information for the task."""
 
     version: str | None = None
-    """Version of the task."""
+    """Saved project revision associated with this task, separate from the solver version."""
 
 
 class RunInfo(TaskBase):
@@ -282,6 +316,7 @@ class BatchDetail(TaskBase):
     validateErrors: dict | None = None
     taskType: str = None
     version: str | None = None
+    protocolVersion: str | None = None
 
 
 class AsyncJobDetail(TaskBase):

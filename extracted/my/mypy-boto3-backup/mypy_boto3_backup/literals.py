@@ -141,6 +141,11 @@ BackupVaultEventType = Literal[
     "EKS_RESTORE_MODIFICATION_SUCCESS",
     "EKS_RESTORE_OBJECT_FAILED",
     "EKS_RESTORE_OBJECT_SKIPPED",
+    "LOG_BACKUP_CAPTURING",
+    "LOG_BACKUP_NOT_CAPTURING",
+    "LOG_BACKUP_PENDING",
+    "LOG_BACKUP_RANGE_BREAK",
+    "LOG_BACKUP_UNKNOWN",
     "RECOVERY_POINT_INDEXING_FAILED",
     "RECOVERY_POINT_INDEX_COMPLETED",
     "RECOVERY_POINT_INDEX_DELETED",
@@ -171,7 +176,7 @@ EncryptionKeyTypeType = Literal["AWS_OWNED_KMS_KEY", "CUSTOMER_MANAGED_KMS_KEY"]
 IndexStatusType = Literal["ACTIVE", "DELETING", "FAILED", "PENDING"]
 IndexType = Literal["DISABLED", "ENABLED"]
 LegalHoldStatusType = Literal["ACTIVE", "CANCELED", "CANCELING", "CREATING"]
-LifecycleDeleteAfterEventType = Literal["DELETE_AFTER_COPY"]
+LifecycleDeleteAfterEventType = Literal["DELETE_AFTER_COPY", "DELETE_AFTER_NEXT_BACKUP"]
 ListBackupAccessPointsByRecoveryPointPaginatorName = Literal[
     "list_backup_access_points_by_recovery_point"
 ]
@@ -239,7 +244,10 @@ ScanStateType = Literal[
 StorageClassType = Literal["COLD", "DELETED", "WARM"]
 VaultStateType = Literal["AVAILABLE", "CREATING", "FAILED"]
 VaultTypeType = Literal[
-    "BACKUP_VAULT", "LOGICALLY_AIR_GAPPED_BACKUP_VAULT", "RESTORE_ACCESS_BACKUP_VAULT"
+    "BACKUP_VAULT",
+    "LOCAL_BACKUP_VAULT",
+    "LOGICALLY_AIR_GAPPED_BACKUP_VAULT",
+    "RESTORE_ACCESS_BACKUP_VAULT",
 ]
 BackupServiceName = Literal["backup"]
 ServiceName = Literal[
@@ -263,6 +271,7 @@ ServiceName = Literal[
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -272,6 +281,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -284,6 +294,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -316,6 +327,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -359,6 +371,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -396,6 +410,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",

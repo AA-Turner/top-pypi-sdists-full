@@ -19,7 +19,12 @@ from mpp.methods.tempo import server as tempo_server
 from mpp.server import Mpp, PaymentRequired, PaymentVerified
 from mpp.server.method import RequestContext
 from mpp.server.verify import verify_or_challenge
-from mpp.x402 import X402Input, decode_payment_required, payment_response_header
+from mpp.x402 import (
+    X402Input,
+    decode_payment_required,
+    decode_payment_response,
+    payment_response_header,
+)
 from tests import MockRequest, challenge, challenges, http_request
 from tests.x402_harness import sign_x402_payment
 
@@ -223,6 +228,34 @@ class TestVerifyOrChallenge:
         [failure] = failures
         assert failure["credential"].challenge.id.startswith("x402:")
 
+    async def test_invalid_method_name_fails_before_settling(self) -> None:
+        settled: list[Any] = []
+
+        def settle(authorization: Any) -> str:
+            settled.append(authorization)
+            return "0x" + "cd" * 32
+
+        method = evm_method(settle=settle)
+        intent = method.x402
+        assert method.resolve_request is not None
+        request = method.resolve_request(RequestContext(request={"amount": "0.01"}))
+        assert isinstance(request, dict) and intent is not None
+        server = Mpp(methods=evm_method(), realm=REALM, secret_key="k")
+        signature = sign_x402_payment(PAYER, await accepted(server), URL)
+
+        for x402 in (X402Input(resource_url=URL, payment_signature=signature), None):
+            with pytest.raises(ValueError, match="lowercase letters only"):
+                await verify_or_challenge(
+                    authorization=None,
+                    intent=intent,
+                    request=request,
+                    realm=REALM,
+                    secret_key="k",
+                    method="vendor-v2",
+                    x402=x402,
+                )
+        assert settled == []
+
     async def test_intents_without_x402_issue_a_challenge(self) -> None:
         result = await verify_or_challenge(
             authorization="Bearer api-key",
@@ -380,6 +413,79 @@ class TestX402Extra:
         assert isinstance(result, PaymentVerified), result
         assert settled[0]["payTo"].lower() == deposit
         assert settled[0]["extra"]["tempoSettlement"] == "0x" + "55" * 20
+
+    @staticmethod
+    def _extensions_facilitator(extensions: dict[str, Any] | None) -> Any:
+        class Facilitator:
+            async def verify(self, payment_payload: Any, payment_requirements: Any) -> Any:
+                return {"isValid": True, "payer": PAYER.address}
+
+            async def settle(self, payment_payload: Any, payment_requirements: Any) -> Any:
+                settled: dict[str, Any] = {
+                    "success": True,
+                    "transaction": "0x" + "cd" * 32,
+                    "network": "eip155:84532",
+                }
+                if extensions is not None:
+                    settled["extensions"] = extensions
+                return settled
+
+        return Facilitator()
+
+    async def test_facilitator_settle_extensions_reach_the_receipt_and_payment_response(
+        self,
+    ) -> None:
+        extensions = {
+            "tempoSettlement": {
+                "network": "eip155:4217",
+                "payoutId": "payout_1",
+                "status": "submitted",
+                "transaction": "0x" + "9" * 64,
+            }
+        }
+        receipts: list[Receipt] = []
+        server = Mpp(
+            methods=evm_charge(
+                currency=BASE_SEPOLIA_USDC,
+                recipient=RECIPIENT,
+                facilitator=self._extensions_facilitator(extensions),
+                x402_extra={"tempoSettlement": "0x" + "55" * 20},
+                on_payment_success=lambda event: receipts.append(event["receipt"]),
+            ),
+            realm=REALM,
+            secret_key="k",
+        )
+
+        result = await server.charge(amount="0.01")(x402_request(await signed(server)))
+
+        assert isinstance(result, PaymentVerified), result
+        assert result.receipt.extensions == {"extensions": extensions}
+        assert receipts and receipts[0].extensions == {"extensions": extensions}
+        header = payment_response_header(result.credential, result.receipt)
+        assert header is not None
+        response = decode_payment_response(header)
+        assert response["transaction"] == "0x" + "cd" * 32
+        assert response.get("extensions") == extensions
+
+    async def test_payment_response_omits_extensions_when_the_facilitator_returns_none(
+        self,
+    ) -> None:
+        server = Mpp(
+            methods=evm_charge(
+                currency=BASE_SEPOLIA_USDC,
+                recipient=RECIPIENT,
+                facilitator=self._extensions_facilitator(None),
+            ),
+            realm=REALM,
+            secret_key="k",
+        )
+
+        result = await server.charge(amount="0.01")(x402_request(await signed(server)))
+
+        assert isinstance(result, PaymentVerified), result
+        header = payment_response_header(result.credential, result.receipt)
+        assert header is not None
+        assert "extensions" not in decode_payment_response(header)
 
     def test_rejects_a_non_object_extra(self) -> None:
         with pytest.raises(ValueError, match="x402_extra"):

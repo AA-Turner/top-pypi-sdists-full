@@ -33,9 +33,14 @@ public:
     /**
      * Creates a quantized scale and shift from a floating-point
      * scale: floating-point representation of the scale
+     */
+    QuantizedScale(double scale_);
+    /**
+     * Creates a quantized scale and shift from a floating-point
+     * scale: floating-point representation of the scale
      * reduced: reduces the quantization to 16-bit (default 32)
      */
-    QuantizedScale(double scale_, bool reduced = false);
+    QuantizedScale(double scale_, bool reduced);
     /*
      * Dequantizes scale into floating-point
      */
@@ -44,6 +49,8 @@ public:
     bool operator!=(const QuantizedScale &other) const;
     bool operator<(const QuantizedScale &other) const;
     bool operator<=(const QuantizedScale &other) const;
+    bool IsUnit() const { return shift >= 0 && shift < 32 && uint64_t(scale) == (1ULL << shift); }
+    bool IsReducing() const { return (scale >> shift) == 0; }
     /**
      * Unit scale, i.e. no scaling
      */

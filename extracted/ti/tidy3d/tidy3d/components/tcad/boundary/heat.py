@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING
 
-from pydantic import Field, NonNegativeFloat, PositiveFloat, field_validator
+from pydantic import Field, NonNegativeFloat, PositiveFloat
 
 from tidy3d.components.base import Tidy3dBaseModel
 from tidy3d.components.material.tcad.heat import FluidMedium
@@ -43,15 +42,32 @@ class TemperatureBC(HeatChargeBC):
 class HeatFluxBC(HeatChargeBC):
     """Constant flux thermal boundary conditions.
 
+    Notes
+    -----
+
+    The boundary carries the prescribed heat flux
+
+    .. math::
+
+        q = -k \\frac{\\partial T}{\\partial n} = \\text{flux},
+
+    where :math:`k` is the thermal conductivity and :math:`n` the **outward** normal.
+    :math:`q` is therefore the heat *leaving* the domain through the boundary: a positive
+    ``flux`` extracts heat and a negative ``flux`` deposits heat. This is the same sign
+    convention used by every other thermal boundary condition (:class:`ConvectionBC`,
+    :class:`RadiationBC`, :class:`ThermalContactResistance`), whose fluxes are also
+    positive when heat leaves the solid.
+
     Example
     -------
     >>> import tidy3d as td
-    >>> bc = td.HeatFluxBC(flux=1)
+    >>> bc = td.HeatFluxBC(flux=1)  # extracts 1 W/um^2 from the domain
     """
 
     flux: float = Field(
         title="Heat Flux",
-        description="Heat flux value.",
+        description="Heat flux leaving the domain through the boundary. A positive value "
+        "extracts heat from the domain; use a negative value to deposit heat into it.",
         json_schema_extra={"units": HEAT_FLUX},
     )
 
@@ -130,6 +146,26 @@ class VerticalNaturalConvectionCoeffModel(Tidy3dBaseModel):
 class ConvectionBC(HeatChargeBC):
     """Convective thermal boundary conditions.
 
+    Notes
+    -----
+
+    The boundary exchanges the heat flux
+
+    .. math::
+
+        q = h \\left( T - T_\\text{amb} \\right),
+
+    where :math:`h` is a constant ``transfer_coeff`` and :math:`T_\\text{amb}` is
+    ``ambient_temperature``. A ``transfer_coeff`` given as a
+    :class:`VerticalNaturalConvectionCoeffModel` instead follows that class's
+    linear-plus-power law in :math:`T - T_\\text{amb}`, not this single coefficient.
+
+    Either way :math:`q` is the heat leaving the domain, as for every thermal boundary
+    condition, so a surface hotter than the ambient is cooled; equivalently
+    :math:`-k \\partial T / \\partial n = q` with :math:`n` the **outward** normal. When
+    ``emissivity`` is set, the radiative term of :class:`RadiationBC` is added to :math:`q`
+    with the same convention.
+
     Example
     -------
     >>> import tidy3d as td
@@ -171,7 +207,11 @@ class ConvectionBC(HeatChargeBC):
 
     transfer_coeff: NonNegativeFloat | VerticalNaturalConvectionCoeffModel = Field(
         title="Heat Transfer Coefficient",
-        description="Heat transfer coefficient value.",
+        description="Heat transfer coefficient value. A constant coefficient gives the "
+        "convective flux ``transfer_coeff * (T - ambient_temperature)``, while a "
+        ":class:`VerticalNaturalConvectionCoeffModel` gives that class's "
+        "linear-plus-power law. Either way the flux leaves the domain, so a surface hotter "
+        "than ``ambient_temperature`` is cooled.",
         json_schema_extra={"units": HEAT_TRANSFER_COEFF},
     )
 
@@ -205,9 +245,9 @@ class RadiationBC(HeatChargeBC):
         q = \\varepsilon \\sigma \\left( T^4 - T_{amb}^4 \\right),
 
     where :math:`\\varepsilon` is the surface emissivity and :math:`\\sigma` the
-    Stefan-Boltzmann constant. This boundary condition is applied by the heat solver
-    (heat and conduction+heat simulations). It is not yet supported in non-isothermal
-    charge (coupled charge+heat) simulations, which reject it at validation.
+    Stefan-Boltzmann constant. This boundary condition is applied by the heat solver,
+    including in non-isothermal charge simulations run by the accelerated charge solver.
+    It is not supported with ``use_accelerated_solver=False``.
 
     Example
     -------
@@ -250,12 +290,16 @@ class ThermalContactResistance(HeatChargeBC):
     proportional to the heat flux crossing it. This models thin thermally-resistive
     interfaces (imperfect bonding, grain boundaries, phonon mismatch between thin films)
     without meshing them. This condition can only be placed on an interface between two
-    solids (:class:`StructureStructureInterface` or :class:`MediumMediumInterface`).
+    solids (:class:`StructureStructureInterface` or :class:`MediumMediumInterface`), and the
+    interface must not reach an edge where a third structure meets it: another solid, a
+    ``ChargeConductorMedium`` with a solid heat medium on the accelerated solver, or, in a
+    charge simulation, a structure meshed only for the charge solve, such as an insulator
+    without a heat medium. Such a setup is rejected before it is meshed.
 
     This boundary condition is applied by the heat solver, including when heat is coupled
-    with electrical conduction. It is not supported in non-isothermal charge (coupled
-    charge+heat) simulations, where the coupled thermal solve does not apply the
-    interfacial thermal resistance, so including it there raises a setup error.
+    with electrical conduction and in non-isothermal charge simulations run by the
+    accelerated charge solver. There it cannot be placed between two semiconductors, and it
+    is not supported with ``use_accelerated_solver=False``.
 
     Example
     -------
@@ -269,17 +313,6 @@ class ThermalContactResistance(HeatChargeBC):
         description=f"Interfacial thermal resistance in units of {THERMAL_RESISTANCE}.",
         json_schema_extra={"units": THERMAL_RESISTANCE},
     )
-
-    @field_validator("resistance")
-    @classmethod
-    def _resistance_must_be_finite(cls, val: float) -> float:
-        """Reject non-finite resistance values."""
-        if not math.isfinite(val):
-            raise ValueError(
-                "'resistance' must be finite. To thermally decouple the two sides of an "
-                "interface, remove one of them from the heat simulation instead."
-            )
-        return val
 
     @classmethod
     def from_si_units(cls, resistance: PositiveFloat) -> Self:

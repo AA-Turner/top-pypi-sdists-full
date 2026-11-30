@@ -49,6 +49,9 @@ private:
     // into ofmConn->quantization
     Operation *RewriteRescaleInputs(Graph *const graph, Operation *const operation);
 
+    // Explicitly disable clipping for some opTypes
+    Operation *DisableClipping(Graph *const graph, Operation *const operation);
+
     // The graph optimisation steps.
     // Order matters, array of rewrites processed in order.
     // clang-format off
@@ -72,7 +75,7 @@ private:
                 &TosaGraphOptimiser::ConvertZeroPointTensors,
                 &TosaGraphOptimiser::RewriteTransposeConvPadding,
                 &TosaGraphOptimiser::RewriteRescaleInputs,
-
+                &TosaGraphOptimiser::DisableClipping,
             }
         },
         {
@@ -94,7 +97,8 @@ private:
     const GraphOptStepArray &GraphOptimisationSteps() const { return _graphOptimisationSteps; }
 
 public:
-    explicit TosaGraphOptimiser(IArchitectureConstraints *constraints, const GraphOptimiserOptions &options, OptimiserDatabase *db);
+    explicit TosaGraphOptimiser(IArchitectureConstraints *constraints, const GraphOptimiserOptions &options,
+        OptimiserDatabase *db, std::vector<std::unique_ptr<Graph>> &graphs);
 
     void OptimiseGraph(Graph *graph);
 };

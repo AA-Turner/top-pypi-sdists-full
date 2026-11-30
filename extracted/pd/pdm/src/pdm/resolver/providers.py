@@ -250,11 +250,14 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
                             if parsed_version.is_prerelease:
                                 prerelease = True
                                 break
-            found = self.repository.find_candidates(
-                requirement,
-                self.allow_prereleases if prerelease is None else prerelease,
-                minimal_version=self.direct_minimal_versions and self._is_direct_requirement(requirement),
-            )
+            try:
+                found = self.repository.find_candidates(
+                    requirement,
+                    self.allow_prereleases if prerelease is None else prerelease,
+                    minimal_version=self.direct_minimal_versions and self._is_direct_requirement(requirement),
+                )
+            except CandidateNotFound:
+                return
 
             current_version: str | None = None
             collected_wheels: list[Candidate] = []
@@ -389,6 +392,13 @@ class BaseProvider(AbstractProvider[Requirement, Candidate, str]):
         # we don't get errors when building wheels.
         valid_deps: list[Requirement] = []
         for dep in deps:
+            if dep.marker:
+                # Extra conditions belong to this parent entry, not the resolved child.
+                # Keep the original marker intact in fetched_dependencies for the lockfile.
+                marker = dep.marker.evaluate_extras(candidate.req.extras or ())
+                if marker.is_empty():
+                    continue
+                dep = dataclasses.replace(dep, marker=None if marker.is_any() else marker)
             if (
                 dep.requires_python
                 & requires_python

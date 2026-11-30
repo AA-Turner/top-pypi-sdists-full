@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2020-2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+# SPDX-FileCopyrightText: Copyright 2020-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 # SPDX-FileCopyrightText: Copyright (c) 2016 The Pybind Development Team, All rights reserved.
 #
 # SPDX-License-Identifier: Apache-2.0
@@ -44,7 +44,6 @@
 #
 """Packaging for the Vela compiler."""
 import os
-import platform
 import re
 import subprocess
 import sys
@@ -141,8 +140,8 @@ class MakeOrCMakeBuild(build_ext):
         if "CMAKE_ARGS" in os.environ:
             cmake_args += [item for item in os.environ["CMAKE_ARGS"].split(" ") if item]
 
-        # Pass version
-        cmake_args += [f"-DREGOR_PYEXT_VERSION={get_version()}"]
+        # Use the resolved package version so the extension and metadata agree.
+        cmake_args += [f"-DREGOR_PYEXT_VERSION={self.distribution.get_version()}"]
 
         if self.compiler.compiler_type != "msvc":
             # Using Ninja-build since it a) is available as a wheel and b)
@@ -207,7 +206,7 @@ class MakeOrCMakeBuild(build_ext):
         # to avoid that, the intended version is specified as an env variable
         # before building the extension
         env = os.environ
-        env.update({"PYTHON_VERSION": platform.python_version()})
+        env.update({"PYTHON_VERSION": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"})
         cmake_args += [
             "-DPython3_FIND_STRATEGY=LOCATION",
             "-DPython3_FIND_REGISTRY=NEVER",
@@ -238,7 +237,6 @@ with open(os.path.join(this_directory, "README.md"), encoding="utf-8") as f:
 
 # Can also go in setup.cfg
 setup(
-    use_scm_version=True,
     long_description=long_description,
     long_description_content_type="text/markdown",
     ext_modules=[mlw_module, ethosu_regor],

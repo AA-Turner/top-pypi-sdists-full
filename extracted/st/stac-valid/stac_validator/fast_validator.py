@@ -1,3 +1,4 @@
+import contextvars
 import io
 import json
 import logging
@@ -9,7 +10,7 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import click
@@ -90,6 +91,31 @@ class FastSTACMultiValidationError(FastSTACValidationError):
         return f"Found {len(self.errors)} validation error(s): {err_list_str}"
 
 
+class SchemaFetchTransientError(RuntimeError):
+    """A schema could not be downloaded for a transient reason (timeout, connection
+    error, a body cut off or corrupted in transfer, HTTP 408, 429 or 5xx), so the record
+    was not validated and a retry may succeed.
+    """
+
+
+def _is_transient_fetch_error(e: requests.RequestException) -> bool:
+    if isinstance(
+        e,
+        (
+            requests.ConnectionError,
+            requests.Timeout,
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError,
+            requests.exceptions.RetryError,
+        ),
+    ):
+        return True
+    if not isinstance(e, requests.HTTPError) or e.response is None:
+        return False
+    status = e.response.status_code
+    return status in (408, 429) or status >= 500
+
+
 def get_cache_directory() -> str:
     r"""Determines a writable disk cache directory across environments (Docker, Lambda, CLI).
 
@@ -161,6 +187,27 @@ HTTP_SESSION.mount("http://", _http_adapter)
 HTTP_SESSION.mount("https://", _http_adapter)
 HTTP_SESSION.headers.update({"User-Agent": "stac-fast-cli/5.0"})
 
+# Schema downloads retry once, so a host that accepts connections but never
+# answers stalls each schema URI for about 20 s rather than 40 s. Configure auth,
+# TLS or proxies for schema hosts here; HTTP_SESSION settings don't apply to them.
+SCHEMA_HTTP_SESSION = requests.Session()
+_schema_http_adapter = HTTPAdapter(
+    pool_connections=100,
+    pool_maxsize=100,
+    max_retries=Retry(
+        total=1, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504]
+    ),
+)
+SCHEMA_HTTP_SESSION.mount("http://", _schema_http_adapter)
+SCHEMA_HTTP_SESSION.mount("https://", _schema_http_adapter)
+SCHEMA_HTTP_SESSION.headers.update(HTTP_SESSION.headers)
+
+
+# Set by prefetch_schemas: every URI a validator build asks for, failures included
+_fetch_record: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = (
+    contextvars.ContextVar("_fetch_record", default=None)
+)
+
 
 def get_local_path_for_uri(uri: str) -> str:
     """Creates a safe local filepath for a cached schema URL."""
@@ -177,6 +224,10 @@ def fetch_schema(uri: str, quiet: bool = False) -> Dict[str, Any]:
         uri: Schema URI to fetch
         quiet: If True, suppress network fetch messages
     """
+    record = _fetch_record.get()
+    if record is not None:
+        record["uris"][uri] = None
+
     # 1. RAM Cache (Thread-Safe Check)
     with CACHE_LOCK:
         if uri in SCHEMA_CACHE:
@@ -200,16 +251,24 @@ def fetch_schema(uri: str, quiet: bool = False) -> Dict[str, Any]:
         click.secho(f"    [Network] Fetching: {uri}", fg="yellow", dim=True)
     logger.debug(f"Network cache miss. Fetching schema: {uri}")
     try:
-        response = HTTP_SESSION.get(uri, timeout=10)
+        response = SCHEMA_HTTP_SESSION.get(uri, timeout=10)
         response.raise_for_status()
         schema_dict = response.json()
     except requests.RequestException as e:
-        raise RuntimeError(f"Could not resolve schema: {uri}. Reason: {e}")
+        if record is not None:
+            record["failures"][uri] = str(e)
+        message = f"Could not resolve schema: {uri}. Reason: {e}"
+        if _is_transient_fetch_error(e):
+            raise SchemaFetchTransientError(message) from e
+        raise RuntimeError(message) from e
 
     # 4. Save to Disk Cache (Safeguarded)
     # Fail gracefully if cache directory is unwritable (e.g., Docker/Lambda)
     # RAM cache (SCHEMA_CACHE) still functions normally even if disk write fails
+    # While recording, prefetch_schemas writes every entry atomically itself
     try:
+        if record is not None:
+            raise OSError("written by prefetch_schemas")
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
         with open(local_path, "w") as f:
             json.dump(schema_dict, f)
@@ -290,12 +349,16 @@ def compile_unrolled_schema(schema_dict: Dict[str, Any], quiet: bool = False) ->
                 opt = optimize_schema_for_compiler(merged, remove_allof=False)
                 val = fastjsonschema.compile(opt, handlers=handlers_dict)
                 compiled_branches.append(val)
+            except SchemaFetchTransientError:
+                raise
             except Exception:
                 try:
                     # Tier 2: Aggressive optimization (strips oneOf/allOf)
                     opt = optimize_schema_for_compiler(merged, remove_allof=True)
                     val = fastjsonschema.compile(opt, handlers=handlers_dict)
                     compiled_branches.append(val)
+                except SchemaFetchTransientError:
+                    raise
                 except Exception:
                     pass
 
@@ -529,6 +592,8 @@ def _build_validator(
         logger.debug(
             f"Base schema {stac_type} {stac_version} compiled with unrolled branch compilation"
         )
+    except SchemaFetchTransientError:
+        raise
     except Exception:
         try:
             # Tier 2: If it fails, try aggressive patching (stripping allOf/oneOf/anyOf)
@@ -541,11 +606,17 @@ def _build_validator(
             logger.debug(
                 f"Base schema {stac_type} {stac_version} compiled with fastjsonschema (aggressive patching)"
             )
+        except SchemaFetchTransientError:
+            raise
         except Exception:
             # Tier 3: THE ULTIMATE FALLBACK
             # If fastjsonschema completely chokes, instantiate a cached jsonschema validator
             # that is strictly wired to use our high-speed fetch_schema session.
             import jsonschema
+
+            record = _fetch_record.get()
+            if record is not None:
+                record["lazy_base"] = True
 
             resolver = jsonschema.RefResolver(
                 base_uri=base_uri,
@@ -558,7 +629,15 @@ def _build_validator(
             js_validator = ValidatorClass(raw_base_schema, resolver=resolver)
 
             def base_validator(data):
-                js_validator.validate(data)
+                try:
+                    js_validator.validate(data)
+                except Exception as e:
+                    # jsonschema wraps handler errors in its RefResolutionError,
+                    # chained explicitly today; __context__ covers implicit chaining
+                    cause = e.__cause__ or e.__context__
+                    if isinstance(cause, SchemaFetchTransientError):
+                        raise cause
+                    raise
 
             logger.debug(
                 f"Base schema {stac_type} {stac_version} compiled with cached jsonschema fallback"
@@ -590,6 +669,8 @@ def _build_validator(
                     raw_ext_schema,
                     handlers=handlers_dict,
                 )
+            except SchemaFetchTransientError:
+                raise
             except Exception:
                 try:
                     # Tier 1b: Standard optimization (strips duration format, if/then/else, keeps oneOf/allOf)
@@ -600,6 +681,8 @@ def _build_validator(
                         opt_schema,
                         handlers=handlers_dict,
                     )
+                except SchemaFetchTransientError:
+                    raise
                 except Exception:
                     # Tier 1c: Aggressive optimization (strips top-level allOf/oneOf as last resort)
                     opt_schema_aggr = optimize_schema_for_compiler(
@@ -627,6 +710,8 @@ def _build_validator(
             if has_branches:
                 try:
                     branch_val = compile_unrolled_schema(raw_ext_schema, quiet=quiet)
+                except SchemaFetchTransientError:
+                    raise
                 except Exception:
                     pass
 
@@ -635,6 +720,8 @@ def _build_validator(
             if not quiet:
                 click.secho(f"      ✅ {ext}", fg="green", dim=True)
 
+        except SchemaFetchTransientError:
+            raise
         except Exception as e:
             logger.warning(
                 f"Skipped extension due to compiler incompatibility: {ext} - {type(e).__name__}: {str(e)[:100]}"
@@ -701,6 +788,156 @@ def _build_validator(
     return validator
 
 
+def prefetch_schemas(
+    stac_objects: Iterable[Union[str, os.PathLike, Dict[str, Any]]], quiet: bool = True
+) -> List[str]:
+    """Writes every schema that validating these STAC objects needs to the disk cache.
+
+    Builds a validator for each distinct (type, version, extensions) and records the
+    URIs the build requests, so a later process with this cache needs no network.
+    Accepts file paths or dicts; FeatureCollections contribute each feature.
+
+    Each schema is written as the build left it in SCHEMA_CACHE. Compiling can
+    rewrite relative refs in that copy, so a file may differ from the raw download
+    fetch_schema writes; it is the form a build that hits the RAM cache uses.
+
+    Returns:
+        The cached schema URIs.
+
+    Raises:
+        RuntimeError: if a schema can't be fetched or written, if a base schema needs
+        the jsonschema fallback (which resolves refs while validating), or if
+        STAC_VALIDATOR_CACHE_DIR is set but unusable.
+        ValueError: if a file can't be read or parsed, or an input isn't a JSON
+        object with the expected field types, naming it.
+    """
+    env_dir = os.environ.get("STAC_VALIDATOR_CACHE_DIR")
+    if env_dir and LOCAL_SCHEMA_DIR != env_dir:
+        raise RuntimeError(
+            f"STAC_VALIDATOR_CACHE_DIR ({env_dir}) is not usable; "
+            f"the schema cache resolved to {LOCAL_SCHEMA_DIR} instead"
+        )
+
+    keys: Dict[Tuple[str, str, Tuple[str, ...]], None] = {}
+    for index, stac_object in enumerate(stac_objects):
+        if isinstance(stac_object, (str, os.PathLike)):
+            source = os.fspath(stac_object)
+            try:
+                with open(source, encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError) as e:
+                raise ValueError(f"{source}: {e}") from e
+        else:
+            source, data = f"object {index}", stac_object
+        if not isinstance(data, dict):
+            raise ValueError(f"{source}: expected a JSON object")
+        is_collection = data.get("type") == "FeatureCollection"
+        docs = data.get("features") if is_collection else [data]
+        if not isinstance(docs, list) or not all(isinstance(d, dict) for d in docs):
+            raise ValueError(f"{source}: 'features' must be a list of objects")
+        for doc in docs:
+            if not isinstance(doc.get("type", ""), str):
+                raise ValueError(f"{source}: 'type' must be a string")
+            if doc.get("type") == "Feature":
+                types = ["Item"]
+            elif doc.get("type"):
+                types = [doc["type"]]
+            else:
+                # Type-less (pre-1.0): run() validates it as a Catalog, while
+                # recursive validation treats a document with extent as a Collection
+                types = ["Catalog", "Collection"] if "extent" in doc else ["Catalog"]
+            extensions = doc.get("stac_extensions", [])
+            version = doc.get("stac_version", "1.0.0")
+            if not isinstance(version, str) or not (
+                isinstance(extensions, list)
+                and all(isinstance(e, str) for e in extensions)
+            ):
+                raise ValueError(
+                    f"{source}: 'stac_version' must be a string and "
+                    "'stac_extensions' a list of strings"
+                )
+            for stac_type in types:
+                keys[(stac_type, version, tuple(sorted(extensions)))] = None
+
+    requested: Dict[str, None] = {}
+    problems: List[str] = []
+    for stac_type, stac_version, extensions in keys:
+        record: Dict[str, Any] = {"uris": {}, "failures": {}, "lazy_base": False}
+        token = _fetch_record.set(record)
+        try:
+            # Not get_validator: a cached validator may have skipped an extension
+            _build_validator(stac_type, stac_version, list(extensions), quiet)
+        except Exception as e:
+            if not record["failures"]:
+                problems.append(f"{stac_type} {stac_version}: {e}")
+        finally:
+            _fetch_record.reset(token)
+        problems += [f"{uri}: {why}" for uri, why in record["failures"].items()]
+        if record["lazy_base"]:
+            problems.append(
+                f"{stac_type} {stac_version}: the base schema only compiles with the "
+                "jsonschema fallback, which fetches refs while validating, so it "
+                "cannot be prepared offline"
+            )
+        requested.update(record["uris"])
+
+    paths: Dict[str, str] = {}
+    schemas: Dict[str, Any] = {}
+    for uri in requested:
+        path = get_local_path_for_uri(uri)
+        if path in paths:
+            problems.append(f"{paths[path]} and {uri} share the cache file {path}")
+        paths[path] = uri
+        with CACHE_LOCK:
+            schemas[uri] = SCHEMA_CACHE.get(uri)
+        if schemas[uri] is None:
+            problems.append(f"{uri}: requested but not in the schema cache")
+    if problems:
+        raise RuntimeError("Schema prefetch failed:\n  " + "\n  ".join(problems))
+
+    try:
+        os.makedirs(LOCAL_SCHEMA_DIR, exist_ok=True)
+    except OSError as e:
+        raise RuntimeError(f"Could not create {LOCAL_SCHEMA_DIR}: {e}") from e
+    for path, uri in paths.items():
+        schema = schemas[uri]
+        # An entry that already matches stays as it is; one that's replaced keeps
+        # its mode (compiling can rewrite relative refs in the cached copy)
+        existing_mode = None
+        try:
+            existing_mode = os.stat(path).st_mode & 0o777
+            with open(path) as f:
+                if json.load(f) == schema:
+                    continue
+        except (OSError, ValueError):
+            pass
+        tmp_name = None
+        try:
+            # Replace atomically so an interrupted run never truncates a good entry.
+            # Mode 0666 lets the umask decide, as for fetch_schema's own writes,
+            # since the runtime user may differ from the builder
+            tmp_name = os.path.join(LOCAL_SCHEMA_DIR, f".{os.urandom(8).hex()}.tmp")
+            fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            if existing_mode is not None:
+                # chmod by path only where fchmod is missing (Windows before 3.13)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, existing_mode)
+                else:
+                    os.chmod(tmp_name, existing_mode)
+            with os.fdopen(fd, "w") as tmp:
+                json.dump(schema, tmp)
+            os.replace(tmp_name, path)
+            with open(path) as f:
+                written = json.load(f)
+        except (OSError, ValueError) as e:
+            if tmp_name and os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise RuntimeError(f"Could not cache {uri} at {path}: {e}") from e
+        if written != schema:
+            raise RuntimeError(f"Cached copy of {uri} at {path} does not match")
+    return list(requested)
+
+
 class FastValidator:
     def __init__(
         self,
@@ -725,7 +962,7 @@ class FastValidator:
         # Maximum recursion depth (root = 0); None means unlimited
         self.max_depth = max_depth
         # Transport for STAC resource fetches; schema fetching always uses
-        # the module-level HTTP_SESSION
+        # the module-level SCHEMA_HTTP_SESSION
         self.timeout = timeout
         self.session = session or HTTP_SESSION
         self.headers = headers

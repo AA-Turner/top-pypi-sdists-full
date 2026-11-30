@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tox-toml-fmt
-Version: 1.12.2
+Version: 1.12.3
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: OS Independent
@@ -129,8 +129,8 @@ formatting and reports its source.
 Spacing
 -------
 
-``sub_table_spacing`` inserts text between child tables in one group. ``separate_root_table`` inserts text between root
-groups. Each ``\n`` adds one blank line.
+``sub_table_spacing`` inserts text between child tables in one group in long form. ``separate_root_table`` inserts
+text between root groups. Each ``\n`` adds one blank line.
 
 String wrapping
 ---------------
@@ -205,7 +205,8 @@ Short arrays stay on one line:
    # After
    env_list = [ "py313", "py312", "lint" ]
 
-The formatter adds a trailing comma when it wraps a non-empty single-line array to fit ``column_width``.
+The formatter adds a trailing comma to a non-empty array that spans lines because it does not fit ``column_width``,
+whether the file wrote it on one line or several.
 It measures the full line, including the key, indentation, and any end-of-line comment.
 
 .. code-block:: toml
@@ -295,7 +296,8 @@ Long form uses headers:
    value = 1
 
 ``expand_tables`` and ``collapse_tables`` override individual paths. Root groups have one blank line between them.
-Child tables stay adjacent unless ``sub_table_spacing`` adds a gap.
+In long form, child tables stay adjacent unless ``sub_table_spacing`` adds a gap. In short form, a child table that
+``expand_tables`` keeps under its own header sits one blank line below its parent.
 
 Environment tables retain ``[env.NAME]`` headers regardless of ``table_format``:
 

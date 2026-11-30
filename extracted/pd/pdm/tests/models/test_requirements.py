@@ -88,6 +88,14 @@ def test_convert_req_dict_to_req_line(req, result):
     assert r.as_line() == result
 
 
+def test_as_pinned_version_preserves_local_version_exclusion():
+    pinned = parse_requirement("fza!=2.0+local").as_pinned_version("2.0")
+
+    assert "2.0" in pinned.specifier
+    assert "2.0+local" not in pinned.specifier
+    assert str(parse_requirement("fza").as_pinned_version("2.0").specifier) == "==2.0"
+
+
 @pytest.mark.parametrize("extension", ["tar.gz", "zip"])
 @pytest.mark.parametrize("prefix", ["child @ ", ""])
 def test_archive_requirement_subdirectory(extension, prefix):
@@ -194,3 +202,48 @@ def test_filter_requirements_with_extras():
         'ping; os_name == "nt"',
         "blah",
     ]
+
+
+@pytest.mark.parametrize("keep_extra_markers", [False, True])
+def test_filter_requirements_preserves_extra_branches(keep_extra_markers):
+    line = 'foo; (extra == "a" and python_version < "3.10") or (extra == "b" and python_version >= "3.10")'
+    requirements = filter_requirements_with_extras([line], ("a",), keep_extra_markers=keep_extra_markers)
+    assert len(requirements) == 1
+    expected = line if keep_extra_markers else 'foo; python_version < "3.10"'
+    assert requirements[0] == parse_requirement(expected)
+    if not keep_extra_markers:
+        assert str(requirements[0].requires_python) == "<3.10"
+    assert filter_requirements_with_extras([line], ("c",), keep_extra_markers=keep_extra_markers) == []
+
+
+def test_filter_requirements_retains_extra_provenance():
+    lines = [
+        'foo; extra == "a"',
+        'bar; extra == "b"',
+        'baz; extra == "a" or extra == "b"',
+        'ping; os_name == "nt" and extra == "a"',
+    ]
+    requirements = filter_requirements_with_extras(
+        [*lines, "base", 'missing; extra == "c"'], ("a", "b"), keep_extra_markers=True
+    )
+    assert requirements == [parse_requirement(line) for line in lines]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected_id"),
+    [
+        ("foo[Security_Extra]>=1.0", "foo[security-extra]>=1.0", "foo[security-extra]"),
+        ("foo[security.extra]>=1.0", "foo[SECURITY_EXTRA]>=1.0", "foo[security-extra]"),
+        ("foo[A_B,a.b]>=1.0", "foo[a-b]>=1.0", "foo[a-b]"),
+        ("foo[My_Extra] @ https://example.org/foo.zip", "foo[my-extra] @ https://example.org/foo.zip", "foo[my-extra]"),
+    ],
+)
+def test_requirement_normalizes_pep685_extras_in_identify_and_hash_key(first, second, expected_id):
+    r1 = parse_requirement(first)
+    r2 = parse_requirement(second)
+
+    assert r1.identify() == expected_id
+    assert r2.identify() == expected_id
+    assert r1 == r2
+    assert hash(r1) == hash(r2)
+    assert r1.as_line() == first

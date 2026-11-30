@@ -230,7 +230,11 @@ public:
     void Serialise(const Schedule *schedule, Operation *operation, const NPUOperation *npuOp, const COPFormat copFormat,
         const bool separateIORegions, const std::vector<uint32_t> &registerCommandStream)
     {
-        const int stagingUsage = DataTypeStorageSizeBytes(_stagingTensor->Type(), _stagingTensor->StorageShape().Elements());
+        int stagingUsage = 0;
+        if ( _featureMapTensor != _stagingTensor )
+        {
+            stagingUsage = DataTypeStorageSizeBytes(_stagingTensor->Type(), _stagingTensor->StorageShape().Elements());
+        }
 
         operation->ConnectInput(TensorUsage::Params,
             CreateCommandStreamTensor(registerCommandStream, stagingUsage, copFormat, separateIORegions));
@@ -273,20 +277,21 @@ public:
         {
             AddToReadOnly(cost->npuScalesTensor.get());
         }
-        for ( const auto &subOp : op->SubOps() )
-        {
-            for ( const auto &input : subOp->inputs.pairs() )
+        op->ForEachOp(
+            [&, this](const SchedulerOperation *subOp)
             {
-                if ( input.second.tensor->IsConstant() )
+                for ( const auto &input : subOp->inputs.pairs() )
                 {
-                    auto tensor = input.second.tensor.get();
-                    if ( tensor->AllocatedAddress() >= 0 )
+                    if ( input.second.tensor->IsConstant() )
                     {
-                        AddToReadOnly(tensor);
+                        auto tensor = input.second.tensor.get();
+                        if ( tensor->AllocatedAddress() >= 0 )
+                        {
+                            AddToReadOnly(tensor);
+                        }
                     }
                 }
-            }
-        }
+            });
     }
 
 private:

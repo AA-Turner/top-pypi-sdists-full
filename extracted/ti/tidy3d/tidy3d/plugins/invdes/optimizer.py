@@ -10,6 +10,7 @@ import autograd.numpy as anp
 import numpy as np
 from pydantic import Field, PositiveFloat, PositiveInt
 
+from tidy3d.components.medium.protected import assert_no_protected_media
 from tidy3d.components.types import TYPE_TAG_STR
 from tidy3d.exceptions import SetupError
 from tidy3d.plugins.autograd.optimizers import Adam, apply_updates
@@ -37,7 +38,7 @@ class AbstractOptimizer(InvdesBaseModel, abc.ABC):
     )
 
     maximize: bool = Field(
-        True,
+        default=True,
         title="Direction of Optimization",
         description="If ``True``, the optimizer will maximize the objective function. If ``False``, the optimizer will minimize the objective function.",
     )
@@ -48,7 +49,7 @@ class AbstractOptimizer(InvdesBaseModel, abc.ABC):
     )
 
     results_cache_fname: str | None = Field(
-        None,
+        default=None,
         title="History Storage File",
         description="If specified, will save the optimization state to a local ``.pkl`` file "
         "using ``dill.dump()``. This file stores an ``InverseDesignResult`` corresponding "
@@ -60,7 +61,7 @@ class AbstractOptimizer(InvdesBaseModel, abc.ABC):
     )
 
     store_full_results: bool = Field(
-        True,
+        default=True,
         title="Store Full Results",
         description="If ``True``, stores the full history for the vector fields, specifically "
         "the gradient, params, and optimizer state. For large design regions and many iterations, "
@@ -75,6 +76,7 @@ class AbstractOptimizer(InvdesBaseModel, abc.ABC):
 
     def validate_pre_upload(self) -> None:
         """Validate the fully initialized optimizer is ok for upload to our servers."""
+        assert_no_protected_media(self, "inverse-design optimization")
         self.design.simulation.validate_pre_upload()
 
     def display_fn(self, result: InverseDesignResult, step_index: int) -> None:
@@ -117,6 +119,7 @@ class AbstractOptimizer(InvdesBaseModel, abc.ABC):
             need to be differentiable. This takes the optimizer ``result`` as a positional argument
             and the ``step_index`` and ``aux_data`` as optional arguments.
         """
+        assert_no_protected_media(self, "inverse-design optimization")
         starting_result = self.initialize_result()
         return self.continue_run(
             result=starting_result,
@@ -149,6 +152,7 @@ class AbstractOptimizer(InvdesBaseModel, abc.ABC):
             need to be differentiable. This takes the optimizer ``result`` as a positional argument
             and the ``step_index`` and ``aux_data`` as optional arguments.
         """
+        assert_no_protected_media(self, "inverse-design optimization")
 
         # get the last state of the optimizer and the last parameters
         opt_state = result.get_last("opt_state")
@@ -204,7 +208,7 @@ class AbstractOptimizer(InvdesBaseModel, abc.ABC):
                     history[key] = [value]
 
             # display information
-            result = InverseDesignResult(design=result.design, **history)
+            result = InverseDesignResult(design=self.design, **history)
             self.display_fn(result, step_index=step_index)
             if callback:
                 callback(result, step_index=step_index, aux_data=aux_data)
@@ -213,7 +217,7 @@ class AbstractOptimizer(InvdesBaseModel, abc.ABC):
             if self.results_cache_fname:
                 result.to_file(self.results_cache_fname)
 
-        return InverseDesignResult(design=result.design, **history)
+        return InverseDesignResult(design=self.design, **history)
 
     def continue_run_from_file(
         self,
@@ -250,7 +254,7 @@ class AdamOptimizer(AbstractOptimizer):
     """Specification for an optimization."""
 
     beta1: float = Field(
-        0.9,
+        default=0.9,
         ge=0.0,
         le=1.0,
         title="Beta 1",
@@ -258,7 +262,7 @@ class AdamOptimizer(AbstractOptimizer):
     )
 
     beta2: float = Field(
-        0.999,
+        default=0.999,
         ge=0.0,
         le=1.0,
         title="Beta 2",
@@ -266,7 +270,7 @@ class AdamOptimizer(AbstractOptimizer):
     )
 
     eps: PositiveFloat = Field(
-        1e-8,
+        default=1e-8,
         title="Epsilon",
         description="Epsilon parameter in the Adam optimization method.",
     )

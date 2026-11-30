@@ -17,6 +17,7 @@ from langchain_core.messages import BaseMessage
 
 from langchain_litellm import ChatLiteLLMRouter
 from tests.utils import (
+    ROUTES_A_DEPLOYMENT_BY_ITS_OWN_MODE,
     message_item,
     responses_api_events,
     responses_api_reply,
@@ -152,6 +153,68 @@ def test_a_deployment_litellm_sends_to_a_responses_api_passes(
     )
 
 
+def _pinned(model: str, mode: str, **params: Any) -> dict[str, Any]:
+    """A deployment whose own ``model_info`` pins the API its calls go to."""
+    return {**_deployment({"model": model, **params}), "model_info": {"mode": mode}}
+
+
+def test_a_deployment_pinned_to_the_responses_api_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deployment's own ``model_info`` sends a chat model to the Responses API."""
+    # litellm before 1.109 writes the pin into the model map every test shares.
+    monkeypatch.setattr(litellm, "model_cost", copy.deepcopy(litellm.model_cost))
+    requests = serve_http(monkeypatch, REPLY)
+    router = litellm.Router(model_list=[_pinned("openai/gpt-4o-mini", "responses")])
+    llm = ChatLiteLLMRouter(router=router, use_responses_api=True)
+
+    llm.invoke("hi")
+
+    assert [request.url.path for request in requests] == ["/v1/responses"]
+
+
+@pytest.mark.skipif(
+    not ROUTES_A_DEPLOYMENT_BY_ITS_OWN_MODE,
+    reason="this litellm routes by the shared model map alone",
+)
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.asyncio
+async def test_a_deployment_pinned_to_chat_completions_is_named(method: str) -> None:
+    """A model that serves both APIs goes where its deployment pins it, so the flag
+    would not hold."""
+    pinned = _pinned(
+        "bedrock_mantle/openai.gpt-5.4", "chat", aws_region_name="us-east-1"
+    )
+    llm = ChatLiteLLMRouter(
+        router=litellm.Router(model_list=[pinned]), use_responses_api=True
+    )
+
+    refusal = await _refused(llm, method)
+
+    assert refusal.splitlines()[1] == (
+        "- 'bedrock_mantle/openai.gpt-5.4': litellm sends it to Chat Completions; "
+        "name it 'bedrock_mantle/responses/openai.gpt-5.4'"
+    )
+
+
+@pytest.mark.skipif(
+    not ROUTES_A_DEPLOYMENT_BY_ITS_OWN_MODE,
+    reason="this litellm routes by the shared model map alone",
+)
+def test_a_pin_litellm_does_not_follow_decides_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """litellm keeps a model that serves only the Responses API there whatever its
+    deployment pins, so litellm is asked rather than the pin read."""
+    requests = serve_http(monkeypatch, REPLY)
+    router = litellm.Router(model_list=[_pinned("openai/gpt-5-pro", "chat")])
+    llm = ChatLiteLLMRouter(router=router, use_responses_api=True)
+
+    llm.invoke("hi")
+
+    assert [request.url.path for request in requests] == ["/v1/responses"]
+
+
 @pytest.mark.parametrize("method", METHODS)
 @pytest.mark.asyncio
 async def test_each_deployment_outside_a_responses_api_is_named(method: str) -> None:
@@ -230,7 +293,8 @@ async def test_a_group_no_model_list_entry_names_is_refused() -> None:
     assert refusal == (
         "use_responses_api=True, but no model_list entry has model_name "
         "'openai/responses/gpt-4o-mini', so ChatLiteLLMRouter cannot tell which "
-        "deployments serve it, such as a wildcard one."
+        "deployments serve it, such as a wildcard one. Add an explicit deployment "
+        "for the group or disable use_responses_api."
     )
 
 
@@ -353,7 +417,7 @@ async def test_a_call_that_may_reach_another_group_is_refused(
     assert refusal == (
         f"use_responses_api=True, but {reason}, so a call to model group 'g' may "
         "reach deployments ChatLiteLLMRouter cannot check. The flag only checks: "
-        "without it, a deployment named '<provider>/responses/<model>' still reaches "
+        "without use_responses_api, a deployment named '<provider>/responses/<model>' still reaches "
         "the Responses API."
     )
 
@@ -425,6 +489,46 @@ async def test_a_deployment_that_asks_for_chat_completions_is_named(
         "- 'openai/chat_completions/gpt-5-pro': its name asks for Chat Completions; "
         "name it 'openai/responses/gpt-5-pro'"
     )
+
+
+@pytest.mark.parametrize(
+    ("flag", "fix"),
+    [
+        pytest.param("use_responses_api", [], id="use_responses_api"),
+        pytest.param(
+            "use_previous_response_id",
+            [
+                (
+                    "Chain only deployments litellm sends to a Responses API, or "
+                    "drop use_previous_response_id to send the full history."
+                )
+            ],
+            id="use_previous_response_id",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_routed_name_that_asks_for_chat_completions_is_named(
+    flag: str, fix: list[str]
+) -> None:
+    """litellm's bridge drops the 'responses/', then answers the name left over
+    Chat Completions."""
+    llm = ChatLiteLLMRouter(
+        router=_router("openai/responses/chat_completions/gpt-4o-mini"),
+        **{flag: True},
+    )
+
+    assert (await _refused(llm, "invoke")).splitlines() == [
+        (
+            f"{flag}=True, but litellm would not send every deployment of model "
+            "group 'g' to a Responses API:"
+        ),
+        (
+            "- 'openai/responses/chat_completions/gpt-4o-mini': its name asks for "
+            "Chat Completions"
+        ),
+        *fix,
+    ]
 
 
 @pytest.mark.asyncio
@@ -659,6 +763,80 @@ async def test_a_deployment_id_replaces_the_model(
     ]
 
 
+@pytest.mark.parametrize(
+    ("proxy", "deployment", "reason"),
+    [
+        pytest.param(
+            "global",
+            "openai/responses/gpt-4o-mini",
+            "litellm sends it to Chat Completions",
+            id="use_litellm_proxy",
+        ),
+        pytest.param(
+            "environment",
+            "openai/responses/gpt-4o-mini",
+            "litellm sends it to Chat Completions",
+            id="USE_LITELLM_PROXY",
+        ),
+        pytest.param(
+            None,
+            "litellm_proxy/openai/responses/gpt-4o-mini",
+            "litellm sends it to Chat Completions",
+            id="named-for-the-proxy",
+        ),
+        pytest.param(
+            None,
+            "litellm_proxy/chat_completions/gpt-4o-mini",
+            "its name asks for Chat Completions",
+            id="chat-completions-prefix",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_behind_a_proxy_no_rename_that_changes_the_model_is_suggested(
+    monkeypatch: pytest.MonkeyPatch, proxy: str | None, deployment: str, reason: str
+) -> None:
+    """The proxy reads the name as written, so a rename asks it for another model."""
+    if proxy == "global":
+        monkeypatch.setattr(litellm, "use_litellm_proxy", True)
+    elif proxy == "environment":
+        monkeypatch.setenv("USE_LITELLM_PROXY", "True")
+    llm = ChatLiteLLMRouter(router=_router(deployment), use_responses_api=True)
+
+    refusal = await _refused(llm, "invoke")
+
+    assert refusal.splitlines()[1:] == [f"- {deployment!r}: {reason}"]
+
+
+def test_behind_a_proxy_the_suggested_name_keeps_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Followed, the rename sends the proxy the same model, only to /responses."""
+    monkeypatch.setattr(litellm, "use_litellm_proxy", True)
+    monkeypatch.setenv("LITELLM_PROXY_API_BASE", "https://proxy.example")
+    requests = serve_http(monkeypatch, REPLY)
+    llm = ChatLiteLLMRouter(
+        router=_router("openai/gpt-4o-mini"), use_responses_api=True
+    )
+
+    with pytest.raises(ValueError) as refusal:
+        llm.invoke("hi")
+    ChatLiteLLMRouter(
+        router=_router("litellm_proxy/responses/openai/gpt-4o-mini"),
+        use_responses_api=True,
+    ).invoke("hi")
+
+    assert str(refusal.value).splitlines()[1:] == [
+        (
+            "- 'openai/gpt-4o-mini': litellm sends it to Chat Completions; "
+            "name it 'litellm_proxy/responses/openai/gpt-4o-mini'"
+        )
+    ]
+    assert [
+        (request.url.path, json.loads(request.content)["model"]) for request in requests
+    ] == [("/responses", "openai/gpt-4o-mini")]
+
+
 @pytest.mark.asyncio
 async def test_a_deployment_that_mirrors_the_call_is_refused() -> None:
     """The Router also sends the call to the silent_model group, unchecked."""
@@ -676,7 +854,8 @@ async def test_a_deployment_that_mirrors_the_call_is_refused() -> None:
     assert await _refused(llm, "invoke") == (
         "use_responses_api=True, but a deployment of model group 'g' sets "
         "silent_model, so the Router also sends each call to 'chat', which "
-        "ChatLiteLLMRouter does not check."
+        "ChatLiteLLMRouter does not check. Remove silent_model or disable "
+        "use_responses_api."
     )
 
 

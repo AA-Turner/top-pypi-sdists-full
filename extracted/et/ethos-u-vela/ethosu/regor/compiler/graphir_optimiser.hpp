@@ -52,6 +52,7 @@ private:
     Tensor *ConvertInt4Tensors(Graph *graph, Tensor *tensor);
     Operation *RemoveReshape(Graph *const graph, Operation *const operation);
     Operation *RewriteFullyConnected(Graph *const graph, Operation *const operation);
+    Operation *LegalizeAsymmetricQuantization(Graph *const graph, Operation *const operation);
     Operation *FixupPoolStrides(Graph *const, Operation *const operation);
     Operation *RemoveRescaleUnsignedAttribute(Graph *const graph, Operation *const operation);
     Operation *RewriteRescale(Graph *const graph, Operation *const operation);
@@ -76,6 +77,7 @@ private:
     Operation *CanonicaliseReshapeTransposePattern(Graph *const graph, Operation *const operation);
     Operation *RearrangeTranspose(Graph *const graph, Operation *const operation);
     Operation *ReshapeReverse(Graph *const graph, Operation *const operation);
+    Operation *RewriteConv2DStride(Graph *const graph, Operation *const operation);
     Operation *MoveSplitSliceToConsumer(Graph *const, Operation *const operation);
     Operation *MoveConcatSliceToProducer(Graph *const graph, Operation *const operation);
     Operation *UnrollKernelStrides(Graph *const, Operation *const operation);
@@ -87,6 +89,7 @@ private:
     Operation *RealiseKernelPadding(Graph *const, Operation *const operation);
     Tensor *RemoveUnusedConsumers(Graph *graph, Tensor *tensor);
     Operation *MakeSinglePathRescale(Graph *const, Operation *const operation);
+    Operation *FoldOperatorsToLUT(Graph *const graph, Operation *const operation);
     // Checks for unary IFM-fusing
     bool CanFuseRescaleOnConsumer(Operation *const consumer, TensorUsage usage, const Quantization &newQuant, DataType newType);
     // Checks for binary IFM-fusing
@@ -124,7 +127,6 @@ private:
         {
             {},
             {
-                &GraphIrOptimiser::LowerVariables,
                 &GraphIrOptimiser::RewriteConst,
                 &GraphIrOptimiser::RewriteIdentityTranspose,
             },
@@ -149,16 +151,35 @@ private:
         {
             {},
             {
+                &GraphIrOptimiser::LegalizeAsymmetricQuantization,
+            }
+        },
+        {
+            {},
+            {
                 &GraphIrOptimiser::ConvertAttributeTensors,
                 &GraphIrOptimiser::ConvertAttributes,
                 &GraphIrOptimiser::ConstPropagation,
             },
-            true,
+            TraversalOrder::PostOrderFromEnd,
+        },
+        {
+            {},
+            {
+                &GraphIrOptimiser::FoldOperatorsToLUT,
+            },
+            TraversalOrder::PostOrderFromEnd,
         },
         {
             {},
             {
                 &GraphIrOptimiser::FuseRescale,
+            }
+        },
+        {
+            {},
+            {
+                &GraphIrOptimiser::LowerVariables,
             }
         },
         {
@@ -191,6 +212,7 @@ private:
                 &GraphIrOptimiser::FixupControlFlow,
                 &GraphIrOptimiser::RearrangeTranspose,
                 &GraphIrOptimiser::ReshapeReverse,
+                &GraphIrOptimiser::RewriteConv2DStride,
                 &GraphIrOptimiser::UnrollKernelStrides,
                 &GraphIrOptimiser::ReplaceBroadcastWithAdd,
             }
@@ -240,7 +262,8 @@ private:
     // clang-format on
 
 public:
-    explicit GraphIrOptimiser(IArchitectureConstraints *constraints, const GraphOptimiserOptions &options, OptimiserDatabase *db);
+    explicit GraphIrOptimiser(IArchitectureConstraints *constraints, const GraphOptimiserOptions &options,
+        OptimiserDatabase *db, std::vector<std::unique_ptr<Graph>> &graphs);
 
     const GraphOptStepArray &GraphOptimisationSteps() const { return _graphOptimisationSteps; }
 

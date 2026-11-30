@@ -18,7 +18,11 @@ Usage::
         ListAcmeExternalAccountBindingsPaginator,
         ListCertificateDomainValidationsPaginator,
         ListCertificatesPaginator,
+        ListInventoryFindingsPaginator,
+        ListInventoryRelatedResourcesPaginator,
+        ListInventoryUsagesPaginator,
         SearchCertificatesPaginator,
+        SearchInventoryPaginator,
     )
 
     session = Session()
@@ -30,7 +34,11 @@ Usage::
     list_acme_external_account_bindings_paginator: ListAcmeExternalAccountBindingsPaginator = client.get_paginator("list_acme_external_account_bindings")
     list_certificate_domain_validations_paginator: ListCertificateDomainValidationsPaginator = client.get_paginator("list_certificate_domain_validations")
     list_certificates_paginator: ListCertificatesPaginator = client.get_paginator("list_certificates")
+    list_inventory_findings_paginator: ListInventoryFindingsPaginator = client.get_paginator("list_inventory_findings")
+    list_inventory_related_resources_paginator: ListInventoryRelatedResourcesPaginator = client.get_paginator("list_inventory_related_resources")
+    list_inventory_usages_paginator: ListInventoryUsagesPaginator = client.get_paginator("list_inventory_usages")
     search_certificates_paginator: SearchCertificatesPaginator = client.get_paginator("search_certificates")
+    search_inventory_paginator: SearchInventoryPaginator = client.get_paginator("search_inventory")
     ```
 """
 
@@ -54,8 +62,16 @@ from .type_defs import (
     ListCertificateDomainValidationsResponseTypeDef,
     ListCertificatesRequestPaginateTypeDef,
     ListCertificatesResponseTypeDef,
+    ListInventoryFindingsInputPaginateTypeDef,
+    ListInventoryFindingsOutputTypeDef,
+    ListInventoryRelatedResourcesInputPaginateTypeDef,
+    ListInventoryRelatedResourcesOutputTypeDef,
+    ListInventoryUsagesInputPaginateTypeDef,
+    ListInventoryUsagesOutputTypeDef,
     SearchCertificatesRequestPaginateTypeDef,
     SearchCertificatesResponseTypeDef,
+    SearchInventoryInputPaginateTypeDef,
+    SearchInventoryOutputTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -71,7 +87,11 @@ __all__ = (
     "ListAcmeExternalAccountBindingsPaginator",
     "ListCertificateDomainValidationsPaginator",
     "ListCertificatesPaginator",
+    "ListInventoryFindingsPaginator",
+    "ListInventoryRelatedResourcesPaginator",
+    "ListInventoryUsagesPaginator",
     "SearchCertificatesPaginator",
+    "SearchInventoryPaginator",
 )
 
 
@@ -206,6 +226,71 @@ class ListCertificatesPaginator(_ListCertificatesPaginatorBase):
 
 
 if TYPE_CHECKING:
+    _ListInventoryFindingsPaginatorBase = Paginator[ListInventoryFindingsOutputTypeDef]
+else:
+    _ListInventoryFindingsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListInventoryFindingsPaginator(_ListInventoryFindingsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/ListInventoryFindings.html#ACM.Paginator.ListInventoryFindings)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#listinventoryfindingspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListInventoryFindingsInputPaginateTypeDef]
+    ) -> PageIterator[ListInventoryFindingsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/ListInventoryFindings.html#ACM.Paginator.ListInventoryFindings.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#listinventoryfindingspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListInventoryRelatedResourcesPaginatorBase = Paginator[
+        ListInventoryRelatedResourcesOutputTypeDef
+    ]
+else:
+    _ListInventoryRelatedResourcesPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListInventoryRelatedResourcesPaginator(_ListInventoryRelatedResourcesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/ListInventoryRelatedResources.html#ACM.Paginator.ListInventoryRelatedResources)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#listinventoryrelatedresourcespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListInventoryRelatedResourcesInputPaginateTypeDef]
+    ) -> PageIterator[ListInventoryRelatedResourcesOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/ListInventoryRelatedResources.html#ACM.Paginator.ListInventoryRelatedResources.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#listinventoryrelatedresourcespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListInventoryUsagesPaginatorBase = Paginator[ListInventoryUsagesOutputTypeDef]
+else:
+    _ListInventoryUsagesPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListInventoryUsagesPaginator(_ListInventoryUsagesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/ListInventoryUsages.html#ACM.Paginator.ListInventoryUsages)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#listinventoryusagespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListInventoryUsagesInputPaginateTypeDef]
+    ) -> PageIterator[ListInventoryUsagesOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/ListInventoryUsages.html#ACM.Paginator.ListInventoryUsages.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#listinventoryusagespaginator)
+        """
+
+
+if TYPE_CHECKING:
     _SearchCertificatesPaginatorBase = Paginator[SearchCertificatesResponseTypeDef]
 else:
     _SearchCertificatesPaginatorBase = Paginator  # type: ignore[assignment]
@@ -223,4 +308,25 @@ class SearchCertificatesPaginator(_SearchCertificatesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/SearchCertificates.html#ACM.Paginator.SearchCertificates.paginate)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#searchcertificatespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _SearchInventoryPaginatorBase = Paginator[SearchInventoryOutputTypeDef]
+else:
+    _SearchInventoryPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class SearchInventoryPaginator(_SearchInventoryPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/SearchInventory.html#ACM.Paginator.SearchInventory)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#searchinventorypaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[SearchInventoryInputPaginateTypeDef]
+    ) -> PageIterator[SearchInventoryOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/paginator/SearchInventory.html#ACM.Paginator.SearchInventory.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/paginators/#searchinventorypaginator)
         """

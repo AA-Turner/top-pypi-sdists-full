@@ -1,30 +1,28 @@
-[project]
-name = "vtracer"
-version = "0.6.15"
-description = "Python bindings for the Rust Vtracer raster-to-vector library"
-authors = [ { name = "Chris Tsang",  email = "chris.2y3@outlook.com" } ]
-readme = "vtracer/README.md"
-requires-python = ">=3.7"
-license = "MIT"
-license-files = ["LICENSE"]
-classifiers = [
-    "Programming Language :: Rust",
-    "Programming Language :: Python :: Implementation :: CPython",
-    "Programming Language :: Python :: Implementation :: PyPy",
-]
-
-[dependencies]
-python = "^3.7"
-
-[dev-dependencies]
-maturin = "^1.2"
-
 [build-system]
-requires = ["maturin>=1.2,<2.0"]
+requires = ["maturin>=1.5,<2.0"]
 build-backend = "maturin"
 
+[project]
+name = "vtracer"
+description = "Raster to vector graphics converter — Python bindings for the vtracer framework."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT OR Apache-2.0" }
+authors = [{ name = "Chris Tsang", email = "tyt2y7@gmail.com" }]
+keywords = ["svg", "vectorization", "raster", "computer-graphics"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "http://www.visioncortex.org/vtracer"
+Repository = "https://github.com/visioncortex/vtracer/"
+
 [tool.maturin]
-features = ["pyo3/extension-module", "python-binding"]
-compatibility = "manylinux2014"
-include = ["LICENSE"]
-manifest-path = "cmdapp/Cargo.toml"
+# Pure-Rust extension module; the compiled library is imported as `vtracer`.
+module-name = "vtracer"
+features = ["pyo3/extension-module"]
+manifest-path = "vtracer-py/Cargo.toml"

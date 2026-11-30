@@ -10,6 +10,12 @@ from typing import TYPE_CHECKING, Any
 import autograd.numpy as anp
 import numpy as np
 from autograd.extend import Box as AutogradBox
+from flexcompute.core.validation import raise_first_error
+from flexcompute.em.structure.validation import (
+    validate_grid_override,
+    validate_min_steps_per_size_finite,
+    validate_unshadowed_not_enforced,
+)
 from pydantic import Field, PositiveFloat, field_validator, model_validator
 
 from tidy3d._runtime import always_validate
@@ -23,19 +29,21 @@ from tidy3d.exceptions import (
 )
 from tidy3d.log import log
 
-from .autograd.path_utils import AutogradRoute, format_traced_path
+from .autograd.monitor_names import adjoint_monitor_name
+from .autograd.path_utils import format_traced_path
 from .autograd.utils import contains, get_static
 from .base import Tidy3dBaseModel, cached_property
-from .data.data_array import ScalarFieldDataArray
-from .geometry.base import Box, Geometry
-from .geometry.contour_conversion import (
+from .contour_conversion import (
     _custom_medium_to_polyslab_data_and_permittivity_bounds,
     _dataarray_to_polyslab_data_and_permittivity_bounds,
     ordered_ring_refs_by_area,
     smooth_polyslabs,
 )
-from .geometry.utils import GeometryType, validate_no_transformed_polyslabs
+from .data.data_array import PointDataArray, ScalarFieldDataArray
+from .geometry.base import Box, Geometry
+from .geometry.utils import GeometryType
 from .material.multi_physics import MultiPhysicsMedium
+from .material.tcad.charge import AbstractChargeMedium
 from .material.types import StructureMediumType
 from .medium import (
     AbstractCustomMedium,
@@ -44,8 +52,15 @@ from .medium import (
     LossyMetalMedium,
     Medium,
     Medium2D,
+    ProtectedOpticalMediumRef,
 )
-from .monitor import FieldMonitor, PermittivityMonitor
+from .medium.protected import warn_protected_surrogate
+from .monitor import (
+    FieldMonitor,
+    PermittivityMonitor,
+    PointCloudFieldMonitor,
+    PointCloudPermittivityMonitor,
+)
 from .types import TYPE_TAG_STR
 from .validators import validate_name_str
 from .viz import add_ax_if_none, equal_aspect
@@ -55,16 +70,18 @@ if TYPE_CHECKING:
     from os import PathLike
 
     import gdstk
+    from flexcompute.em.derivatives import PointChunk
     from pydantic import NonNegativeFloat, NonNegativeInt
 
     from tidy3d import VisualizationSpec
     from tidy3d.compat import Self
     from tidy3d.components.grid.grid import Grid
+    from tidy3d.em.translate.sample_sets import StructureSampleSets
 
     from .autograd.derivative_utils import DerivativeInfo
     from .autograd.types import AutogradFieldMap
+    from .contour_conversion import ContourPolyslabData
     from .data.data_array import SpatialDataArray
-    from .geometry.contour_conversion import ContourPolyslabData
     from .geometry.polyslab import PolySlab
     from .grid.grid import Coords
     from .types import Ax, Axis, PriorityMode
@@ -76,19 +93,41 @@ except ImportError:
     gdstk_available = False
 
 
+def _get_optical_medium(medium: StructureMediumType) -> StructureMediumType | None:
+    """Return the unresolved optical identity for a structure medium."""
+    return medium.optical if isinstance(medium, MultiPhysicsMedium) else medium
+
+
+def _get_public_optical_medium(medium: StructureMediumType) -> AbstractMedium | None:
+    """Return the public optical model used for local client behavior."""
+    optical_medium = _get_optical_medium(medium)
+    if isinstance(optical_medium, ProtectedOpticalMediumRef):
+        return optical_medium.surrogate
+    if isinstance(optical_medium, AbstractMedium):
+        return optical_medium
+    return None
+
+
+def _require_public_optical_medium(medium: StructureMediumType) -> AbstractMedium:
+    """Return the public optical medium or fail for optical-only operations."""
+    public_medium = _get_public_optical_medium(medium)
+    if public_medium is None:
+        raise SetupError("This operation requires a medium with optical properties.")
+    return public_medium
+
+
 def validate_structure_medium(medium: Any, *, name: str) -> Any:
     """Validate that a structure medium is non-custom and defines optical properties."""
-    optical_medium = medium
-    if isinstance(medium, MultiPhysicsMedium):
-        optical_medium = medium.optical
-        if optical_medium is None:
-            raise ValueError(f"'{name}' must define optical properties.")
-    elif not isinstance(medium, AbstractMedium):
+    optical_medium = _get_optical_medium(medium)
+    if optical_medium is None:
+        raise ValueError(f"'{name}' must define optical properties.")
+    if not isinstance(optical_medium, AbstractMedium | ProtectedOpticalMediumRef):
         raise ValueError(
             f"'{name}' must be an optical medium or a multiphysics medium with optical properties."
         )
 
-    if optical_medium.is_custom:
+    public_optical_medium = _get_public_optical_medium(medium)
+    if public_optical_medium is not None and public_optical_medium.is_custom:
         raise ValueError(f"'{name}' must be non-custom.")
     return medium
 
@@ -213,10 +252,12 @@ class AbstractStructure(Tidy3dBaseModel):
         discriminator=TYPE_TAG_STR,
     )
 
-    name: str | None = Field(None, title="Name", description="Optional name for the structure.")
+    name: str | None = Field(
+        default=None, title="Name", description="Optional name for the structure."
+    )
 
     background_permittivity: float | None = Field(
-        None,
+        default=None,
         ge=1.0,
         title="Background Permittivity",
         description="DEPRECATED: Use ``Structure.background_medium``. "
@@ -225,7 +266,7 @@ class AbstractStructure(Tidy3dBaseModel):
     )
 
     background_medium: StructureMediumType | None = Field(
-        None,
+        default=None,
         title="Background Medium",
         description="Medium used for the background of this structure "
         "when performing shape optimization with autograd. This is required when the "
@@ -234,7 +275,7 @@ class AbstractStructure(Tidy3dBaseModel):
     )
 
     priority: int | None = Field(
-        None,
+        default=None,
         title="Priority",
         description="Priority of the structure applied in structure overlapping region. "
         "The material property in the overlapping region is dictated by the structure "
@@ -244,22 +285,19 @@ class AbstractStructure(Tidy3dBaseModel):
     )
 
     @model_validator(mode="after")
-    @always_validate
     def _handle_background_mediums(self) -> Self:
-        """Handle background medium combinations, including deprecation."""
+        """Warn about the deprecated permittivity and check it agrees with the medium."""
 
         background_permittivity = self.background_permittivity
         background_medium = self.background_medium
 
-        # old case, only permittivity supplied, warn and set the Medium automatically
+        # old case, only permittivity supplied, warn; ``_background_medium`` resolves it
         if background_medium is None and background_permittivity is not None:
             log.warning(
                 "'Structure.background_permittivity' is deprecated, "
                 "set the 'Structure.background_medium' directly using a 'Medium'. "
-                "Handling automatically using the supplied relative permittivity."
-            )
-            object.__setattr__(
-                self, "background_medium", Medium(permittivity=background_permittivity)
+                "Handling automatically using the supplied relative permittivity.",
+                log_once=True,
             )
 
         # both present, just make sure they are consistent, error if not
@@ -275,12 +313,14 @@ class AbstractStructure(Tidy3dBaseModel):
 
     _name_validator = validate_name_str()
 
-    @field_validator("geometry")
-    @classmethod
-    def _transformed_slanted_polyslabs_not_allowed(cls, val: GeometryType) -> GeometryType:
-        """Prevents the creation of slanted polyslabs rotated out of plane."""
-        validate_no_transformed_polyslabs(val)
-        return val
+    @cached_property
+    def _background_medium(self) -> StructureMediumType | None:
+        """Background medium; a medium with ``background_permittivity`` when only that is set."""
+        if self.background_medium is not None:
+            return self.background_medium
+        if self.background_permittivity is not None:
+            return Medium(permittivity=self.background_permittivity)
+        return None
 
     def _priority(self, priority_mode: PriorityMode) -> int:
         """Priority of this structure. The priority value is set automatically based on `priority_modes,
@@ -415,18 +455,23 @@ class Structure(AbstractStructure):
             return self.priority
 
         if priority_mode == "conductor":
-            if self.medium.is_pec:
+            # classify the optical medium, or a wrapped conductor sorts as a plain dielectric;
+            # a medium without one, e.g. a charge medium, is not a conductor here
+            medium = self._public_optical_medium
+            if medium is not None and medium.is_pec:
                 return 100
-            if isinstance(self.medium, LossyMetalMedium):
+            if isinstance(medium, LossyMetalMedium):
                 return 90
         return 0
 
     @property
     def viz_spec(self) -> VisualizationSpec | None:
-        return self.medium.viz_spec
+        return self._get_viz_spec(self.medium)
 
     def eps_diagonal(self, frequency: float, coords: Coords) -> tuple[complex, complex, complex]:
         """Main diagonal of the complex-valued permittivity tensor as a function of frequency.
+
+        Protected media use their public surrogate values.
 
         Parameters
         ----------
@@ -438,25 +483,71 @@ class Structure(AbstractStructure):
         complex
             The diagonal elements of the relative permittivity tensor evaluated at ``frequency``.
         """
-        if isinstance(self.medium, AbstractCustomMedium):
-            return self.medium.eps_diagonal_on_grid(frequency=frequency, coords=coords)
-        return self.medium.eps_diagonal(frequency=frequency)
+        warn_protected_surrogate(self.medium, "Structure material query", "optical_medium")
+        # resolve the optical portion of a 'MultiPhysicsMedium', as the solvers already do
+        medium = _require_public_optical_medium(self._required_optical_medium)
+        if isinstance(medium, AbstractCustomMedium):
+            return medium.eps_diagonal_on_grid(frequency=frequency, coords=coords)
+        return medium.eps_diagonal(frequency=frequency)
 
     @staticmethod
-    def _get_optical_medium(medium: MultiPhysicsMedium) -> StructureMediumType | None:
-        """Get optical medium."""
-        return medium.optical if isinstance(medium, MultiPhysicsMedium) else medium
+    def _get_optical_medium(medium: StructureMediumType) -> StructureMediumType | None:
+        """Return the unresolved optical identity."""
+        return _get_optical_medium(medium)
+
+    @staticmethod
+    def _get_public_optical_medium(medium: StructureMediumType) -> AbstractMedium | None:
+        """Return the public optical model used for local client behavior."""
+        return _get_public_optical_medium(medium)
+
+    @staticmethod
+    def _get_viz_spec(medium: StructureMediumType) -> VisualizationSpec | None:
+        """Return the ``viz_spec`` of the optical medium, else of the charge medium."""
+        optical = _get_public_optical_medium(medium)
+        if optical is not None:
+            return optical.viz_spec
+        # a charge medium carries its own 'viz_spec' without being an optical medium
+        charge = medium.charge if isinstance(medium, MultiPhysicsMedium) else medium
+        return charge.viz_spec if isinstance(charge, AbstractChargeMedium) else None
 
     @property
-    def _optical_medium(self) -> StructureMediumType:
-        """Optical medium of the structure."""
+    def _optical_medium(self) -> StructureMediumType | None:
+        """Optical medium of the structure, or ``None`` if the medium defines no optical portion."""
         return self._get_optical_medium(self.medium)
+
+    @property
+    def _required_optical_medium(self) -> StructureMediumType:
+        """Optical medium of the structure, raising if it defines no optical portion."""
+        medium = self._optical_medium
+        if not isinstance(medium, AbstractMedium | ProtectedOpticalMediumRef):
+            name = f" '{self.name}'" if self.name else ""
+            raise SetupError(
+                f"Structure{name} has no optical medium, so its optical properties are undefined. "
+                "Use an optical medium, or a 'MultiPhysicsMedium' with 'optical' set."
+            )
+        return medium
+
+    @property
+    def _public_optical_medium(self) -> AbstractMedium | None:
+        """Public optical medium used for local client behavior."""
+        return self._get_public_optical_medium(self.medium)
 
     @model_validator(mode="after")
     def _check_2d_geometry(self) -> Self:
-        """Medium2D is only consistent with certain geometry types"""
+        """Medium2D is only consistent with certain geometry types, and only when unwrapped."""
         val = self.medium
         geom = self.geometry
+
+        if isinstance(val, MultiPhysicsMedium) and isinstance(self._optical_medium, Medium2D):
+            self._raise_validation_error_at_loc(
+                SetupError(
+                    "Found a 'Structure' whose 'MultiPhysicsMedium' wraps a 'Medium2D'. A 2D "
+                    "material inside a 'MultiPhysicsMedium' is not supported, because it would "
+                    "skip the conversion to a volumetric equivalent and report an unphysical "
+                    "permittivity. Use the 'Medium2D' directly as the structure's medium."
+                ),
+                "medium",
+            )
 
         if isinstance(val, Medium2D):
             # the geometry needs to be supported by 2d materials
@@ -477,38 +568,27 @@ class Structure(AbstractStructure):
 
     def _compatible_with(self, other: Structure) -> bool:
         """Whether these two structures are compatible."""
-        # note: if the first condition fails, the second won't get triggered
-        if not self.medium._compatible_with(other.medium) and self.geometry.intersects(
-            other.geometry
-        ):
+        if not self.geometry.intersects(other.geometry):
+            return True
+
+        self_medium = self._public_optical_medium
+        other_medium = other._public_optical_medium
+        if self_medium is None or other_medium is None:
+            return True
+
+        if not self_medium._compatible_with(other_medium):
             return False
         return True
 
     """ Begin autograd code."""
 
-    @staticmethod
-    def _get_monitor_name(index: int, data_type: str) -> str:
-        """Get the monitor name for either a field or permittivity monitor at given index."""
+    def _adjoint_monitor_box(self, grid: Grid, plane: Box | None = None) -> Box:
+        """Expanded box covered by this structure's adjoint monitors.
 
-        monitor_name_map = {
-            "fld": f"adjoint_fld_{index}",
-            "eps": f"adjoint_eps_{index}",
-        }
-
-        if data_type not in monitor_name_map:
-            raise KeyError(f"'data_type' must be in {monitor_name_map.keys()}")
-
-        return monitor_name_map[data_type]
-
-    def _make_adjoint_monitors(
-        self,
-        freqs: list[float],
-        index: int,
-        field_keys: list[str],
-        grid: Grid,
-        plane: Box | None = None,
-    ) -> tuple[FieldMonitor, PermittivityMonitor]:
-        """Generate the field and permittivity monitor for this structure."""
+        This is the single source of truth for the adjoint monitor region: adjoint
+        sample-set generation scans the same box so monitor setup and derivative
+        sampling cannot drift.
+        """
 
         geometry = self.geometry
         geom_box = geometry.bounding_box
@@ -523,7 +603,7 @@ class Structure(AbstractStructure):
             if len(bounds) == 0:
                 intersections = geom_box.intersections_plane(**{axis_char: plane_position})
                 bounds = [shape.bounds for shape in intersections if not shape.is_empty]
-            if len(bounds) == 0:  # fallback
+            if len(bounds) == 0:
                 return geom_box
 
             min_plane = (min(b[0] for b in bounds), min(b[1] for b in bounds))
@@ -544,7 +624,19 @@ class Structure(AbstractStructure):
         else:
             box = geom_box
 
-        box = _expand_adjoint_monitor_box(box, grid)
+        return _expand_adjoint_monitor_box(box, grid)
+
+    def _make_adjoint_monitors(
+        self,
+        freqs: list[float],
+        index: int,
+        field_keys: list[str],
+        grid: Grid,
+        plane: Box | None = None,
+    ) -> tuple[FieldMonitor, PermittivityMonitor]:
+        """Generate the field and permittivity monitor for this structure."""
+
+        box = self._adjoint_monitor_box(grid=grid, plane=plane)
 
         # we dont want these fields getting traced by autograd, otherwise it messes stuff up
         size = [get_static(x) for x in box.size]
@@ -559,10 +651,16 @@ class Structure(AbstractStructure):
 
         field_components_for_adjoint = [f"E{dim}" for dim in "xyz"]
 
+        structure_medium = self._public_optical_medium
+        background_public_medium = (
+            self._get_public_optical_medium(self._background_medium)
+            if self._background_medium is not None
+            else None
+        )
         background_medium_pec = (
-            self.background_medium is not None
-        ) and self.background_medium.is_pec
-        if self.medium.is_pec or background_medium_pec:
+            background_public_medium is not None and background_public_medium.is_pec
+        )
+        if (structure_medium is not None and structure_medium.is_pec) or background_medium_pec:
             # record H-fields when the structure medium or its background is marked PEC
             field_components_for_adjoint += [f"H{dim}" for dim in "xyz"]
 
@@ -571,7 +669,7 @@ class Structure(AbstractStructure):
             center=center,
             freqs=freqs,
             fields=field_components_for_adjoint,
-            name=self._get_monitor_name(index=index, data_type="fld"),
+            name=adjoint_monitor_name(index=index, monitor_tag="fld"),
             interval_space=interval_space,
             colocate=False,
         )
@@ -580,76 +678,209 @@ class Structure(AbstractStructure):
             size=size,
             center=center,
             freqs=freqs,
-            name=self._get_monitor_name(index=index, data_type="eps"),
+            name=adjoint_monitor_name(index=index, monitor_tag="eps"),
             interval_space=interval_space,
             colocate=False,
         )
 
         return mnt_fld, mnt_eps
 
-    def _compute_derivatives(
+    def _make_adjoint_point_cloud_monitors(
+        self,
+        freqs: list[float],
+        index: int,
+        structure_sets: StructureSampleSets,
+    ) -> tuple[
+        list[PointCloudFieldMonitor], list[PointCloudPermittivityMonitor], tuple[PointChunk, ...]
+    ]:
+        """Point-cloud adjoint monitors staged from this structure's sample sets.
+
+        Points are concatenated over the artifact's entry order, which is the
+        deterministic contract both monitor construction and consumption share, so the
+        monitor-index-to-(set, point) mapping needs no stored payload. Empty sets
+        contribute no points. Each concatenated stream is split into one monitor per
+        chunk of the shared per-monitor point cap (``adjoint_point_cloud_chunk_bounds``;
+        one chunk keeps today's names and layout), so structures whose surface sampling
+        exceeds the cap stage transparently. Returns ``(field_monitors, eps_monitors,
+        point_chunks)``: E+D monitors for the dielectric path (plus single-component monitors
+        per field component when the sets carry PEC sampling data), permittivity monitors
+        per side and component over the material query points, and each chunk's
+        ``PointChunk``, which names the monitors the shape kernel reads for it.
+        """
+        from flexcompute.em.derivatives import PointChunk, SideComponent
+
+        from tidy3d.components.autograd import point_consumption
+        from tidy3d.exceptions import AdjointError
+
+        staged_entries = []
+        for entry in structure_sets.entries:
+            sample_set = entry.sample_set
+            if sample_set.num_points == 0:
+                continue
+            if sample_set.staging is None:
+                raise AdjointError(
+                    f"Sample set {entry.key} of structure {index} carries no point-cloud "
+                    "monitor payload: the serialized sample-set artifact is incomplete or "
+                    "was generated by an incompatible version."
+                )
+            staged_entries.append(sample_set.staging)
+
+        if not staged_entries:
+            return [], [], ()
+
+        num_points = sum(staging.field_query_points.sizes["index"] for staging in staged_entries)
+        chunk_bounds = point_consumption.adjoint_point_cloud_chunk_bounds(num_points)
+
+        def _chunked_points(arrays: list[PointDataArray]) -> list[PointDataArray]:
+            values = np.concatenate([np.asarray(arr.values, dtype=float) for arr in arrays])
+            return [
+                PointDataArray(
+                    values[start:stop],
+                    coords={"index": np.arange(stop - start), "axis": np.arange(values.shape[1])},
+                )
+                for start, stop in chunk_bounds
+            ]
+
+        def _chunk_name(monitor_tag: str, chunk_index: int) -> str:
+            return adjoint_monitor_name(
+                index=index,
+                monitor_tag=point_consumption.adjoint_point_cloud_chunk_tag(
+                    monitor_tag, chunk_index
+                ),
+            )
+
+        sides = {"in": "inside", "out": "outside"}
+        eps_tags = {
+            (side, component): f"eps_pc_{side}_{component}"
+            for side in ("in", "out")
+            for component in ("xx", "yy", "zz")
+        }
+        # PEC staging is a structure-level trigger, validated uniform across staged
+        # sets by StructureSampleSets; each field component gets its own monitors per
+        # side because its side-snapped query points are component-grid specific
+        pec_tags = {}
+        if structure_sets.pec_staged:
+            pec_tags = {
+                (side, component): f"fld_pc_{component}_{side}"
+                for side in ("out", "in")
+                for component in ("ex", "ey", "ez", "hx", "hy", "hz")
+            }
+
+        monitors_fld = [
+            PointCloudFieldMonitor(
+                points=chunk_points,
+                fields=("Ex", "Ey", "Ez", "Dx", "Dy", "Dz"),
+                freqs=freqs,
+                name=_chunk_name("fld_pc", chunk_index),
+            )
+            for chunk_index, chunk_points in enumerate(
+                _chunked_points([ss.field_query_points for ss in staged_entries])
+            )
+        ]
+
+        for (side, component), tag in pec_tags.items():
+            component_chunks = _chunked_points(
+                [getattr(getattr(ss.pec_sampling, sides[side]), component) for ss in staged_entries]
+            )
+            monitors_fld.extend(
+                PointCloudFieldMonitor(
+                    points=chunk_points,
+                    fields=(component.capitalize(),),
+                    freqs=freqs,
+                    name=_chunk_name(tag, chunk_index),
+                )
+                for chunk_index, chunk_points in enumerate(component_chunks)
+            )
+
+        monitors_eps = [
+            PointCloudPermittivityMonitor(
+                points=chunk_points,
+                freqs=freqs,
+                name=_chunk_name(tag, chunk_index),
+            )
+            for (side, component), tag in eps_tags.items()
+            for chunk_index, chunk_points in enumerate(
+                _chunked_points(
+                    [
+                        getattr(ss.material_query_points, f"{side}_{component}")
+                        for ss in staged_entries
+                    ]
+                )
+            )
+        ]
+
+        point_chunks = tuple(
+            PointChunk(
+                fields=_chunk_name("fld_pc", chunk_index),
+                permittivity=tuple(
+                    SideComponent(
+                        side=sides[side], component=component, monitor=_chunk_name(tag, chunk_index)
+                    )
+                    for (side, component), tag in eps_tags.items()
+                ),
+                pec=tuple(
+                    SideComponent(
+                        side=sides[side],
+                        component=component.capitalize(),
+                        monitor=_chunk_name(tag, chunk_index),
+                    )
+                    for (side, component), tag in pec_tags.items()
+                ),
+            )
+            for chunk_index in range(len(chunk_bounds))
+        )
+        return monitors_fld, monitors_eps, point_chunks
+
+    def _make_adjoint_collar_monitors(
+        self, freqs: list[float], index: int | str, structure_sets: StructureSampleSets
+    ) -> list[PointCloudFieldMonitor]:
+        """``E`` and ``H`` monitors at the collar (exterior stress sleeve) cell centers.
+
+        They record consecutive cells, chunked on the collar's own point count like the
+        surface point clouds; the permittivity comes from the simulation definition instead.
+        """
+        from tidy3d.components.autograd import point_consumption
+
+        points = np.asarray(structure_sets.collar.points.values, dtype=float)
+        return [
+            PointCloudFieldMonitor(
+                points=PointDataArray(
+                    points[start:stop],
+                    coords={"index": np.arange(stop - start), "axis": np.arange(3)},
+                ),
+                fields=("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"),
+                freqs=freqs,
+                name=adjoint_monitor_name(
+                    index=index,
+                    monitor_tag=point_consumption.adjoint_point_cloud_chunk_tag(
+                        "fld_pc_col", chunk_index
+                    ),
+                ),
+            )
+            for chunk_index, (start, stop) in enumerate(
+                point_consumption.adjoint_point_cloud_chunk_bounds(points.shape[0])
+            )
+        ]
+
+    def _custom_vjp_derivatives(
         self,
         derivative_info: DerivativeInfo,
-        vjp_fns: dict[tuple[str, ...], Callable[..., Any]] | None = None,
+        vjp_fns: dict[tuple[str, str], Callable[..., Any]],
     ) -> AutogradFieldMap:
-        """Compute adjoint gradients given the forward and adjoint fields provided in derivative_info.
-        vjp_fns provide alternate derivative computation paths for the geometry or medium derivatives.
-        """
+        """Each custom VJP's gradients for the paths it owns, matched by (medium or geometry, head)."""
 
-        # generate a mapping from the 'medium', or 'geometry' tag to the list of fields for VJP
-        structure_fields_map = defaultdict(list)
-        for structure_path in derivative_info.paths:
-            med_or_geo, *field_path = structure_path
-            field_path = tuple(field_path)
-            if med_or_geo not in ("geometry", "medium"):
-                raise ValueError(
-                    f"Something went wrong in the structure VJP calculation, "
-                    f"got a 'structure_path: {structure_path}' with first element '{med_or_geo}', "
-                    "which should be 'medium' or 'geometry. "
-                    "If you encounter this error, please raise an issue on the tidy3d GitHub "
-                    "repository so we can investigate."
-                )
-            structure_fields_map[med_or_geo].append(field_path)
-
-        # loop through sub fields, compute VJPs, and store in the derivative map {path -> vjp_value}
+        paths_by_owner = defaultdict(list)
+        for med_or_geo, *field_path in derivative_info.paths:
+            paths_by_owner[med_or_geo, field_path[0]].append((med_or_geo, *field_path))
         derivative_map = {}
-        for med_or_geo, field_paths in structure_fields_map.items():
-            # grab derivative values {field_name -> vjp_value}
-            med_or_geo_field = self.medium if med_or_geo == "medium" else self.geometry
-
-            collect_paths_by_keys = {}
-            for path in field_paths:
-                if path[0] in collect_paths_by_keys:
-                    collect_paths_by_keys[path[0]].append(path)
-                else:
-                    collect_paths_by_keys[path[0]] = [path]
-
-            derivative_values_map = {}
-            for path_key, paths in collect_paths_by_keys.items():
-                full_path = (med_or_geo, path_key)
-                if (vjp_fns is not None) and (full_path in vjp_fns):
-                    full_paths = [(med_or_geo, *path) for path in paths]
-                    info = derivative_info.updated_copy(paths=full_paths, deep=False)
-
-                    vjp = vjp_fns[full_path](med_or_geo_field, derivative_info=info)
-                    vjp_strip_med_or_geo = {key[1:]: val for key, val in vjp.items()}
-
-                    derivative_values_map.update(vjp_strip_med_or_geo)
-                else:
-                    info = derivative_info.updated_copy(paths=paths, deep=False)
-
-                    derivative_values_map.update(
-                        med_or_geo_field._compute_derivatives(derivative_info=info)
-                    )
-
-            # construct map of {field path -> derivative value}
-            for field_path, derivative_value in derivative_values_map.items():
-                path = (med_or_geo, *list(field_path))
-                derivative_map[path] = derivative_value
-
+        for (med_or_geo, head), paths in paths_by_owner.items():
+            component = self.medium if med_or_geo == "medium" else self.geometry
+            info = derivative_info.updated_copy(paths=paths, deep=False)
+            vjp = vjp_fns[med_or_geo, head](component, derivative_info=info)
+            derivative_map.update({(med_or_geo, *path[1:]): value for path, value in vjp.items()})
         return derivative_map
 
-    def _resolve_autograd_route(self, structure_path: tuple[Any, ...]) -> AutogradRoute:
+    def _resolve_autograd_route(self, structure_path: tuple[Any, ...]) -> None:
         """Resolve and validate a traced structure path for adjoint routing."""
         if not structure_path:
             raise AdjointError("Empty traced structure parameter encountered.")
@@ -658,11 +889,11 @@ class Structure(AbstractStructure):
         field_path = structure_path[1:]
         if med_or_geo == "geometry":
             self.geometry._resolve_autograd_route(field_path)
-            return AutogradRoute(local_path=structure_path)
+            return
 
         if med_or_geo == "medium":
             self.medium._resolve_autograd_route(field_path)
-            return AutogradRoute(local_path=structure_path)
+            return
 
         parameter = format_traced_path(structure_path)
         raise AdjointError(
@@ -674,6 +905,8 @@ class Structure(AbstractStructure):
 
     def eps_comp(self, row: Axis, col: Axis, frequency: float, coords: Coords) -> complex:
         """Single component of the complex-valued permittivity tensor as a function of frequency.
+
+        Protected media use their public surrogate values.
 
         Parameters
         ----------
@@ -689,11 +922,57 @@ class Structure(AbstractStructure):
         complex
            Element of the relative permittivity tensor evaluated at ``frequency``.
         """
-        if isinstance(self.medium, AbstractCustomMedium):
-            return self.medium.eps_comp_on_grid(
-                row=row, col=col, frequency=frequency, coords=coords
+        warn_protected_surrogate(self.medium, "Structure material query", "optical_medium")
+        # see 'eps_diagonal': 'MultiPhysicsMedium' resolves to its optical portion
+        medium = _require_public_optical_medium(self._required_optical_medium)
+        if isinstance(medium, AbstractCustomMedium):
+            return medium.eps_comp_on_grid(row=row, col=col, frequency=frequency, coords=coords)
+        return medium.eps_comp(row=row, col=col, frequency=frequency)
+
+    def _filter_gdstk_polygons(
+        self,
+        polygons: list[Any],
+        *,
+        x: float | None = None,
+        y: float | None = None,
+        z: float | None = None,
+        permittivity_threshold: NonNegativeFloat = 1,
+        frequency: PositiveFloat = 0,
+        gds_layer: NonNegativeInt = 0,
+        gds_dtype: NonNegativeInt = 0,
+        pixel_exact: bool = False,
+        bounds: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None,
+    ) -> list[Any]:
+        """Filter precomputed geometry polygons using custom-medium permittivity contours.
+
+        The permittivity contours are computed within the bounds of the geometry. If ``bounds`` are
+        given, they replace the infinite bounds of a geometry that is infinite along an axis; they
+        must contain everything that is exported.
+        """
+        optical_medium = self._get_optical_medium(self.medium)
+        if not isinstance(optical_medium, AbstractCustomMedium):
+            return polygons
+
+        axis, _ = self.geometry.parse_xyz_kwargs(x=x, y=y, z=z)
+        bb_min, bb_max = self.geometry.bounds
+        if bounds is not None:
+            bb_min = tuple(
+                limit if np.isneginf(value) else value for value, limit in zip(bb_min, bounds[0])
             )
-        return self.medium.eps_comp(row=row, col=col, frequency=frequency)
+            bb_max = tuple(
+                limit if np.isposinf(value) else value for value, limit in zip(bb_max, bounds[1])
+            )
+        position = (x, y, z)[axis]
+        contours, _, _ = optical_medium._gdstk_contours(
+            axis=axis,
+            plane_position=position,
+            bounds_xyz=(bb_min, bb_max),
+            permittivity_threshold=permittivity_threshold,
+            frequency=frequency,
+            pixel_exact=pixel_exact,
+        )
+
+        return gdstk.boolean(polygons, contours, "and", layer=gds_layer, datatype=gds_dtype)
 
     def to_gdstk(
         self,
@@ -733,7 +1012,10 @@ class Structure(AbstractStructure):
             List of ``gdstk.Polygon``
         """
 
-        return self._to_gdstk_within(
+        polygons = self.geometry.to_gdstk(x=x, y=y, z=z, gds_layer=gds_layer, gds_dtype=gds_dtype)
+
+        return self._filter_gdstk_polygons(
+            polygons,
             x=x,
             y=y,
             z=z,
@@ -743,74 +1025,6 @@ class Structure(AbstractStructure):
             gds_dtype=gds_dtype,
             pixel_exact=pixel_exact,
         )
-
-    @staticmethod
-    def _limit_infinite_gdstk_extent(polygon: Any, lower: Any, upper: Any) -> Any:
-        """Replace infinite coordinates of a ``gdstk`` polygon by the bounds ``lower`` and ``upper``.
-
-        ``gdstk`` does not handle non-finite coordinates in boolean operations. Whatever lies beyond
-        the bounds is clipped away by the caller anyway.
-        """
-        points = np.asarray(polygon.points)
-        if np.isfinite(points).all():
-            return polygon
-        points = np.where(
-            np.isposinf(points),
-            np.asarray(upper, dtype=float),
-            np.where(np.isneginf(points), np.asarray(lower, dtype=float), points),
-        )
-        return gdstk.Polygon(points, layer=polygon.layer, datatype=polygon.datatype)
-
-    def _to_gdstk_within(
-        self,
-        x: float | None = None,
-        y: float | None = None,
-        z: float | None = None,
-        permittivity_threshold: NonNegativeFloat = 1,
-        frequency: PositiveFloat = 0,
-        gds_layer: NonNegativeInt = 0,
-        gds_dtype: NonNegativeInt = 0,
-        pixel_exact: bool = False,
-        bounds: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None,
-    ) -> list[Any]:
-        """Convert a structure's planar slice to ``gdstk`` polygons within ``bounds``.
-
-        Same as :meth:`to_gdstk`. If ``bounds`` are given, they replace the infinite extent of a
-        structure that is infinite along an axis, so that the result is finite. They must contain
-        everything that is exported.
-        """
-        polygons = self.geometry.to_gdstk(x=x, y=y, z=z, gds_layer=gds_layer, gds_dtype=gds_dtype)
-        axis, _ = self.geometry.parse_xyz_kwargs(x=x, y=y, z=z)
-
-        if bounds is not None:
-            _, lower = self.geometry.pop_axis(bounds[0], axis)
-            _, upper = self.geometry.pop_axis(bounds[1], axis)
-            polygons = [self._limit_infinite_gdstk_extent(poly, lower, upper) for poly in polygons]
-
-        if isinstance(self.medium, AbstractCustomMedium):
-            bb_min, bb_max = self.geometry.bounds
-            if bounds is not None:
-                bb_min = tuple(
-                    limit if np.isneginf(value) else value
-                    for value, limit in zip(bb_min, bounds[0])
-                )
-                bb_max = tuple(
-                    limit if np.isposinf(value) else value
-                    for value, limit in zip(bb_max, bounds[1])
-                )
-            position = (x, y, z)[axis]
-            contours, _, _ = self.medium._gdstk_contours(
-                axis=axis,
-                plane_position=position,
-                bounds_xyz=(bb_min, bb_max),
-                permittivity_threshold=permittivity_threshold,
-                frequency=frequency,
-                pixel_exact=pixel_exact,
-            )
-
-            polygons = gdstk.boolean(polygons, contours, "and", layer=gds_layer, datatype=gds_dtype)
-
-        return polygons
 
     def to_gds(
         self,
@@ -1163,7 +1377,7 @@ class MeshOverrideStructure(AbstractStructure):
         PositiveFloat | None,
         PositiveFloat | None,
     ] = Field(
-        (None, None, None),
+        default=(None, None, None),
         title="Grid Size",
         description="Grid size along x, y, z directions. Use ``None`` along a dimension to apply no "
         "override there, or to leave the grid size to ``min_steps_per_size``. When both ``dl`` and "
@@ -1177,7 +1391,7 @@ class MeshOverrideStructure(AbstractStructure):
         PositiveFloat | None,
         PositiveFloat | None,
     ] = Field(
-        (None, None, None),
+        default=(None, None, None),
         title="Minimum Steps Per Bounding Box Size",
         description="Minimum number of grid steps spanning the structure's bounding box along x, "
         "y, z directions. The grid size along a dimension is the bounding box size divided by this "
@@ -1188,14 +1402,14 @@ class MeshOverrideStructure(AbstractStructure):
     )
 
     priority: int = Field(
-        0,
+        default=0,
         title="Priority",
         description="Priority of the structure applied in mesh override structure overlapping region. "
         "The priority of internal override structures is ``-1``.",
     )
 
     enforce: bool = Field(
-        False,
+        default=False,
         title="Enforce Grid Size",
         description="If ``True``, enforce the grid size setup inside the structure "
         "even if the structure is inside a structure of smaller grid size. In the intersection "
@@ -1204,7 +1418,7 @@ class MeshOverrideStructure(AbstractStructure):
     )
 
     shadow: bool = Field(
-        True,
+        default=True,
         title="Grid Size Choice In Structure Overlapping Region",
         description="In structure intersection region, grid size is decided by the latter added "
         "structure in the structure list when ``shadow=True``; or the structure of smaller grid size "
@@ -1214,7 +1428,7 @@ class MeshOverrideStructure(AbstractStructure):
     )
 
     drop_outside_sim: bool = Field(
-        True,
+        default=True,
         title="Drop Structure Outside Simulation Domain",
         description="If ``True``, structure outside the simulation domain is dropped; if ``False``, "
         "structure takes effect along the dimensions where the projections of the structure "
@@ -1259,31 +1473,41 @@ class MeshOverrideStructure(AbstractStructure):
             if not isinstance(val, Box):
                 log.warning(
                     "Override structures should be 'Box' as of 'tidy3d' version 2.8. "
-                    f"Given type of '{type(val)}, using '{type(val)}.bounding_box' instead."
+                    f"Given type '{type(val).__name__}', using its 'bounding_box' instead."
                 )
                 return val.bounding_box
         return val
+
+    # The checks below are thin checks that call the core rules. Grid generation builds many
+    # internal overrides, and translating each one is too slow, so ``MeshOverrideStructure``
+    # stays off the construction path.
 
     @field_validator("min_steps_per_size")
     @classmethod
     def _min_steps_per_size_finite(cls, val: tuple) -> tuple:
         """Reject non-finite ``min_steps_per_size``: ``inf`` would imply a zero grid size
         (``bounding_box_size / inf``) and silently drive the mesher into a zero-step path."""
-        if any(v is not None and not np.isfinite(v) for v in val):
-            raise ValueError(
-                "'min_steps_per_size' entries must be finite; use 'None' to apply no override "
-                "along a dimension."
-            )
+        from flexcompute.em.structure.schema import (
+            MeshOverrideStructure as MeshOverrideStructureSchema,
+        )
+
+        structure = MeshOverrideStructureSchema.model_construct(min_steps_per_size=val)
+        raise_first_error(validate_min_steps_per_size_finite(structure), ValueError)
         return val
 
     @model_validator(mode="after")
     def _unshadowed_cannot_be_enforced(self) -> Self:
         """Unshadowed structure cannot be enforced."""
-        if not self.shadow and self.enforce:
-            self._raise_validation_error_at_loc(
-                SetupError("A structure cannot be simultaneously enforced and unshadowed."),
-                "enforce",
-            )
+        from flexcompute.em.structure.schema import (
+            MeshOverrideStructure as MeshOverrideStructureSchema,
+        )
+
+        from tidy3d.em.translate.components import _present
+
+        structure = MeshOverrideStructureSchema.model_construct(
+            shadow=self.shadow, enforce=self.enforce
+        )
+        _present(self, validate_unshadowed_not_enforced(structure))
         return self
 
     @model_validator(mode="after")
@@ -1294,21 +1518,9 @@ class MeshOverrideStructure(AbstractStructure):
         case where ``min_steps_per_size`` only falls on dimensions with a zero or infinite bounding
         box size (and thus contributes no grid size).
         """
-        if all(val is None for val in self._dl):
-            name_str = f" '{self.name}'" if self.name else ""
-            # anchor the warning to whichever field was actually set so the fix stays actionable
-            loc = (
-                "min_steps_per_size"
-                if any(val is not None for val in self.min_steps_per_size)
-                else "dl"
-            )
-            log.warning(
-                f"'MeshOverrideStructure'{name_str} sets no grid size along any dimension: "
-                "neither 'dl' nor an applicable 'min_steps_per_size' is provided "
-                "('min_steps_per_size' is ignored where the bounding box size is zero or "
-                "infinite). This override has no effect on the mesh and will be dropped.",
-                custom_loc=[loc],
-            )
+        from tidy3d.em.translate.components import _present
+
+        _present(self, validate_grid_override(self._dl, self.min_steps_per_size, self.name))
         return self
 
 

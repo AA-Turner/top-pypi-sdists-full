@@ -15,6 +15,7 @@ from dreamscale_core.pi05_deploy import (
     MAX_HORIZON,
     MAX_HZ,
     MAX_TRAINED_RTC_DELAY,
+    runner_for,
 )
 
 from dreamscale import errors
@@ -33,7 +34,7 @@ from dreamscale.deploy_bases import (
     cmd,
     create_flags,
 )
-from dreamscale.model_names import internal_model
+from dreamscale.model_names import internal_model, public_model
 from dreamscale.policy.deployment import joint_actions, non_joint_run_error
 from dreamscale.policy.pi05_deployment import (
     PI05_PUBLIC_BASE,
@@ -219,6 +220,8 @@ def build_pi05_embodiment(
     token_length: int | None = None,
     state_in_prompt: bool | None = None,
     delta_mask: list[bool] | str | None = None,
+    asset_id: str | None = None,
+    assets: dict | None = None,
     detected_presets: dict | None = None,
     lerobot: bool = False,
 ) -> tuple[dict, dict]:
@@ -227,7 +230,25 @@ def build_pi05_embodiment(
     wire (cameras, widths, rate); the repo's detected fields fill the rest, and flags win."""
     if preset not in (None, *PI05_PRESET_CHOICES, "custom"):
         raise ValueError(f"--preset is one of {', '.join(PI05_PRESET_CHOICES)}")
-    detected = detected or {}
+    detected = dict(detected or {})
+    if asset_id is not None and isinstance(assets, dict) and assets:
+        if asset_id not in assets:
+            available = ", ".join(sorted(map(str, assets)))
+            raise ValueError(
+                f"--asset-id {asset_id!r} was not found in this checkpoint (available: {available})"
+            )
+        selected = assets[asset_id]
+        if isinstance(selected, dict):
+            if selected.get("problem"):
+                raise ValueError(
+                    f"--asset-id {asset_id!r} can't be used: {selected['problem']}"
+                )
+            detected["asset_id"] = asset_id
+            for dim_key in ("state_dim", "action_dim"):
+                if selected.get(dim_key) is not None:
+                    detected[dim_key] = selected[dim_key]
+                else:
+                    detected.pop(dim_key, None)
     wire_preset = preset if preset in PRESET_LAYOUTS else None
     body: dict = {"preset": wire_preset or "custom"}
     template: dict = {}
@@ -286,6 +307,7 @@ def build_pi05_embodiment(
         "executed_actions": executed, "token_length": token_length,
         "state_in_prompt": state_in_prompt,
         "delta_action_mask": None if delta_mask == cmd.CLEAR else delta_mask,
+        "asset_id": asset_id,
     }
     body.update({field: value for field, value in flags.items() if value is not None})
     if delta_mask == cmd.CLEAR:
@@ -355,6 +377,7 @@ def run_add_pi05(
     token_length: int | None = None,
     state_in_prompt: bool | None = None,
     delta_mask: list[bool] | str | None = None,
+    asset_id: str | None = None,
     rtc: str | None = None,
     rtc_max_delay: int | None = None,
     region: str = "auto",
@@ -400,6 +423,24 @@ def run_add_pi05(
     asked = found.get("request") or {}
     repo, revision = asked.get("repo") or repo, asked.get("revision") or revision
     source_path = path or asked.get("source_path") or cmd.latest_checkpoint(found)
+    # When the user passed no --preset and didn't define a custom robot via --camera/--hz,
+    # adopt Detect's suggested preset (or recorded export preset) when it matches the active
+    # asset's widths rather than forcing "custom".
+    found_assets = found.get("assets") if isinstance(found.get("assets"), dict) else None
+    selected_asset = (
+        found_assets.get(asset_id)
+        if asset_id is not None and isinstance(found_assets, dict)
+        and isinstance(found_assets.get(asset_id), dict)
+        else None
+    )
+    if preset is None and not cameras and hz is None:
+        suggested = found.get("suggested_preset") or (found.get("detected") or {}).get("preset")
+        if suggested in PRESET_LAYOUTS:
+            layout_dim = PRESET_LAYOUTS[suggested].action_dim
+            asset_state = None if selected_asset is None else selected_asset.get("state_dim")
+            asset_action = None if selected_asset is None else selected_asset.get("action_dim")
+            if (asset_state in (None, layout_dim)) and (asset_action in (None, layout_dim)):
+                preset = suggested
     server_preset = next(
         (
             entry["embodiment"]
@@ -415,6 +456,7 @@ def run_add_pi05(
             detected_presets=found.get("presets"), lerobot=found.get("format") == "lerobot",
             cameras=cameras, hz=hz, horizon=horizon, executed=executed,
             token_length=token_length, state_in_prompt=state_in_prompt, delta_mask=delta_mask,
+            asset_id=asset_id, assets=found_assets,
         )
     except ValueError as error:
         raise cmd._invalid(str(error), "rerun create with the flag named above") from None
@@ -594,7 +636,8 @@ def create(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit
         path=path, cameras=robot.get("cameras"), hz=robot.get("action_hz"),
         horizon=robot.get("action_horizon"), executed=robot.get("executed_actions"),
         token_length=robot.get("token_length"), state_in_prompt=robot.get("state_in_prompt"),
-        delta_mask=delta_mask, rtc=rtc, rtc_max_delay=given.get("rtc_max_delay"), region=region,
+        delta_mask=delta_mask, asset_id=robot.get("asset_id"),
+        rtc=rtc, rtc_max_delay=given.get("rtc_max_delay"), region=region,
         wait=wait, keep_warm=keep_warm, slug=slug, region_fallback=region_fallback,
     )
     if result.get("status") == "failed":
@@ -602,20 +645,13 @@ def create(*, repo, given, preset, camera, hz, path, executed, steps, joint_unit
 
 
 def run_command(deployment: dict) -> str:
-    """How to run a trained deployment: its preset robot's command, or Python."""
+    """How to run a trained deployment: its CLI runner's command, or Python."""
     embodiment = deployment.get("embodiment") or {}
-    robot = robot_preset(
-        embodiment.get("preset"),
-        tuple(c.get("key") for c in embodiment.get("cameras") or []),
-        embodiment.get("action_dim") or 0,
-        embodiment.get("state_dim"),
-    )
-    layout = PRESET_LAYOUTS.get(robot or "")
-    if layout is not None and layout.run_command:
-        model = deployment.get("model") or "pi0.5"
+    model = public_model(deployment.get("model") or "pi0.5")
+    matched = runner_for(embodiment)
+    if matched is not None:
         option = f" --model {model}" if model != "pi0.5" else ""
-        return f"{layout.run_command}{option} --deployment {deployment['id']}"
-    model = deployment.get("model") or "pi0.5"
+        return f"dreamscale run {matched.robot}{option} --deployment {deployment['id']}"
     return f'dreamscale.connect("{model}", deployment="{deployment["id"]}")'
 
 
@@ -632,7 +668,7 @@ def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> 
 
 
 BASE = DeployBase(
-    family="pi05", name=NAME, label="π0.5", cli=CLI, aliases=("pi05",), listed_as=NAME,
+    family="pi05", name=NAME, label="π0.5", cli=CLI, aliases=("pi05",),
     default=True,
     create=Create(command=create),
     show=Show(robot_line=robot_line, facts=_pi05_facts, describe_rtc=_pi05_rtc, lists_rtc=True,

@@ -90,6 +90,10 @@ __all__ = (
     "StepExecutionStateType",
     "StepStateChangeReasonCodeType",
     "StepStateType",
+    "SystemTableStatusType",
+    "SystemTableTypeType",
+    "SystemTablesModeType",
+    "SystemTablesPlatformType",
     "UnitType",
     "WaiterName",
 )
@@ -254,6 +258,10 @@ StepStateChangeReasonCodeType = Literal["NONE"]
 StepStateType = Literal[
     "CANCELLED", "CANCEL_PENDING", "COMPLETED", "FAILED", "INTERRUPTED", "PENDING", "RUNNING"
 ]
+SystemTableStatusType = Literal["ACTIVE", "DISABLED", "FAILED", "PROVISIONING"]
+SystemTableTypeType = Literal["JOB_LIFECYCLE", "JOB_RUNS", "SESSIONS", "SESSION_LIFECYCLE"]
+SystemTablesModeType = Literal["ALL", "NONE"]
+SystemTablesPlatformType = Literal["EMR_EC2", "EMR_EKS", "EMR_SERVERLESS"]
 UnitType = Literal[
     "BITS",
     "BITS_PER_SECOND",
@@ -305,6 +313,7 @@ ServiceName = Literal[
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -314,6 +323,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -326,6 +336,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -358,6 +369,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -401,6 +413,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

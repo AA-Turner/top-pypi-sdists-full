@@ -217,12 +217,13 @@ PerformanceResult NetworkPerformance::Measure(Schedule *schedule, OptimiserDatab
         {
             AddToDatabase(perf, schedOp.get(), cost, nullptr, nullptr, perfTable, perfDebugTable, perfDebugConnectivityTable, memories, optDb);
             prevOp = schedOp.get();
-            for ( auto const &subOp : schedOp->_subOps )
-            {
-                SchedulerOpInfo *subCost = schedule->Cost(subOp.get());
-                AddToDatabase({}, subOp.get(), subCost, prevOp, cost, perfTable, perfDebugTable, perfDebugConnectivityTable, memories, optDb);
-                prevOp = subOp.get();
-            }
+            schedOp->ForEachOp(
+                [&](SchedulerOperation *subOp)
+                {
+                    SchedulerOpInfo *subCost = schedule->Cost(subOp);
+                    AddToDatabase({}, subOp, subCost, prevOp, cost, perfTable, perfDebugTable, perfDebugConnectivityTable, memories, optDb);
+                    prevOp = subOp;
+                });
         }
         performance += perf;
         prevCost = cost;
@@ -626,26 +627,27 @@ PerformanceResult NetworkPerformance::EstimateFullOpPerformance(SchedulerOperati
     }
 
     // External FM access for chained operations
-    auto opGroup = schedOp->OpGroup();
-    for ( size_t i = 0; i < schedOp->SubOps().size(); i++ )
-    {
-        auto &subOp = schedOp->SubOps()[i];
-        auto subCost = schedule->Cost(subOp.get());
-
-        auto subIfm = subOp->IFM(0);
-        result.memory[subIfm->tensor->memArea.memory].access[AccessType::FeatureMap].bytesRead += subCost->elementAccess.ifmRead[0];
-
-        auto subIfm2 = subOp->TryIFM(1);
-        if ( subIfm2 )
+    schedOp->ForEachOp(
+        [&](SchedulerOperation *subOp)
         {
-            result.memory[subIfm2->tensor->memArea.memory].access[AccessType::FeatureMap].bytesRead +=
-                subCost->elementAccess.ifmRead[1];
-        }
+            auto *subCost = schedule->Cost(subOp);
+            assert(subCost);
 
-        auto subOfm = subOp->OFM();
-        result.memory[subOfm->tensor->memArea.memory].access[AccessType::FeatureMap].bytesWritten +=
-            subCost->elementAccess.ofmWrite;
-    }
+            auto *subIfm = subOp->IFM(0);
+            result.memory[subIfm->tensor->memArea.memory].access[AccessType::FeatureMap].bytesRead +=
+                subCost->elementAccess.ifmRead[0];
+
+            auto *subIfm2 = subOp->TryIFM(1);
+            if ( subIfm2 )
+            {
+                result.memory[subIfm2->tensor->memArea.memory].access[AccessType::FeatureMap].bytesRead +=
+                    subCost->elementAccess.ifmRead[1];
+            }
+
+            auto *subOfm = subOp->OFM();
+            result.memory[subOfm->tensor->memArea.memory].access[AccessType::FeatureMap].bytesWritten +=
+                subCost->elementAccess.ofmWrite;
+        });
 
     // Reads/writes to temporary or intermediate memories
     auto scratch = schedOp->TryInput(TensorUsage::Scratch);

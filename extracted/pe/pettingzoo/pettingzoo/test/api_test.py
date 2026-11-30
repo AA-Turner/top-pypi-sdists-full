@@ -67,15 +67,6 @@ very uncommon and these features should be included whenever possible as all
 standard learning code requires these properties. Also not that if you do not
 have {name} it should also not be possible for you to expose the possible_agents
 list and observation_spaces, action_spaces dictionaries."""
-env_obs_dicts = [
-    "leduc_holdem_v4",
-    "texas_holdem_no_limit_v6",
-    "texas_holdem_v4",
-    "go_v5",
-    "chess_v6",
-    "connect_four_v3",
-    "tictactoe_v3",
-]
 env_graphical_obs = ["knights_archers_zombies_v11"]
 env_diff_obs_shapes = [
     "simple_adversary_v3",
@@ -87,17 +78,6 @@ env_diff_obs_shapes = [
     "simple_crypto_v3",
 ]
 env_all_zeros_obs = ["knights_archers_zombies_v11"]
-env_obs_space = [
-    "leduc_holdem_v4",
-    "texas_holdem_no_limit_v6",
-    "texas_holdem_v4",
-    "go_v5",
-    "hanabi_v5",
-    "knights_archers_zombies_v11",
-    "chess_v6",
-    "connect_four_v3",
-    "tictactoe_v3",
-]
 env_diff_agent_obs_size = [
     "simple_adversary_v3",
     "simple_world_comm_v3",
@@ -112,7 +92,7 @@ env_pos_inf_obs = [
     "simple_spread_v3",
     "simple_tag_v3",
     "simple_world_comm_v3",
-    "multiwalker_v9",
+    "multiwalker_v10",
     "simple_crypto_v3",
     "simple_push_v3",
     "simple_speaker_listener_v4",
@@ -124,7 +104,7 @@ env_neg_inf_obs = [
     "simple_spread_v3",
     "simple_tag_v3",
     "simple_world_comm_v3",
-    "multiwalker_v9",
+    "multiwalker_v10",
     "simple_crypto_v3",
     "simple_push_v3",
     "simple_speaker_listener_v4",
@@ -134,8 +114,6 @@ env_neg_inf_obs = [
 
 def test_observation(observation, observation_0, env_name=None):
     if not isinstance(observation, np.ndarray):
-        if env_name is not None and env_name not in env_obs_dicts:
-            warnings.warn("Observation is not a NumPy array")
         if isinstance(observation, dict) and "observation" in observation:
             observation = observation["observation"]
             test_observation(observation, observation_0, env_name)
@@ -230,16 +208,6 @@ def test_observation_action_spaces(env, agent_0):
             "action_space should return the exact same space object (not a copy) for an agent (ensures that action space seeding works as expected). "
             "Consider decorating your action_space(self, agent) method with @functools.lru_cache(maxsize=None) to enable caching, or changing it to read from a dict such as self.action_spaces."
         )
-        if (
-            not (
-                isinstance(env.observation_space(agent), gymnasium.spaces.Box)
-                or isinstance(env.observation_space(agent), gymnasium.spaces.Discrete)
-            )
-            and str(env.unwrapped) not in env_obs_space
-        ):
-            warnings.warn(
-                "Observation space for each agent probably should be gymnasium.spaces.box or gymnasium.spaces.discrete"
-            )
         if not (
             isinstance(env.action_space(agent), gymnasium.spaces.Box)
             or isinstance(env.action_space(agent), gymnasium.spaces.Discrete)
@@ -263,14 +231,14 @@ def test_observation_action_spaces(env, agent_0):
             warnings.warn(
                 "The class of observation spaces is different between two agents"
             )
-        if not isinstance(env.action_space(agent), env.action_space(agent).__class__):
+        if not isinstance(env.action_space(agent), env.action_space(agent_0).__class__):
             warnings.warn("The class of action spaces is different between two agents")
         if (
             env.observation_space(agent) != env.observation_space(agent_0)
             and str(env.unwrapped) not in env_diff_agent_obs_size
         ):
             warnings.warn("Agents have different observation space sizes")
-        if env.action_space(agent) != env.action_space(agent):
+        if env.action_space(agent) != env.action_space(agent_0):
             warnings.warn("Agents have different action space sizes")
 
         if isinstance(env.action_space(agent), gymnasium.spaces.Box):
@@ -430,6 +398,8 @@ def play_test(env, observation_0, num_cycles):
 
     * Whether the reward returned by last is the accumulated reward
     * Whether the agents list shrinks when agents are terminated or truncated
+    * Whether a terminated or truncated agent is retired by its final step(None),
+      and not before it
     * Whether the keys of the rewards, terminations, truncations, infos are equal to the agents list
     * tests that the observation is in bounds.
     """
@@ -442,7 +412,7 @@ def play_test(env, observation_0, num_cycles):
     for agent in env.agent_iter(env.num_agents * num_cycles):
         generated_agents.add(agent)
         assert agent not in has_finished, (
-            "agents cannot resurect! Generate a new agent with a new name."
+            "agents cannot resurrect! Generate a new agent with a new name."
         )
         assert isinstance(env.infos[agent], dict), (
             "an environment agent's info must be a dictionary"
@@ -465,6 +435,10 @@ def play_test(env, observation_0, num_cycles):
         )
 
         if terminated or truncated:
+            assert agent in env.agents, (
+                "a terminated or truncated agent must remain in env.agents until it "
+                "has taken its final step(None)"
+            )
             live_agents.remove(agent)
             has_finished.add(agent)
 
@@ -474,6 +448,12 @@ def play_test(env, observation_0, num_cycles):
         accumulated_rewards[agent] = 0
 
         env.step(action)
+
+        if terminated or truncated:
+            assert agent not in env.agents, (
+                "a terminated or truncated agent must be removed from env.agents by "
+                "its final step(None), see AECEnv._was_dead_step"
+            )
 
         for a, rew in env.rewards.items():
             accumulated_rewards[a] += rew

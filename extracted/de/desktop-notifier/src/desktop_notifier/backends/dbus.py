@@ -5,6 +5,7 @@ Notification backend for Linux
 Includes an implementation to send desktop notifications over Dbus. Responding to user
 interaction with a notification requires a running asyncio event loop.
 """
+
 from __future__ import annotations
 
 import logging
@@ -172,9 +173,9 @@ class DBusDesktopNotifier(DesktopNotifierBackend):
                 else self.app_icon.as_uri()
             )
 
-        # dbus_next proxy APIs are generated at runtime. Silence the type checker but
+        # dbus_fast proxy APIs are generated at runtime. Silence the type checker but
         # raise an AttributeError if required.
-        platform_id = await self.interface.call_notify(  # type:ignore[attr-defined]
+        platform_id = await self.interface.call_notify(  # type: ignore[attr-defined]
             self.app_name,
             0,
             icon,
@@ -200,9 +201,9 @@ class DBusDesktopNotifier(DesktopNotifierBackend):
         ]
 
         try:
-            # dbus_next proxy APIs are generated at runtime. Silence the type checker
+            # dbus_fast proxy APIs are generated at runtime. Silence the type checker
             # but raise an AttributeError if required.
-            await self.interface.call_close_notification(  # type:ignore[attr-defined]
+            await self.interface.call_close_notification(  # type: ignore[attr-defined]
                 platform_id
             )
         except DBusError:
@@ -240,16 +241,12 @@ class DBusDesktopNotifier(DesktopNotifierBackend):
             ourselves when scheduling the notification.
         """
         identifier = self._platform_to_interface_notification_identifier.pop(nid, "")
-        notification = self._clear_notification_from_cache(identifier)
-
-        if not notification:
-            return
 
         if action_key == DEFAULT_ACTION_KEY:
-            self.handle_clicked(identifier, notification)
+            self.handle_clicked(identifier)
             return
 
-        self.handle_button(identifier, action_key, notification)
+        self.handle_button(identifier, action_key)
 
     def _on_reply(self, nid: int, reply_text: str) -> None:
         """
@@ -260,12 +257,7 @@ class DBusDesktopNotifier(DesktopNotifierBackend):
         :param reply_text: The text of the user's reply.
         """
         identifier = self._platform_to_interface_notification_identifier.pop(nid, "")
-        notification = self._clear_notification_from_cache(identifier)
-
-        if not notification:
-            return
-
-        self.handle_replied(identifier, reply_text, notification)
+        self.handle_replied(identifier, reply_text)
 
     def _on_closed(self, nid: int, reason: int) -> None:
         """
@@ -276,13 +268,9 @@ class DBusDesktopNotifier(DesktopNotifierBackend):
         :param reason: An integer describing the reason why the notification was closed.
         """
         identifier = self._platform_to_interface_notification_identifier.pop(nid, "")
-        notification = self._clear_notification_from_cache(identifier)
-
-        if not notification:
-            return
 
         if reason == NOTIFICATION_CLOSED_DISMISSED:
-            self.handle_dismissed(identifier, notification)
+            self.handle_dismissed(identifier)
 
     async def _get_capabilities(self) -> frozenset[Capability]:
         if not self.interface:
@@ -303,7 +291,7 @@ class DBusDesktopNotifier(DesktopNotifierBackend):
             capabilities.add(Capability.ON_DISMISSED)
 
         server_info = (
-            await self.interface.call_get_server_information()  # type:ignore[attr-defined]
+            await self.interface.call_get_server_information()  # type: ignore[attr-defined]
         )
 
         # xfce4-notifyd does not support a "default" action when the notification is
@@ -311,7 +299,7 @@ class DBusDesktopNotifier(DesktopNotifierBackend):
         if server_info[0] != "Xfce Notify Daemon":
             capabilities.add(Capability.ON_CLICKED)
 
-        cps = await self.interface.call_get_capabilities()  # type:ignore[attr-defined]
+        cps = await self.interface.call_get_capabilities()  # type: ignore[attr-defined]
 
         if "actions" in cps:
             capabilities.add(Capability.BUTTONS)

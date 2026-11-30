@@ -40,6 +40,7 @@ enum class MemUsage : uint16_t
     Staging = 0x8,
     Input = 0x10,
     Output = 0x20,
+    Persistent = 0x40,
 };
 
 struct MemUsageAddress

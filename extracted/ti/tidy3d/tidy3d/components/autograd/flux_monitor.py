@@ -12,7 +12,13 @@ from tidy3d.components.monitor import FluxMonitor
 if TYPE_CHECKING:
     from tidy3d.components.monitor import FieldMonitor
 
-FLUX_ADJOINT_HELPER_PREFIX = "__tidy3d_flux_adjoint"
+
+def is_flux_adjoint_helper_name(name: str) -> bool:
+    """Whether ``name`` is a hidden flux-adjoint helper monitor's."""
+    # The derivatives package loads the schema mirror, which `import tidy3d` must not load.
+    from flexcompute.em.derivatives import is_flux_adjoint_helper_name as is_helper
+
+    return is_helper(name)
 
 
 class FluxMonitorHelperSpec(Tidy3dBaseModel):
@@ -27,20 +33,17 @@ class FluxMonitorAdjointLayout(Tidy3dBaseModel):
     """Internal autograd layout for flux-monitor helper fields."""
 
     flux_helpers: tuple[FluxMonitorHelperSpec, ...] = Field(
-        (),
+        default=(),
         title="Flux helper monitor mappings.",
     )
-
-
-def is_flux_adjoint_helper_name(name: str) -> bool:
-    """Return ``True`` if ``name`` belongs to an internal flux-adjoint helper monitor."""
-    return name.startswith(FLUX_ADJOINT_HELPER_PREFIX)
 
 
 def build_flux_monitor_adjoint_layout(
     monitors: tuple | list,
 ) -> tuple[FluxMonitorAdjointLayout, tuple[FieldMonitor, ...]]:
     """Build the hidden field monitors needed to differentiate stored flux data."""
+    from flexcompute.em.derivatives import flux_adjoint_helper_name
+
     helper_specs = []
     helper_monitors = []
 
@@ -51,9 +54,9 @@ def build_flux_monitor_adjoint_layout(
         helper_names = []
         surface_signs = []
         for surface_index, surface in enumerate(monitor.integration_surfaces):
-            helper_name = f"{FLUX_ADJOINT_HELPER_PREFIX}_{flux_index}_{surface_index}"
+            helper_name = flux_adjoint_helper_name(flux_index, surface_index)
             helper_names.append(helper_name)
-            surface_signs.append(1 if surface.normal_dir == "+" else -1)
+            surface_signs.append(1 if surface._normal_dir == "+" else -1)
             helper_monitors.append(
                 monitor._make_adjoint_field_monitor(
                     surface=surface,

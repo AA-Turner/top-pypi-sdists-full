@@ -87,9 +87,23 @@ def sync_detailed(
 
      Checks `state` (single use, ten minutes), exchanges `code` with the
     PKCE verifier, reads the account's login, stores the token pair
-    encrypted, and redirects the browser to `/setup`. Anything that goes
-    wrong stores nothing and redirects to `/setup?error=<code>`
-    (`SetupErrorCode`).
+    encrypted, and redirects the browser to the page the sign-in was
+    started from. Anything that goes wrong stores nothing and redirects
+    there with an error code.
+
+    Where the browser goes was fixed when the sign-in started
+    (`returnTo`), held by the server with `state`; nothing in this request
+    can change it. A sign-in started for `setup` goes to `/setup`, or
+    `/setup?error=<code>`. One started for `settings` goes to
+    `/settings.html#connections`, or
+    `/settings.html?error=<code>&forge=github#connections`. `<code>` is a
+    `SetupErrorCode`. Every answer uses up the `state`, a denied consent
+    included. When `state` is missing, unknown, used or older than ten
+    minutes (or the server restarted, or the forge was disconnected,
+    since), the browser goes to `/setup?error=<code>`, wherever the sign-in
+    was started. A disconnect that lands while the code is being exchanged
+    wins too: nothing is stored, and the browser goes to the page the
+    sign-in was started from with `invalid_state`.
 
     Args:
         code (str | Unset):
@@ -130,9 +144,23 @@ def sync(
 
      Checks `state` (single use, ten minutes), exchanges `code` with the
     PKCE verifier, reads the account's login, stores the token pair
-    encrypted, and redirects the browser to `/setup`. Anything that goes
-    wrong stores nothing and redirects to `/setup?error=<code>`
-    (`SetupErrorCode`).
+    encrypted, and redirects the browser to the page the sign-in was
+    started from. Anything that goes wrong stores nothing and redirects
+    there with an error code.
+
+    Where the browser goes was fixed when the sign-in started
+    (`returnTo`), held by the server with `state`; nothing in this request
+    can change it. A sign-in started for `setup` goes to `/setup`, or
+    `/setup?error=<code>`. One started for `settings` goes to
+    `/settings.html#connections`, or
+    `/settings.html?error=<code>&forge=github#connections`. `<code>` is a
+    `SetupErrorCode`. Every answer uses up the `state`, a denied consent
+    included. When `state` is missing, unknown, used or older than ten
+    minutes (or the server restarted, or the forge was disconnected,
+    since), the browser goes to `/setup?error=<code>`, wherever the sign-in
+    was started. A disconnect that lands while the code is being exchanged
+    wins too: nothing is stored, and the browser goes to the page the
+    sign-in was started from with `invalid_state`.
 
     Args:
         code (str | Unset):
@@ -168,9 +196,23 @@ async def asyncio_detailed(
 
      Checks `state` (single use, ten minutes), exchanges `code` with the
     PKCE verifier, reads the account's login, stores the token pair
-    encrypted, and redirects the browser to `/setup`. Anything that goes
-    wrong stores nothing and redirects to `/setup?error=<code>`
-    (`SetupErrorCode`).
+    encrypted, and redirects the browser to the page the sign-in was
+    started from. Anything that goes wrong stores nothing and redirects
+    there with an error code.
+
+    Where the browser goes was fixed when the sign-in started
+    (`returnTo`), held by the server with `state`; nothing in this request
+    can change it. A sign-in started for `setup` goes to `/setup`, or
+    `/setup?error=<code>`. One started for `settings` goes to
+    `/settings.html#connections`, or
+    `/settings.html?error=<code>&forge=github#connections`. `<code>` is a
+    `SetupErrorCode`. Every answer uses up the `state`, a denied consent
+    included. When `state` is missing, unknown, used or older than ten
+    minutes (or the server restarted, or the forge was disconnected,
+    since), the browser goes to `/setup?error=<code>`, wherever the sign-in
+    was started. A disconnect that lands while the code is being exchanged
+    wins too: nothing is stored, and the browser goes to the page the
+    sign-in was started from with `invalid_state`.
 
     Args:
         code (str | Unset):
@@ -211,9 +253,23 @@ async def asyncio(
 
      Checks `state` (single use, ten minutes), exchanges `code` with the
     PKCE verifier, reads the account's login, stores the token pair
-    encrypted, and redirects the browser to `/setup`. Anything that goes
-    wrong stores nothing and redirects to `/setup?error=<code>`
-    (`SetupErrorCode`).
+    encrypted, and redirects the browser to the page the sign-in was
+    started from. Anything that goes wrong stores nothing and redirects
+    there with an error code.
+
+    Where the browser goes was fixed when the sign-in started
+    (`returnTo`), held by the server with `state`; nothing in this request
+    can change it. A sign-in started for `setup` goes to `/setup`, or
+    `/setup?error=<code>`. One started for `settings` goes to
+    `/settings.html#connections`, or
+    `/settings.html?error=<code>&forge=github#connections`. `<code>` is a
+    `SetupErrorCode`. Every answer uses up the `state`, a denied consent
+    included. When `state` is missing, unknown, used or older than ten
+    minutes (or the server restarted, or the forge was disconnected,
+    since), the browser goes to `/setup?error=<code>`, wherever the sign-in
+    was started. A disconnect that lands while the code is being exchanged
+    wins too: nothing is stored, and the browser goes to the page the
+    sign-in was started from with `invalid_state`.
 
     Args:
         code (str | Unset):

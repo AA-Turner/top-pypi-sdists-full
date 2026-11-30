@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: g4f
-Version: 9.0.1
+Version: 9.0.8
 Summary: The official gpt4free repository | various collection of powerful language models
 Home-page: https://github.com/xtekky/gpt4free
 Author: Tekky
@@ -18,49 +18,66 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: requests
 Requires-Dist: aiohttp
+Requires-Dist: brotli>=1.2.1
 Requires-Dist: pycryptodome
 Requires-Dist: nest-asyncio2
-Requires-Dist: brotli>=1.2.1
 Provides-Extra: all
+Requires-Dist: requests; extra == "all"
+Requires-Dist: pycryptodome; extra == "all"
 Requires-Dist: curl_cffi>=0.6.2; extra == "all"
+Requires-Dist: aiohttp; extra == "all"
 Requires-Dist: certifi; extra == "all"
-Requires-Dist: ddgs; extra == "all"
-Requires-Dist: beautifulsoup4; extra == "all"
-Requires-Dist: platformdirs; extra == "all"
-Requires-Dist: aiohttp_socks; extra == "all"
-Requires-Dist: pillow; extra == "all"
-Requires-Dist: cairosvg; extra == "all"
+Requires-Dist: nest-asyncio2; extra == "all"
 Requires-Dist: werkzeug; extra == "all"
-Requires-Dist: flask[async]; extra == "all"
+Requires-Dist: pillow; extra == "all"
+Requires-Dist: platformdirs; extra == "all"
 Requires-Dist: fastapi; extra == "all"
 Requires-Dist: uvicorn; extra == "all"
 Requires-Dist: websockets; extra == "all"
+Requires-Dist: flask[async]; extra == "all"
+Requires-Dist: brotli; extra == "all"
+Requires-Dist: beautifulsoup4; extra == "all"
+Requires-Dist: setuptools; extra == "all"
 Requires-Dist: python-multipart; extra == "all"
 Requires-Dist: a2wsgi; extra == "all"
-Requires-Dist: setuptools; extra == "all"
-Requires-Dist: markitdown[all]; extra == "all"
 Requires-Dist: python-dotenv; extra == "all"
-Requires-Dist: pystray; extra == "all"
+Requires-Dist: ddgs; extra == "all"
+Requires-Dist: numpy; extra == "all"
 Requires-Dist: cryptography; extra == "all"
+Requires-Dist: wasmtime; extra == "all"
+Requires-Dist: pystray; extra == "all"
+Requires-Dist: aiohttp_socks; extra == "all"
+Requires-Dist: markitdown[all]; extra == "all"
+Requires-Dist: lxml==6.2.0; extra == "all"
+Provides-Extra: min
+Requires-Dist: requests; extra == "min"
+Requires-Dist: aiohttp; extra == "min"
+Requires-Dist: brotli>=1.2.1; extra == "min"
+Requires-Dist: pycryptodome; extra == "min"
+Requires-Dist: nest-asyncio2; extra == "min"
 Provides-Extra: slim
+Requires-Dist: requests; extra == "slim"
+Requires-Dist: pycryptodome; extra == "slim"
 Requires-Dist: curl_cffi>=0.6.2; extra == "slim"
+Requires-Dist: aiohttp; extra == "slim"
 Requires-Dist: certifi; extra == "slim"
-Requires-Dist: ddgs; extra == "slim"
-Requires-Dist: beautifulsoup4; extra == "slim"
-Requires-Dist: aiohttp_socks; extra == "slim"
-Requires-Dist: pillow; extra == "slim"
+Requires-Dist: nest-asyncio2; extra == "slim"
 Requires-Dist: werkzeug; extra == "slim"
-Requires-Dist: flask[async]; extra == "slim"
+Requires-Dist: pillow; extra == "slim"
 Requires-Dist: fastapi; extra == "slim"
 Requires-Dist: uvicorn; extra == "slim"
 Requires-Dist: websockets; extra == "slim"
-Requires-Dist: python-multipart; extra == "slim"
-Requires-Dist: a2wsgi; extra == "slim"
-Requires-Dist: pypdf2; extra == "slim"
-Requires-Dist: python-docx; extra == "slim"
-Requires-Dist: python-dotenv; extra == "slim"
-Requires-Dist: pystray; extra == "slim"
+Requires-Dist: flask[async]; extra == "slim"
+Requires-Dist: brotli; extra == "slim"
+Requires-Dist: beautifulsoup4; extra == "slim"
+Requires-Dist: aiohttp_socks; extra == "slim"
 Requires-Dist: cryptography; extra == "slim"
+Requires-Dist: python-multipart; extra == "slim"
+Requires-Dist: markitdown[all]; extra == "slim"
+Requires-Dist: a2wsgi; extra == "slim"
+Requires-Dist: python-dotenv; extra == "slim"
+Requires-Dist: ddgs; extra == "slim"
+Requires-Dist: pystray; extra == "slim"
 Provides-Extra: image
 Requires-Dist: pillow; extra == "image"
 Requires-Dist: cairosvg; extra == "image"

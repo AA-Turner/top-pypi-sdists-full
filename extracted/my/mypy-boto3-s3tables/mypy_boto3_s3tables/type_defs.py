@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from mypy_boto3_s3tables.type_defs import CompleteTableMigrationRequestTypeDef
+    from mypy_boto3_s3tables.type_defs import BlobTypeDef
 
-    data: CompleteTableMigrationRequestTypeDef = ...
+    data: BlobTypeDef = ...
     ```
 """
 
@@ -19,9 +19,14 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any, Union
+from typing import IO, Any, Union
+
+from botocore.response import StreamingBody
 
 from .literals import (
+    ChannelErrorCodeType,
+    ChannelStateType,
+    ChecksumAlgorithmType,
     CompressionCodecType,
     FindingCategoryType,
     IcebergCompactionStrategyType,
@@ -35,9 +40,12 @@ from .literals import (
     MigrationStateType,
     MigrationTypeType,
     PartitionDateSourceType,
+    PayloadFormatType,
     ReplicationStatusType,
     SSEAlgorithmType,
     StorageClassType,
+    StorageLensMetricsCategoryTypeType,
+    StorageLensOutputFormatType,
     TableBucketTypeType,
     TableMaintenanceJobTypeType,
     TableMaintenanceTypeType,
@@ -54,6 +62,7 @@ else:
 
 
 __all__ = (
+    "BlobTypeDef",
     "CompleteTableMigrationRequestTypeDef",
     "CreateNamespaceRequestTypeDef",
     "CreateNamespaceResponseTypeDef",
@@ -64,6 +73,7 @@ __all__ = (
     "DataMigrationOverviewTypeDef",
     "DataMigrationSettingsTypeDef",
     "DeleteNamespaceRequestTypeDef",
+    "DeleteStorageLensConfigurationRequestTypeDef",
     "DeleteTableBucketEncryptionRequestTypeDef",
     "DeleteTableBucketMetricsConfigurationRequestTypeDef",
     "DeleteTableBucketPolicyRequestTypeDef",
@@ -76,8 +86,12 @@ __all__ = (
     "DisassociateTableReplicationRequestTypeDef",
     "EmptyResponseMetadataTypeDef",
     "EncryptionConfigurationTypeDef",
+    "GetChannelRequestTypeDef",
+    "GetChannelResponseTypeDef",
     "GetNamespaceRequestTypeDef",
     "GetNamespaceResponseTypeDef",
+    "GetStorageLensConfigurationRequestTypeDef",
+    "GetStorageLensConfigurationResponseTypeDef",
     "GetTableBucketEncryptionRequestTypeDef",
     "GetTableBucketEncryptionResponseTypeDef",
     "GetTableBucketLoggingRequestTypeDef",
@@ -133,6 +147,9 @@ __all__ = (
     "ListNamespacesRequestPaginateTypeDef",
     "ListNamespacesRequestTypeDef",
     "ListNamespacesResponseTypeDef",
+    "ListStorageLensConfigurationsRequestPaginateTypeDef",
+    "ListStorageLensConfigurationsRequestTypeDef",
+    "ListStorageLensConfigurationsResponseTypeDef",
     "ListTableBucketsRequestPaginateTypeDef",
     "ListTableBucketsRequestTypeDef",
     "ListTableBucketsResponseTypeDef",
@@ -161,6 +178,10 @@ __all__ = (
     "PaginatorConfigTypeDef",
     "PartitionedPrefixTypeDef",
     "PlanningStatsTypeDef",
+    "PutRowsRequestTypeDef",
+    "PutRowsResponseTypeDef",
+    "PutStorageLensConfigurationRequestTypeDef",
+    "PutStorageLensConfigurationResponseTypeDef",
     "PutTableBucketEncryptionRequestTypeDef",
     "PutTableBucketLoggingRequestTypeDef",
     "PutTableBucketMaintenanceConfigurationRequestTypeDef",
@@ -180,12 +201,23 @@ __all__ = (
     "ReplicationInformationTypeDef",
     "ReportOverviewTypeDef",
     "ResponseMetadataTypeDef",
+    "S3BucketDestinationTypeDef",
     "SchemaFieldTypeDef",
     "SchemaV2FieldTypeDef",
     "SourceConfigurationTypeDef",
     "StartTableMigrationRequestTypeDef",
     "StartTableMigrationResponseTypeDef",
     "StorageClassConfigurationTypeDef",
+    "StorageLensAwsOrgTypeDef",
+    "StorageLensConfigurationItemTypeDef",
+    "StorageLensConfigurationOutputTypeDef",
+    "StorageLensConfigurationSummaryTypeDef",
+    "StorageLensConfigurationTypeDef",
+    "StorageLensConfigurationUnionTypeDef",
+    "StorageLensDataExportTypeDef",
+    "StorageLensScopeOutputTypeDef",
+    "StorageLensScopeTypeDef",
+    "StorageLensTableDestinationTypeDef",
     "SyncTableMigrationRequestTypeDef",
     "SyncTableMigrationResponseTypeDef",
     "TableBucketLoggingStatusTypeDef",
@@ -218,6 +250,8 @@ __all__ = (
     "UpdateTableMigrationRequestTypeDef",
     "UpdateTableMigrationResponseTypeDef",
 )
+
+BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
 
 
 class CompleteTableMigrationRequestTypeDef(TypedDict):
@@ -254,6 +288,10 @@ class MigrationPoliciesTypeDef(TypedDict):
 class DeleteNamespaceRequestTypeDef(TypedDict):
     tableBucketARN: str
     namespace: str
+
+
+class DeleteStorageLensConfigurationRequestTypeDef(TypedDict):
+    storageLensId: str
 
 
 class DeleteTableBucketEncryptionRequestTypeDef(TypedDict):
@@ -306,9 +344,18 @@ class DisassociateTableReplicationRequestTypeDef(TypedDict):
     tableArn: str
 
 
+class GetChannelRequestTypeDef(TypedDict):
+    tableARN: str
+    channelId: NotRequired[str]
+
+
 class GetNamespaceRequestTypeDef(TypedDict):
     tableBucketARN: str
     namespace: str
+
+
+class GetStorageLensConfigurationRequestTypeDef(TypedDict):
+    storageLensId: str
 
 
 class GetTableBucketEncryptionRequestTypeDef(TypedDict):
@@ -519,6 +566,19 @@ class NamespaceSummaryTypeDef(TypedDict):
     tableBucketId: NotRequired[str]
 
 
+class ListStorageLensConfigurationsRequestTypeDef(TypedDict):
+    nextToken: NotRequired[str]
+
+
+StorageLensConfigurationSummaryTypeDef = TypedDict(
+    "StorageLensConfigurationSummaryTypeDef",
+    {
+        "homeRegion": str,
+        "id": str,
+        "storageLensArn": str,
+        "isEnabled": NotRequired[bool],
+    },
+)
 ListTableBucketsRequestTypeDef = TypedDict(
     "ListTableBucketsRequestTypeDef",
     {
@@ -657,6 +717,24 @@ class ReplicationDestinationTypeDef(TypedDict):
     destinationTableBucketARN: str
 
 
+class StorageLensAwsOrgTypeDef(TypedDict):
+    arn: NotRequired[str]
+
+
+class StorageLensConfigurationItemTypeDef(TypedDict):
+    isEnabled: bool
+
+
+class StorageLensScopeOutputTypeDef(TypedDict):
+    tableBuckets: NotRequired[list[str]]
+    regions: NotRequired[list[str]]
+
+
+class StorageLensScopeTypeDef(TypedDict):
+    tableBuckets: NotRequired[Sequence[str]]
+    regions: NotRequired[Sequence[str]]
+
+
 class TableRecordExpirationSettingsTypeDef(TypedDict):
     days: NotRequired[int]
 
@@ -686,6 +764,14 @@ class UpdateTableMigrationRequestTypeDef(TypedDict):
     updateDescription: NotRequired[str]
 
 
+class PutRowsRequestTypeDef(TypedDict):
+    tableARN: str
+    payload: BlobTypeDef
+    payloadFormat: PayloadFormatType
+    channelId: NotRequired[str]
+    checksumAlgorithm: NotRequired[ChecksumAlgorithmType]
+
+
 class CreateNamespaceResponseTypeDef(TypedDict):
     tableBucketARN: str
     namespace: list[str]
@@ -704,6 +790,14 @@ class CreateTableResponseTypeDef(TypedDict):
 
 
 class EmptyResponseMetadataTypeDef(TypedDict):
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetChannelResponseTypeDef(TypedDict):
+    state: ChannelStateType
+    approximateNumberOfBufferedRows: int
+    errorCode: ChannelErrorCodeType
+    errorMessage: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -763,6 +857,16 @@ class ListTagsForResourceResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class PutRowsResponseTypeDef(TypedDict):
+    acceptedRows: int
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PutStorageLensConfigurationResponseTypeDef(TypedDict):
+    arn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class PutTableBucketReplicationResponseTypeDef(TypedDict):
     versionToken: str
     status: str
@@ -816,6 +920,24 @@ class GetTableEncryptionResponseTypeDef(TypedDict):
 class PutTableBucketEncryptionRequestTypeDef(TypedDict):
     tableBucketARN: str
     encryptionConfiguration: EncryptionConfigurationTypeDef
+
+
+S3BucketDestinationTypeDef = TypedDict(
+    "S3BucketDestinationTypeDef",
+    {
+        "format": StorageLensOutputFormatType,
+        "outputSchemaVersion": Literal["V_1"],
+        "accountId": str,
+        "arn": str,
+        "prefix": NotRequired[str],
+        "encryption": NotRequired[EncryptionConfigurationTypeDef],
+    },
+)
+
+
+class StorageLensTableDestinationTypeDef(TypedDict):
+    isEnabled: bool
+    encryption: NotRequired[EncryptionConfigurationTypeDef]
 
 
 class CreateTableBucketRequestTypeDef(TypedDict):
@@ -906,6 +1028,10 @@ class ListNamespacesRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListStorageLensConfigurationsRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 ListTableBucketsRequestPaginateTypeDef = TypedDict(
     "ListTableBucketsRequestPaginateTypeDef",
     {
@@ -937,6 +1063,12 @@ class ListNamespacesResponseTypeDef(TypedDict):
     namespaces: list[NamespaceSummaryTypeDef]
     continuationToken: str
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListStorageLensConfigurationsResponseTypeDef(TypedDict):
+    storageLensConfigurations: list[StorageLensConfigurationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
 
 
 class ListTableBucketsResponseTypeDef(TypedDict):
@@ -1001,6 +1133,12 @@ class TableReplicationRuleTypeDef(TypedDict):
 class TableRecordExpirationConfigurationValueTypeDef(TypedDict):
     status: NotRequired[TableRecordExpirationStatusType]
     settings: NotRequired[TableRecordExpirationSettingsTypeDef]
+
+
+class StorageLensDataExportTypeDef(TypedDict):
+    cloudWatchMetrics: NotRequired[StorageLensConfigurationItemTypeDef]
+    s3BucketDestination: NotRequired[S3BucketDestinationTypeDef]
+    storageLensTableDestination: NotRequired[StorageLensTableDestinationTypeDef]
 
 
 class TableMaintenanceConfigurationValueTypeDef(TypedDict):
@@ -1117,6 +1255,34 @@ class PutTableRecordExpirationConfigurationRequestTypeDef(TypedDict):
     value: TableRecordExpirationConfigurationValueTypeDef
 
 
+StorageLensConfigurationOutputTypeDef = TypedDict(
+    "StorageLensConfigurationOutputTypeDef",
+    {
+        "id": str,
+        "advancedMetricsCategories": list[StorageLensMetricsCategoryTypeType],
+        "isEnabled": bool,
+        "include": NotRequired[StorageLensScopeOutputTypeDef],
+        "exclude": NotRequired[StorageLensScopeOutputTypeDef],
+        "dataExport": NotRequired[StorageLensDataExportTypeDef],
+        "awsOrg": NotRequired[StorageLensAwsOrgTypeDef],
+        "storageLensArn": NotRequired[str],
+    },
+)
+StorageLensConfigurationTypeDef = TypedDict(
+    "StorageLensConfigurationTypeDef",
+    {
+        "id": str,
+        "advancedMetricsCategories": Sequence[StorageLensMetricsCategoryTypeType],
+        "isEnabled": bool,
+        "include": NotRequired[StorageLensScopeTypeDef],
+        "exclude": NotRequired[StorageLensScopeTypeDef],
+        "dataExport": NotRequired[StorageLensDataExportTypeDef],
+        "awsOrg": NotRequired[StorageLensAwsOrgTypeDef],
+        "storageLensArn": NotRequired[str],
+    },
+)
+
+
 class GetTableMaintenanceConfigurationResponseTypeDef(TypedDict):
     tableARN: str
     configuration: dict[TableMaintenanceTypeType, TableMaintenanceConfigurationValueTypeDef]
@@ -1216,6 +1382,16 @@ class GetTableReplicationResponseTypeDef(TypedDict):
 TableReplicationConfigurationUnionTypeDef = Union[
     TableReplicationConfigurationTypeDef, TableReplicationConfigurationOutputTypeDef
 ]
+
+
+class GetStorageLensConfigurationResponseTypeDef(TypedDict):
+    storageLensConfiguration: StorageLensConfigurationOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+StorageLensConfigurationUnionTypeDef = Union[
+    StorageLensConfigurationTypeDef, StorageLensConfigurationOutputTypeDef
+]
 CreateTableRequestTypeDef = TypedDict(
     "CreateTableRequestTypeDef",
     {
@@ -1251,3 +1427,9 @@ class PutTableReplicationRequestTypeDef(TypedDict):
     tableArn: str
     configuration: TableReplicationConfigurationUnionTypeDef
     versionToken: NotRequired[str]
+
+
+class PutStorageLensConfigurationRequestTypeDef(TypedDict):
+    storageLensId: str
+    storageLensConfiguration: StorageLensConfigurationUnionTypeDef
+    tags: NotRequired[Mapping[str, str]]

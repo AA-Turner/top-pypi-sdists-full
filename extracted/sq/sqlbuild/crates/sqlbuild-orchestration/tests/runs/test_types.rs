@@ -772,3 +772,191 @@ pub(crate) struct PastRunLookupTestCase {
     /// Each typed ID's run, or the refusal.
     pub(crate) expected_runs: Result<Vec<ExpectedPastRun>, &'static str>,
 }
+
+/// A rerun of a node that failed mid-run, and of what it blocked, while its job's run keeps building.
+pub(crate) struct MidRunRerunTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_waiting: &'static [&'static str],
+    pub(crate) expected_handed_over: &'static [(&'static str, u128)],
+    pub(crate) expected_statuses: &'static [(u128, RunStatus)],
+    pub(crate) expected_still_held: &'static [(&'static str, u128)],
+}
+
+/// Each held node's holder, and each node's waiters in claim order, by run name.
+pub(crate) type ClaimStage = (
+    &'static [(&'static str, &'static str)],
+    &'static [(&'static str, &'static [&'static str])],
+);
+
+/// A job run, two runs overlapping it in a cycle, and the job's retry, which all finish without deadlock.
+pub(crate) struct OverlappingRunsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_admitted: ClaimStage,
+    pub(crate) expected_after_failure: ClaimStage,
+    pub(crate) expected_after_second: ClaimStage,
+    pub(crate) expected_after_third: ClaimStage,
+    pub(crate) expected_statuses: &'static [(&'static str, RunStatus)],
+}
+
+/// A run waiting on many nodes another run holds, as the holder gives them up.
+pub(crate) struct WaitingForTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) nodes: usize,
+    pub(crate) expected_last_node: &'static str,
+}
+
+/// A run waiting for a node a run in `holder_location` (0 the waiter's own, 1 another) holds, until it is released.
+pub(crate) struct WaitEventsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) holder_location: usize,
+    pub(crate) expected_holder: Option<u128>,
+}
+
+/// A run waiting for nodes a silent run holds, heartbeating through the wait.
+pub(crate) struct WaitingHeartbeatTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_statuses: [RunStatus; 2],
+}
+
+/// Who reads a run's lineage in a run-edges case, as an index into the test's readers.
+#[derive(Clone, Copy)]
+pub(crate) enum EdgeReader {
+    Administrator = 0,
+    OrdersMember = 1,
+}
+
+/// A read of a run's lineage by `reader`, of the claimed run or of a run that does not exist.
+pub(crate) struct RunEdgesTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) reader: EdgeReader,
+    pub(crate) run_id: fn(Uuid) -> Uuid,
+    pub(crate) expected_edges: Option<&'static [(&'static str, &'static str)]>,
+    pub(crate) expected_denied: bool,
+}
+
+/// A job retrying a node that fails while the rest of its run goes on.
+pub(crate) struct MidRunRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The line the source run's log shows for the failure it retries.
+    pub(crate) expected_retry_message: &'static str,
+}
+
+/// Retries a worker has claimed, retries waiting on a failed input, and a group's own retry.
+pub(crate) struct RetryBoundaryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// What the run's end retries once a failed input held its readers back.
+    pub(crate) expected_end_retry: &'static [&'static str],
+}
+
+/// DuckShop's member-retry group run with its staging member claimed.
+pub(crate) struct MemberRetryGroup {
+    pub(crate) context: crate::credentials::models::AuditContext,
+    pub(crate) location_id: uuid::Uuid,
+    /// The location's administrator, and the support person, who may only view.
+    pub(crate) people: (uuid::Uuid, uuid::Uuid),
+    pub(crate) group: uuid::Uuid,
+    pub(crate) lease: crate::scheduler::models::SchedulerLease,
+    pub(crate) staging: crate::runs::models::RunClaim,
+}
+
+/// A person's retry of a failed member whose automatic retry waits out its delay.
+pub(crate) struct ReplacedMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The group run's lines for the member, oldest first.
+    pub(crate) expected_messages: &'static [&'static str],
+}
+
+/// A person's retry of a failed member, by scope.
+pub(crate) struct MemberRetryScopeTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) scope: crate::runs::models::RetryMemberScope,
+    /// The nodes the person's attempt builds.
+    pub(crate) expected_selection: &'static [&'static str],
+}
+
+/// The member retries a group run refuses along its life.
+pub(crate) struct MemberRetryRefusalTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// For a running member, a queued one, a job outside the group, a person without `run.rerun`, a member with nothing unfinished, and once the group run has ended.
+    pub(crate) expected_refusals: [&'static str; 6],
+}
+
+/// An automatic member retry that ends before it starts, such as one its worker refuses.
+pub(crate) struct UnstartedMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// How many automatic retries follow it once the policy's one retry is spent.
+    pub(crate) expected_later_retries: usize,
+}
+
+/// A person who may rerun only the nodes a member's narrowed retry selects.
+pub(crate) struct NodeLimitedMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// How the whole job and the unfinished nodes are each refused; empty when queued.
+    pub(crate) expected_refusals: [&'static str; 2],
+}
+
+/// A whole-job retry of a member inside a group run that reruns an earlier one.
+pub(crate) struct RerunGroupMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_selection: &'static [&'static str],
+}
+
+/// A group whose member starts after a new version publishes mid-run.
+pub(crate) struct GroupVersionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The group file's `pin_version`.
+    pub(crate) pin_version: bool,
+    pub(crate) expected_policy: crate::runs::models::VersionPolicy,
+    /// The version the later member starts on.
+    pub(crate) expected_generation: i64,
+    /// Each stale input: node, built on, changed in, and whether the earlier member built it.
+    pub(crate) expected_stale_reads: &'static [(&'static str, i64, i64, bool)],
+}
+
+pub(crate) struct SkippedVersionTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// The document version 3 replaces, and the DuckShop case entry it takes.
+    pub(crate) version_three: (&'static str, &'static str),
+    /// The version the later member starts on.
+    pub(crate) expected_generation: i64,
+    /// Each version the group run lists as skipped: generation, reason code and message.
+    pub(crate) expected_skipped: &'static [(i64, &'static str, &'static str)],
+    /// The group run's version events: type, severity and message.
+    pub(crate) expected_log: &'static [(&'static str, &'static str, &'static str)],
+}
+
+/// A person's retry of a failed member whose failure made another, ended member skip nodes.
+pub(crate) struct ResumedMemberRetryTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    /// How the retried member's next attempt ends.
+    pub(crate) upstream: (
+        crate::runs::models::NodeOutcome,
+        crate::runs::models::RunOutcome,
+    ),
+    /// The nodes the blocked member's next attempt skips, with their causes.
+    pub(crate) expected_skipped: &'static [(&'static str, &'static str)],
+    pub(crate) expected_group: crate::runs::models::RunStatus,
+}
+
+/// A person who may retry the failed member but not a member its failure blocked.
+pub(crate) struct ResumeDenialTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) expected_refusal: &'static str,
+}

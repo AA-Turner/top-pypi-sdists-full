@@ -1,14 +1,18 @@
-"""Defines heat grid specifications"""
+"""Defines heat and charge grid specifications."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-import numpy as np
-from pydantic import Field, NonNegativeFloat, PositiveFloat, field_validator, model_validator
+from pydantic import Field, NonNegativeFloat, PositiveFloat, model_validator
 
 from tidy3d.components.base import Tidy3dBaseModel
+from tidy3d.components.bc_placement import (
+    MediumMediumInterface,
+    StructureBoundary,
+    StructureStructureInterface,
+)
 from tidy3d.components.geometry.base import Box
 from tidy3d.components.types import Coordinate
 from tidy3d.components.types.base import discriminated_union
@@ -27,14 +31,14 @@ class UnstructuredGrid(Tidy3dBaseModel, ABC):
     """Abstract unstructured grid."""
 
     relative_min_dl: NonNegativeFloat = Field(
-        1e-3,
+        default=1e-3,
         title="Relative Mesh Size Limit",
         description="The minimal allowed mesh size relative to the largest dimension of the simulation domain."
         "Use ``relative_min_dl=0`` to remove this constraint.",
     )
 
     geometry_tolerance: PositiveFloat = Field(
-        1e-6,
+        default=1e-6,
         title="Geometry Tolerance",
         description="Absolute distance below which coincident geometric entities are fused when "
         "building the mesh. Increase this if abutting structures with finely tessellated (e.g. "
@@ -48,20 +52,22 @@ class UnstructuredGrid(Tidy3dBaseModel, ABC):
     )
 
     remove_fragments: bool = Field(
-        False,
+        default=False,
         title="Remove Fragments",
         description="Whether to remove fragments before meshing. This is useful when overlapping structures generate internal boundaries that can lead to very small cell volumes.",
+    )
+
+    mesher: Literal["default", "experimental"] = Field(
+        default="default",
+        title="Mesher",
+        description="Meshing engine that builds the mesh. ``'experimental'`` selects the "
+        "experimental meshing engine instead of the default one.",
     )
 
     @property
     @abstractmethod
     def min_mesh_size(self) -> float:
         """Minimum mesh size used by this grid specification."""
-
-    @property
-    @abstractmethod
-    def smallest_requested_dl(self) -> float:
-        """Smallest mesh size this specification asks for anywhere."""
 
 
 class UniformUnstructuredGrid(UnstructuredGrid):
@@ -81,7 +87,7 @@ class UniformUnstructuredGrid(UnstructuredGrid):
     )
 
     min_edges_per_circumference: NonNegativeFloat = Field(
-        15,
+        default=15,
         title="Minimum Edges per Circumference",
         description="Enforced minimum number of mesh segments per circumference of an object. "
         "Applies to :class:`Cylinder` and :class:`Sphere`, for which the circumference "
@@ -90,7 +96,7 @@ class UniformUnstructuredGrid(UnstructuredGrid):
     )
 
     min_edges_per_side: NonNegativeFloat = Field(
-        2,
+        default=2,
         title="Minimum Edges per Side",
         description="Enforced minimum number of mesh segments per any side of an object. "
         "Set to ``0`` to skip this sizing contribution entirely (side-length-based local "
@@ -98,7 +104,7 @@ class UniformUnstructuredGrid(UnstructuredGrid):
     )
 
     non_refined_structures: tuple[str, ...] = Field(
-        (),
+        default=(),
         title="Structures Without Refinement",
         description="List of structures for which ``min_edges_per_circumference`` and "
         "``min_edges_per_side`` will not be enforced. The original ``dl`` is used instead.",
@@ -122,13 +128,12 @@ class UniformUnstructuredGrid(UnstructuredGrid):
         """Minimum mesh size used by this grid specification."""
         return self.dl
 
-    @property
-    def smallest_requested_dl(self) -> float:
-        """Smallest mesh size this specification asks for anywhere."""
-        return self.dl
+
+class _GridRefinementRegionBase(Box):
+    """Shared geometry and validation for mesh-refinement regions."""
 
 
-class GridRefinementRegion(Box):
+class GridRefinementRegion(_GridRefinementRegionBase):
     """Refinement region for the unstructured mesh. The cell size is enforced to be constant inside the region.
     The cell size outside of the region depends on the distance from the region."""
 
@@ -145,22 +150,37 @@ class GridRefinementRegion(Box):
         json_schema_extra={"units": MICROMETER},
     )
 
-    @model_validator(mode="after")
-    def _validate_supported_region_shape(self) -> Self:
-        """Allow only volumetric or planar refinement regions."""
-        if self.size.count(0.0) > 1:
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    "Refinement region must be volumetric or planar; 'size' cannot have more than one zero-sized dimension."
-                ),
-                "size",
-            )
 
-        return self
+class RelativeGridRefinementRegion(_GridRefinementRegionBase):
+    """Refinement region sized relative to an enclosing ``AutoUnstructuredGrid``.
+
+    Notes
+    -----
+    This refinement type is supported only by ``AutoUnstructuredGrid``.
+
+    Example
+    -------
+    >>> region = RelativeGridRefinementRegion(
+    ...     center=(0, 0, 0),
+    ...     size=(1, 1, 0),
+    ...     dl_ratio=0.25,
+    ...     transition_thickness_ratio=4,
+    ... )
+    """
+
+    dl_ratio: PositiveFloat = Field(
+        title="Internal Mesh Ratio",
+        description="Mesh size inside the refinement region, relative to ``dl_reference``.",
+    )
+
+    transition_thickness_ratio: NonNegativeFloat = Field(
+        title="Transition Thickness Ratio",
+        description="Transition thickness outside the region, relative to ``dl_reference``.",
+    )
 
 
-class GridRefinementLine(Tidy3dBaseModel, ABC):
-    """Refinement line for the unstructured mesh. The cell size depends on the distance from the line."""
+class _GridRefinementLineBase(Tidy3dBaseModel, ABC):
+    """Shared geometry and validation for mesh-refinement lines."""
 
     r1: Coordinate = Field(
         title="Start point of the line",
@@ -174,13 +194,9 @@ class GridRefinementLine(Tidy3dBaseModel, ABC):
         json_schema_extra={"units": MICROMETER},
     )
 
-    @field_validator("r1", "r2")
-    @classmethod
-    def _not_inf(cls, val: Coordinate) -> Coordinate:
-        """Make sure the point is not infinitiy."""
-        if any(np.isinf(v) for v in val):
-            raise ValidationError("Point can not contain 'td.inf' terms.")
-        return val
+
+class GridRefinementLine(_GridRefinementLineBase):
+    """Refinement line for the unstructured mesh. The cell size depends on the distance from the line."""
 
     dl_near: PositiveFloat = Field(
         title="Mesh cell size near the line",
@@ -203,25 +219,41 @@ class GridRefinementLine(Tidy3dBaseModel, ABC):
         json_schema_extra={"units": MICROMETER},
     )
 
-    @model_validator(mode="after")
-    def names_exist_bcs(self) -> Self:
-        """Error if distance_bulk is less than distance_near"""
-        if self.distance_near > self.distance_bulk:
-            self._raise_validation_error_at_loc(
-                ValidationError("'distance_bulk' cannot be smaller than 'distance_near'."),
-                "distance_bulk",
-            )
-        line_length = float(np.linalg.norm(np.asarray(self.r2) - np.asarray(self.r1)))
-        if line_length <= REFINEMENT_LINE_TOLERANCE:
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    f"Refinement line endpoints are too close; the line length must be greater than "
-                    f"{REFINEMENT_LINE_TOLERANCE:.1e} um."
-                ),
-                "r2",
-            )
 
-        return self
+class RelativeGridRefinementLine(_GridRefinementLineBase):
+    """Line refinement sized relative to an enclosing ``AutoUnstructuredGrid``.
+
+    Notes
+    -----
+    This refinement type is supported only by ``AutoUnstructuredGrid``.
+
+    Example
+    -------
+    >>> line = RelativeGridRefinementLine(
+    ...     r1=(-0.5, 0, 0),
+    ...     r2=(0.5, 0, 0),
+    ...     dl_ratio=0.25,
+    ...     distance_near_ratio=2,
+    ...     distance_bulk_ratio=4,
+    ... )
+    """
+
+    dl_ratio: PositiveFloat = Field(
+        title="Near Mesh Ratio",
+        description="Mesh size near the line, relative to ``dl_reference``.",
+    )
+
+    distance_near_ratio: NonNegativeFloat = Field(
+        default=2.0,
+        title="Near Distance Ratio",
+        description="Near transition distance relative to the local line mesh size.",
+    )
+
+    distance_bulk_ratio: NonNegativeFloat = Field(
+        default=4.0,
+        title="Bulk Distance Ratio",
+        description="Far transition distance relative to the enclosing grid's bulk mesh size.",
+    )
 
 
 class DistanceUnstructuredGrid(UnstructuredGrid):
@@ -266,21 +298,21 @@ class DistanceUnstructuredGrid(UnstructuredGrid):
     )
 
     sampling: PositiveFloat = Field(
-        100,
+        default=100,
         title="Surface Sampling",
         description="An internal advanced parameter that defines number of sampling points per "
         "surface when computing distance values.",
     )
 
     uniform_grid_mediums: tuple[str, ...] = Field(
-        (),
+        default=(),
         title="Mediums With Uniform Refinement",
         description="List of mediums for which ``dl_interface`` will be enforced everywhere "
         "in the volume.",
     )
 
     non_refined_structures: tuple[str, ...] = Field(
-        (),
+        default=(),
         title="Structures Without Refinement",
         description="List of structures whose owned interfaces do not enforce "
         "``dl_interface``. For interfaces shared by multiple structures, ownership follows "
@@ -291,38 +323,11 @@ class DistanceUnstructuredGrid(UnstructuredGrid):
 
     mesh_refinements: tuple[discriminated_union(GridRefinementRegion | GridRefinementLine), ...] = (
         Field(
-            (),
+            default=(),
             title="Mesh refinement structures",
             description="List of regions/lines for which the mesh refinement will be applied",
         )
     )
-
-    @model_validator(mode="after")
-    def names_exist_bcs(self) -> Self:
-        """Error if distance_bulk is less than distance_interface"""
-        if self.distance_interface > self.distance_bulk:
-            self._raise_validation_error_at_loc(
-                ValidationError("'distance_bulk' cannot be smaller than 'distance_interface'."),
-                "distance_bulk",
-            )
-
-        # A refinement line at or below the fusion tolerance is collapsed during meshing;
-        # reject it at setup time rather than as a meshing-time failure.
-        for ind, ref in enumerate(self.mesh_refinements):
-            if isinstance(ref, GridRefinementLine):
-                line_length = float(np.linalg.norm(np.asarray(ref.r2) - np.asarray(ref.r1)))
-                if line_length <= self.geometry_tolerance:
-                    self._raise_validation_error_at_loc(
-                        ValidationError(
-                            f"Refinement line length ({line_length:.1e} um) must be greater than "
-                            f"'geometry_tolerance' ({self.geometry_tolerance:.1e} um); shorter lines "
-                            "are collapsed when coincident geometry is fused during meshing."
-                        ),
-                        "mesh_refinements",
-                        ind,
-                    )
-
-        return self
 
     @property
     def min_mesh_size(self) -> float:
@@ -335,14 +340,274 @@ class DistanceUnstructuredGrid(UnstructuredGrid):
                 dl_array.append(ref.dl_near)
         return min(dl_array)
 
+
+InterfaceRefinementSelectionType = discriminated_union(
+    StructureBoundary | StructureStructureInterface | MediumMediumInterface
+)
+
+
+class InterfaceRefinementSpec(Tidy3dBaseModel):
+    """Automatic refinement rule for a selected set of interfaces."""
+
+    selection: InterfaceRefinementSelectionType = Field(
+        ...,
+        title="Interface Selection",
+        description="Selector identifying the interfaces targeted by this refinement rule.",
+    )
+
+    dl_interface_ratio: PositiveFloat = Field(
+        title="Interface Mesh Ratio",
+        description="Target mesh size at the selected interface, relative to ``dl_reference``.",
+    )
+
+    distance_interface_ratio: NonNegativeFloat = Field(
+        default=2.0,
+        title="Interface Distance Ratio",
+        description="Distance from the selected interface within which the target mesh size is enforced, relative to the local interface mesh size.",
+    )
+
+    distance_bulk_ratio: NonNegativeFloat = Field(
+        default=4.0,
+        title="Bulk Distance Ratio",
+        description="Distance from the selected interface outside of which the bulk mesh size is enforced, relative to the grid bulk mesh size.",
+    )
+
+
+class AutoUnstructuredGrid(UnstructuredGrid):
+    """Adaptive unstructured grid with ratio-based refinement controls.
+
+    Notes
+    -----
+    The grid refines every interface between two regions that both take part in the heat or
+    the charge solve and differ in their properties for it, and every face where a charge
+    conductor touches a semiconductor or an insulator. ``interface_refinements``
+    adds refinement on interfaces selected with a :class:`StructureBoundary`,
+    :class:`StructureStructureInterface` or :class:`MediumMediumInterface`.
+
+    Adjacent structures with identical active material, source, and boundary
+    properties may be treated as one region and do not receive baseline interface
+    refinement. A source or structure boundary condition can make otherwise
+    identical structures distinct for the active problem. An abrupt p-n doping
+    change contained within one :class:`SemiconductorMedium` is not an interface.
+    When it is natural to model the two sides as separate
+    :class:`SemiconductorMedium` instances, their active interface receives
+    baseline refinement automatically. Otherwise, use a
+    :class:`RelativeGridRefinementRegion` or :class:`RelativeGridRefinementLine`
+    to refine the junction without changing the material model.
+
+    Explicit structure-based selectors may target a fragmented boundary even when
+    its two sides are treated as one region by the baseline rule. A
+    :class:`MediumMediumInterface` requires two distinct named mediums.
+
+    A :class:`StructureBoundary` selection follows structure precedence. A
+    lower-precedence charge conductor also retains its contact interface when it
+    is excluded from the active electric domain.
+
+    Example
+    -------
+    >>> heat_grid = AutoUnstructuredGrid(
+    ...     dl_reference=0.1,
+    ... )
+    """
+
+    dl_reference: PositiveFloat = Field(
+        title="Reference Mesh Size",
+        description="Reference mesh size anchoring all ratio-based refinement controls; under "
+        "the default ratios, this is the baseline interface mesh size.",
+        json_schema_extra={"units": MICROMETER},
+    )
+
+    dl_bulk_ratio: PositiveFloat = Field(
+        default=4.0,
+        title="Bulk Mesh Ratio",
+        description="Bulk/background mesh size relative to ``dl_reference``.",
+    )
+
+    dl_interface_ratio: PositiveFloat = Field(
+        default=1.0,
+        title="Interface Mesh Ratio",
+        description="Baseline interface mesh size relative to ``dl_reference``.",
+    )
+
+    distance_interface_ratio: NonNegativeFloat = Field(
+        default=2.0,
+        title="Interface Distance Ratio",
+        description="Ratio multiplying ``dl_reference * dl_interface_ratio`` to set the "
+        "distance from interfaces within which the interface mesh size is enforced.",
+    )
+
+    distance_bulk_ratio: NonNegativeFloat = Field(
+        default=4.0,
+        title="Bulk Distance Ratio",
+        description="Ratio multiplying ``dl_reference * dl_bulk_ratio`` to set the distance "
+        "from interfaces outside of which the bulk mesh size is enforced.",
+    )
+
+    sampling: PositiveFloat = Field(
+        default=100,
+        title="Surface Sampling",
+        description="An internal advanced parameter that defines number of sampling points per "
+        "surface when computing distance values.",
+    )
+
+    uniform_grid_mediums: tuple[str, ...] = Field(
+        default=(),
+        title="Mediums With Uniform Refinement",
+        description="List of mediums for which the baseline interface mesh size will be "
+        "enforced everywhere in the volume.",
+    )
+
+    non_refined_structures: tuple[str, ...] = Field(
+        default=(),
+        title="Structures Without Automatic Refinement",
+        description="List of structures whose owned interfaces do not enforce automatic "
+        "interface refinement. For interfaces shared by multiple structures, ownership follows "
+        "structure precedence: the last matching structure in the simulation's structure list "
+        "decides whether the interface is refined. Structures in this list also do not "
+        "receive volume refinement from ``uniform_grid_mediums``.",
+    )
+
+    interface_refinements: tuple[InterfaceRefinementSpec, ...] = Field(
+        default=(),
+        title="Interface Refinements",
+        description="Additional targeted automatic interface refinement rules.",
+    )
+
+    mesh_refinements: tuple[
+        discriminated_union(
+            GridRefinementRegion
+            | GridRefinementLine
+            | RelativeGridRefinementRegion
+            | RelativeGridRefinementLine
+        ),
+        ...,
+    ] = Field(
+        default=(),
+        title="Mesh Refinement Structures",
+        description="Absolute or reference-relative regions and lines for local mesh refinement.",
+    )
+
     @property
-    def smallest_requested_dl(self) -> float:
-        """Smallest mesh size this specification asks for anywhere.
+    def dl_bulk(self) -> float:
+        """Bulk mesh size for the supported baseline refinement path."""
+        return self.dl_reference * self.dl_bulk_ratio
 
-        Unlike ``min_mesh_size``, which also clamps cylinder radii, this
-        includes ``dl_bulk`` because it may be finer than ``dl_interface``.
+    @property
+    def dl_interface(self) -> float:
+        """Baseline interface mesh size for the supported baseline refinement path."""
+        return self.dl_reference * self.dl_interface_ratio
+
+    @property
+    def distance_interface(self) -> float:
+        """Near-distance threshold for the supported baseline refinement path."""
+        return self.dl_interface * self.distance_interface_ratio
+
+    @property
+    def distance_bulk(self) -> float:
+        """Far-distance threshold for the supported baseline refinement path."""
+        return self.dl_bulk * self.distance_bulk_ratio
+
+    def _resolve_mesh_refinement(
+        self,
+        refinement: GridRefinementRegion
+        | GridRefinementLine
+        | RelativeGridRefinementRegion
+        | RelativeGridRefinementLine,
+    ) -> GridRefinementRegion | GridRefinementLine:
+        """Resolve a manual refinement to the legacy absolute sizing contract."""
+        if isinstance(refinement, RelativeGridRefinementRegion):
+            return GridRefinementRegion(
+                center=refinement.center,
+                size=refinement.size,
+                dl_internal=self.dl_reference * refinement.dl_ratio,
+                transition_thickness=(self.dl_reference * refinement.transition_thickness_ratio),
+                attrs=dict(refinement.attrs),
+            )
+        if isinstance(refinement, RelativeGridRefinementLine):
+            local_dl = self.dl_reference * refinement.dl_ratio
+            return GridRefinementLine(
+                r1=refinement.r1,
+                r2=refinement.r2,
+                dl_near=local_dl,
+                distance_near=local_dl * refinement.distance_near_ratio,
+                distance_bulk=self.dl_bulk * refinement.distance_bulk_ratio,
+                attrs=dict(refinement.attrs),
+            )
+        return refinement
+
+    @property
+    def min_mesh_size(self) -> float:
+        """Minimum mesh size used by this grid specification."""
+        dl_array = [self._automatic_min_mesh_size]
+        for refinement in self.interface_refinements:
+            dl_array.append(self.dl_reference * refinement.dl_interface_ratio)
+        for ref in self.mesh_refinements:
+            resolved_refinement = self._resolve_mesh_refinement(ref)
+            if isinstance(resolved_refinement, GridRefinementRegion):
+                dl_array.append(resolved_refinement.dl_internal)
+            elif isinstance(resolved_refinement, GridRefinementLine):
+                dl_array.append(resolved_refinement.dl_near)
+        return min(dl_array)
+
+    @property
+    def _automatic_min_mesh_size(self) -> float:
+        """Minimum mesh size from baseline automatic interface controls."""
+        return min(self.dl_bulk, self.dl_interface)
+
+    def to_distance_grid(self) -> DistanceUnstructuredGrid:
+        """Map supported sizing controls to a distance grid.
+
+        This maps grid parameters, not scene-level meshing behavior. Baseline auto
+        refinement can include explicit interface-boundary-condition surfaces that a
+        distance grid does not refine.
         """
-        return min(self.min_mesh_size, self.dl_bulk)
+        if len(self.interface_refinements) > 0:
+            raise ValidationError(
+                "'interface_refinements' cannot be represented by 'DistanceUnstructuredGrid'."
+            )
+
+        return DistanceUnstructuredGrid(
+            relative_min_dl=self.relative_min_dl,
+            geometry_tolerance=self.geometry_tolerance,
+            remove_fragments=self.remove_fragments,
+            dl_interface=self.dl_interface,
+            dl_bulk=self.dl_bulk,
+            distance_interface=self.distance_interface,
+            distance_bulk=self.distance_bulk,
+            sampling=self.sampling,
+            uniform_grid_mediums=self.uniform_grid_mediums,
+            non_refined_structures=self.non_refined_structures,
+            mesh_refinements=tuple(
+                self._resolve_mesh_refinement(refinement) for refinement in self.mesh_refinements
+            ),
+            mesher=self.mesher,
+            attrs=dict(self.attrs),
+        )
+
+    @classmethod
+    def from_distance_grid(cls, grid: DistanceUnstructuredGrid) -> Self:
+        """Build an adaptive grid from legacy distance-grid sizing controls.
+
+        This helper maps sizing parameters. Baseline auto refinement can additionally
+        include active interfaces with explicit boundary conditions that the legacy
+        distance grid did not refine.
+        """
+        return cls(
+            relative_min_dl=grid.relative_min_dl,
+            geometry_tolerance=grid.geometry_tolerance,
+            remove_fragments=grid.remove_fragments,
+            dl_reference=grid.dl_interface,
+            dl_bulk_ratio=grid.dl_bulk / grid.dl_interface,
+            sampling=grid.sampling,
+            uniform_grid_mediums=grid.uniform_grid_mediums,
+            non_refined_structures=grid.non_refined_structures,
+            dl_interface_ratio=1.0,
+            distance_interface_ratio=grid.distance_interface / grid.dl_interface,
+            distance_bulk_ratio=grid.distance_bulk / grid.dl_bulk,
+            mesh_refinements=grid.mesh_refinements,
+            mesher=grid.mesher,
+            attrs=dict(grid.attrs),
+        )
 
 
-UnstructuredGridType = UniformUnstructuredGrid | DistanceUnstructuredGrid
+UnstructuredGridType = UniformUnstructuredGrid | DistanceUnstructuredGrid | AutoUnstructuredGrid

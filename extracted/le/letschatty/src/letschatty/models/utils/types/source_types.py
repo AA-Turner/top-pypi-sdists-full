@@ -14,6 +14,9 @@ class SourceType(StrEnum):
     COEXISTENCE_ECHO = "coexistence_echo"
     META_POST = "meta_post"
     META_AD_INFERRED = "meta_ad_inferred"
+    #: Instagram (TDD §4.1): one of each per Instagram account.
+    INSTAGRAM_ORGANIC = "instagram_organic"
+    INSTAGRAM_BUSINESS_ECHO = "instagram_business_echo"
     @classmethod
     def list(cls):
         return [member.value for member in cls]
@@ -118,6 +121,14 @@ source_types_schema = {
     SourceType.COEXISTENCE_ECHO: {
         "label": "Iniciado por el dueño (WhatsApp App)",
         "description": "Fuente interna de Chatty para conversaciones que el dueño inicia con un cliente desde la app de WhatsApp (eco de coexistencia)."
+    },
+    SourceType.INSTAGRAM_ORGANIC: {
+        "label": "Instagram orgánico",
+        "description": "Fuente interna de Chatty para los chats nuevos de Instagram que no vienen de un anuncio ni de otra fuente de origen."
+    },
+    SourceType.INSTAGRAM_BUSINESS_ECHO: {
+        "label": "Instagram, escribió el negocio",
+        "description": "Fuente interna de Chatty para los chats de Instagram que empezó el negocio desde la app de Instagram, sin un mensaje entrante."
     },
     SourceType.META_AD_INFERRED: {
         "label": "Anuncios Meta (inferido)",

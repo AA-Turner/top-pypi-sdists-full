@@ -27,33 +27,65 @@ from botocore.errorfactory import BaseClientExceptions
 from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
+    DescribeEntitledImagesPaginator,
+    DescribeEntitledImageTagsPaginator,
+    DescribeEntitledRepositoriesPaginator,
+    DescribeImageScanFindingsPaginator,
     DescribeImagesPaginator,
     DescribeImageTagsPaginator,
+    DescribePremiumRepositoriesPaginator,
     DescribeRegistriesPaginator,
     DescribeRepositoriesPaginator,
+    ListPublisherReportsPaginator,
 )
 from .type_defs import (
+    AssociateRepositoriesRequestTypeDef,
+    AssociateRepositoriesResponseTypeDef,
     BatchCheckLayerAvailabilityRequestTypeDef,
     BatchCheckLayerAvailabilityResponseTypeDef,
     BatchDeleteImageRequestTypeDef,
     BatchDeleteImageResponseTypeDef,
     CompleteLayerUploadRequestTypeDef,
     CompleteLayerUploadResponseTypeDef,
+    CreatePremiumRepositoryRequestTypeDef,
+    CreatePremiumRepositoryResponseTypeDef,
     CreateRepositoryRequestTypeDef,
     CreateRepositoryResponseTypeDef,
+    DeletePremiumRepositoryPolicyRequestTypeDef,
+    DeletePremiumRepositoryPolicyResponseTypeDef,
+    DeletePremiumRepositoryRequestTypeDef,
+    DeletePremiumRepositoryResponseTypeDef,
     DeleteRepositoryPolicyRequestTypeDef,
     DeleteRepositoryPolicyResponseTypeDef,
     DeleteRepositoryRequestTypeDef,
     DeleteRepositoryResponseTypeDef,
+    DescribeEntitledImagesRequestTypeDef,
+    DescribeEntitledImagesResponseTypeDef,
+    DescribeEntitledImageTagsRequestTypeDef,
+    DescribeEntitledImageTagsResponseTypeDef,
+    DescribeEntitledRepositoriesRequestTypeDef,
+    DescribeEntitledRepositoriesResponseTypeDef,
+    DescribeImageScanFindingsRequestTypeDef,
+    DescribeImageScanFindingsResponseTypeDef,
     DescribeImagesRequestTypeDef,
     DescribeImagesResponseTypeDef,
     DescribeImageTagsRequestTypeDef,
     DescribeImageTagsResponseTypeDef,
+    DescribePremiumRepositoriesRequestTypeDef,
+    DescribePremiumRepositoriesResponseTypeDef,
     DescribeRegistriesRequestTypeDef,
     DescribeRegistriesResponseTypeDef,
     DescribeRepositoriesRequestTypeDef,
     DescribeRepositoriesResponseTypeDef,
+    DisassociateRepositoriesRequestTypeDef,
+    DisassociateRepositoriesResponseTypeDef,
     GetAuthorizationTokenResponseTypeDef,
+    GetDownloadUrlForPublisherReportRequestTypeDef,
+    GetDownloadUrlForPublisherReportResponseTypeDef,
+    GetPremiumRepositoryCatalogDataRequestTypeDef,
+    GetPremiumRepositoryCatalogDataResponseTypeDef,
+    GetPremiumRepositoryPolicyRequestTypeDef,
+    GetPremiumRepositoryPolicyResponseTypeDef,
     GetRegistryCatalogDataResponseTypeDef,
     GetRepositoryCatalogDataRequestTypeDef,
     GetRepositoryCatalogDataResponseTypeDef,
@@ -61,21 +93,34 @@ from .type_defs import (
     GetRepositoryPolicyResponseTypeDef,
     InitiateLayerUploadRequestTypeDef,
     InitiateLayerUploadResponseTypeDef,
+    ListPublisherReportsRequestTypeDef,
+    ListPublisherReportsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     PutImageRequestTypeDef,
     PutImageResponseTypeDef,
+    PutPremiumRepositoryCatalogDataRequestTypeDef,
+    PutPremiumRepositoryCatalogDataResponseTypeDef,
+    PutPremiumRepositoryProductsRequestTypeDef,
+    PutPremiumRepositoryProductsResponseTypeDef,
     PutRegistryCatalogDataRequestTypeDef,
     PutRegistryCatalogDataResponseTypeDef,
     PutRepositoryCatalogDataRequestTypeDef,
     PutRepositoryCatalogDataResponseTypeDef,
+    SetImageStatusRequestTypeDef,
+    SetImageStatusResponseTypeDef,
+    SetPremiumRepositoryPolicyRequestTypeDef,
+    SetPremiumRepositoryPolicyResponseTypeDef,
     SetRepositoryPolicyRequestTypeDef,
     SetRepositoryPolicyResponseTypeDef,
+    SetRepositoryStateRequestTypeDef,
+    SetRepositoryStateResponseTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
     UploadLayerPartRequestTypeDef,
     UploadLayerPartResponseTypeDef,
 )
+from .waiter import ImageScanCompleteWaiter
 
 if sys.version_info >= (3, 12):
     from typing import Literal, Unpack
@@ -85,8 +130,13 @@ else:
 __all__ = ("ECRPublicClient",)
 
 class Exceptions(BaseClientExceptions):
+    AssociationAlreadyExistsException: type[BotocoreClientError]
+    AssociationNotFoundException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
+    DeletionNotAllowedException: type[BotocoreClientError]
     EmptyUploadException: type[BotocoreClientError]
+    EntitlementNotFoundException: type[BotocoreClientError]
     ImageAlreadyExistsException: type[BotocoreClientError]
     ImageDigestDoesNotMatchException: type[BotocoreClientError]
     ImageNotFoundException: type[BotocoreClientError]
@@ -99,6 +149,7 @@ class Exceptions(BaseClientExceptions):
     LayerPartTooSmallException: type[BotocoreClientError]
     LayersNotFoundException: type[BotocoreClientError]
     LimitExceededException: type[BotocoreClientError]
+    PublisherReportNotFoundException: type[BotocoreClientError]
     ReferencedImagesNotFoundException: type[BotocoreClientError]
     RegistryNotFoundException: type[BotocoreClientError]
     RepositoryAlreadyExistsException: type[BotocoreClientError]
@@ -106,10 +157,12 @@ class Exceptions(BaseClientExceptions):
     RepositoryNotEmptyException: type[BotocoreClientError]
     RepositoryNotFoundException: type[BotocoreClientError]
     RepositoryPolicyNotFoundException: type[BotocoreClientError]
+    ScanNotFoundException: type[BotocoreClientError]
     ServerException: type[BotocoreClientError]
     TooManyTagsException: type[BotocoreClientError]
     UnsupportedCommandException: type[BotocoreClientError]
     UploadNotFoundException: type[BotocoreClientError]
+    ValidationException: type[BotocoreClientError]
 
 class ECRPublicClient(BaseClient):
     """
@@ -146,6 +199,17 @@ class ECRPublicClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#generate_presigned_url)
         """
 
+    def associate_repositories(
+        self, **kwargs: Unpack[AssociateRepositoriesRequestTypeDef]
+    ) -> AssociateRepositoriesResponseTypeDef:
+        """
+        Associates a repository with another repository of a different type in the same
+        public registry, so that the Amazon ECR Public Gallery shows them side by side.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/associate_repositories.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#associate_repositories)
+        """
+
     def batch_check_layer_availability(
         self, **kwargs: Unpack[BatchCheckLayerAvailabilityRequestTypeDef]
     ) -> BatchCheckLayerAvailabilityResponseTypeDef:
@@ -179,6 +243,17 @@ class ECRPublicClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#complete_layer_upload)
         """
 
+    def create_premium_repository(
+        self, **kwargs: Unpack[CreatePremiumRepositoryRequestTypeDef]
+    ) -> CreatePremiumRepositoryResponseTypeDef:
+        """
+        Creates a premium repository in a public registry for paid content that's sold
+        through Amazon Web Services Marketplace.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/create_premium_repository.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#create_premium_repository)
+        """
+
     def create_repository(
         self, **kwargs: Unpack[CreateRepositoryRequestTypeDef]
     ) -> CreateRepositoryResponseTypeDef:
@@ -187,6 +262,27 @@ class ECRPublicClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/create_repository.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#create_repository)
+        """
+
+    def delete_premium_repository(
+        self, **kwargs: Unpack[DeletePremiumRepositoryRequestTypeDef]
+    ) -> DeletePremiumRepositoryResponseTypeDef:
+        """
+        Deletes a premium repository in a public registry.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/delete_premium_repository.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#delete_premium_repository)
+        """
+
+    def delete_premium_repository_policy(
+        self, **kwargs: Unpack[DeletePremiumRepositoryPolicyRequestTypeDef]
+    ) -> DeletePremiumRepositoryPolicyResponseTypeDef:
+        """
+        Deletes the repository policy that's associated with the specified premium
+        repository.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/delete_premium_repository_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#delete_premium_repository_policy)
         """
 
     def delete_repository(
@@ -207,6 +303,50 @@ class ECRPublicClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/delete_repository_policy.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#delete_repository_policy)
+        """
+
+    def describe_entitled_image_tags(
+        self, **kwargs: Unpack[DescribeEntitledImageTagsRequestTypeDef]
+    ) -> DescribeEntitledImageTagsResponseTypeDef:
+        """
+        Returns the image tag details for a premium repository that you're entitled to
+        through an Amazon Web Services Marketplace purchase.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/describe_entitled_image_tags.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#describe_entitled_image_tags)
+        """
+
+    def describe_entitled_images(
+        self, **kwargs: Unpack[DescribeEntitledImagesRequestTypeDef]
+    ) -> DescribeEntitledImagesResponseTypeDef:
+        """
+        Returns metadata about the images in a premium repository that you're entitled
+        to through an Amazon Web Services Marketplace purchase.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/describe_entitled_images.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#describe_entitled_images)
+        """
+
+    def describe_entitled_repositories(
+        self, **kwargs: Unpack[DescribeEntitledRepositoriesRequestTypeDef]
+    ) -> DescribeEntitledRepositoriesResponseTypeDef:
+        """
+        Returns the premium repositories that you're entitled to through your active
+        Amazon Web Services Marketplace purchases.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/describe_entitled_repositories.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#describe_entitled_repositories)
+        """
+
+    def describe_image_scan_findings(
+        self, **kwargs: Unpack[DescribeImageScanFindingsRequestTypeDef]
+    ) -> DescribeImageScanFindingsResponseTypeDef:
+        """
+        Returns the scan status and vulnerability findings for an image in a premium
+        repository.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/describe_image_scan_findings.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#describe_image_scan_findings)
         """
 
     def describe_image_tags(
@@ -230,6 +370,17 @@ class ECRPublicClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#describe_images)
         """
 
+    def describe_premium_repositories(
+        self, **kwargs: Unpack[DescribePremiumRepositoriesRequestTypeDef]
+    ) -> DescribePremiumRepositoriesResponseTypeDef:
+        """
+        Describes the premium repositories in a public registry, including their Amazon
+        Web Services Marketplace products, associated repositories, and state.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/describe_premium_repositories.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#describe_premium_repositories)
+        """
+
     def describe_registries(
         self, **kwargs: Unpack[DescribeRegistriesRequestTypeDef]
     ) -> DescribeRegistriesResponseTypeDef:
@@ -250,12 +401,53 @@ class ECRPublicClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#describe_repositories)
         """
 
+    def disassociate_repositories(
+        self, **kwargs: Unpack[DisassociateRepositoriesRequestTypeDef]
+    ) -> DisassociateRepositoriesResponseTypeDef:
+        """
+        Removes the association between two repositories in a public registry.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/disassociate_repositories.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#disassociate_repositories)
+        """
+
     def get_authorization_token(self) -> GetAuthorizationTokenResponseTypeDef:
         """
         Retrieves an authorization token.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_authorization_token.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_authorization_token)
+        """
+
+    def get_download_url_for_publisher_report(
+        self, **kwargs: Unpack[GetDownloadUrlForPublisherReportRequestTypeDef]
+    ) -> GetDownloadUrlForPublisherReportResponseTypeDef:
+        """
+        Returns a URL that you can use to download a publisher report as a compressed
+        CSV file.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_download_url_for_publisher_report.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_download_url_for_publisher_report)
+        """
+
+    def get_premium_repository_catalog_data(
+        self, **kwargs: Unpack[GetPremiumRepositoryCatalogDataRequestTypeDef]
+    ) -> GetPremiumRepositoryCatalogDataResponseTypeDef:
+        """
+        Retrieves the catalog data that's associated with a premium repository.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_premium_repository_catalog_data.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_premium_repository_catalog_data)
+        """
+
+    def get_premium_repository_policy(
+        self, **kwargs: Unpack[GetPremiumRepositoryPolicyRequestTypeDef]
+    ) -> GetPremiumRepositoryPolicyResponseTypeDef:
+        """
+        Retrieves the repository policy for the specified premium repository.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_premium_repository_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_premium_repository_policy)
         """
 
     def get_registry_catalog_data(self) -> GetRegistryCatalogDataResponseTypeDef:
@@ -296,6 +488,17 @@ class ECRPublicClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#initiate_layer_upload)
         """
 
+    def list_publisher_reports(
+        self, **kwargs: Unpack[ListPublisherReportsRequestTypeDef]
+    ) -> ListPublisherReportsResponseTypeDef:
+        """
+        Lists the publisher reports for your public registry that were created in the
+        last 365 days.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/list_publisher_reports.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#list_publisher_reports)
+        """
+
     def list_tags_for_resource(
         self, **kwargs: Unpack[ListTagsForResourceRequestTypeDef]
     ) -> ListTagsForResourceResponseTypeDef:
@@ -313,6 +516,27 @@ class ECRPublicClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/put_image.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#put_image)
+        """
+
+    def put_premium_repository_catalog_data(
+        self, **kwargs: Unpack[PutPremiumRepositoryCatalogDataRequestTypeDef]
+    ) -> PutPremiumRepositoryCatalogDataResponseTypeDef:
+        """
+        Updates the catalog data for a premium repository.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/put_premium_repository_catalog_data.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#put_premium_repository_catalog_data)
+        """
+
+    def put_premium_repository_products(
+        self, **kwargs: Unpack[PutPremiumRepositoryProductsRequestTypeDef]
+    ) -> PutPremiumRepositoryProductsResponseTypeDef:
+        """
+        Replaces the list of Amazon Web Services Marketplace products for a premium
+        repository.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/put_premium_repository_products.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#put_premium_repository_products)
         """
 
     def put_registry_catalog_data(
@@ -335,6 +559,28 @@ class ECRPublicClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#put_repository_catalog_data)
         """
 
+    def set_image_status(
+        self, **kwargs: Unpack[SetImageStatusRequestTypeDef]
+    ) -> SetImageStatusResponseTypeDef:
+        """
+        Sets the status of an image in a premium repository to <code>ACTIVE</code> or
+        <code>DEPRECATED</code>.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/set_image_status.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#set_image_status)
+        """
+
+    def set_premium_repository_policy(
+        self, **kwargs: Unpack[SetPremiumRepositoryPolicyRequestTypeDef]
+    ) -> SetPremiumRepositoryPolicyResponseTypeDef:
+        """
+        Applies a repository policy to the specified premium repository to control
+        access permissions.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/set_premium_repository_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#set_premium_repository_policy)
+        """
+
     def set_repository_policy(
         self, **kwargs: Unpack[SetRepositoryPolicyRequestTypeDef]
     ) -> SetRepositoryPolicyResponseTypeDef:
@@ -344,6 +590,16 @@ class ECRPublicClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/set_repository_policy.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#set_repository_policy)
+        """
+
+    def set_repository_state(
+        self, **kwargs: Unpack[SetRepositoryStateRequestTypeDef]
+    ) -> SetRepositoryStateResponseTypeDef:
+        """
+        Sets the state of a premium repository.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/set_repository_state.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#set_repository_state)
         """
 
     def tag_resource(self, **kwargs: Unpack[TagResourceRequestTypeDef]) -> dict[str, Any]:
@@ -375,6 +631,50 @@ class ECRPublicClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_entitled_image_tags"]
+    ) -> DescribeEntitledImageTagsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_entitled_images"]
+    ) -> DescribeEntitledImagesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_entitled_repositories"]
+    ) -> DescribeEntitledRepositoriesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_image_scan_findings"]
+    ) -> DescribeImageScanFindingsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_image_tags"]
     ) -> DescribeImageTagsPaginator:
         """
@@ -388,6 +688,17 @@ class ECRPublicClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_images"]
     ) -> DescribeImagesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_premium_repositories"]
+    ) -> DescribePremiumRepositoriesPaginator:
         """
         Create a paginator for an operation.
 
@@ -415,4 +726,25 @@ class ECRPublicClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_paginator.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_publisher_reports"]
+    ) -> ListPublisherReportsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_paginator)
+        """
+
+    def get_waiter(  # type: ignore[override]
+        self, waiter_name: Literal["image_scan_complete"]
+    ) -> ImageScanCompleteWaiter:
+        """
+        Returns an object that can wait for some condition.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr-public/client/get_waiter.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ecr_public/client/#get_waiter)
         """

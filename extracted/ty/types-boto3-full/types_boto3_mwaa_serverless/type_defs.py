@@ -23,6 +23,8 @@ from typing import Any, Union
 
 from .literals import (
     EncryptionTypeType,
+    IdentityContextStatusValueType,
+    OnBehalfOfIdentityType,
     RunTypeType,
     TaskInstanceStatusType,
     WorkflowRunStatusType,
@@ -54,6 +56,7 @@ __all__ = (
     "GetWorkflowResponseTypeDef",
     "GetWorkflowRunRequestTypeDef",
     "GetWorkflowRunResponseTypeDef",
+    "IdentityContextStatusTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "ListTaskInstancesRequestPaginateTypeDef",
@@ -72,6 +75,7 @@ __all__ = (
     "NetworkConfigurationOutputTypeDef",
     "NetworkConfigurationTypeDef",
     "NetworkConfigurationUnionTypeDef",
+    "OnBehalfOfDetailsTypeDef",
     "PaginatorConfigTypeDef",
     "ResponseMetadataTypeDef",
     "RunDetailSummaryTypeDef",
@@ -155,9 +159,19 @@ class GetWorkflowRequestTypeDef(TypedDict):
     WorkflowVersion: NotRequired[str]
 
 
+class IdentityContextStatusTypeDef(TypedDict):
+    Status: NotRequired[IdentityContextStatusValueType]
+    Reason: NotRequired[str]
+    ExpiresAt: NotRequired[datetime]
+
+
 class NetworkConfigurationOutputTypeDef(TypedDict):
     SecurityGroupIds: NotRequired[list[str]]
     SubnetIds: NotRequired[list[str]]
+
+
+class OnBehalfOfDetailsTypeDef(TypedDict):
+    Subject: NotRequired[str]
 
 
 class ScheduleConfigurationTypeDef(TypedDict):
@@ -371,6 +385,7 @@ class GetWorkflowRunResponseTypeDef(TypedDict):
     RunType: RunTypeType
     OverrideParameters: dict[str, dict[str, Any]]
     RunDetail: WorkflowRunDetailTypeDef
+    OnBehalfOf: OnBehalfOfDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -440,6 +455,8 @@ class GetWorkflowResponseTypeDef(TypedDict):
     Environment: EnvironmentOutputTypeDef
     TriggerMode: str
     WorkflowDefinition: str
+    OnBehalfOf: OnBehalfOfDetailsTypeDef
+    IdentityContextStatus: IdentityContextStatusTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -463,6 +480,7 @@ class CreateWorkflowRequestTypeDef(TypedDict):
     Environment: NotRequired[EnvironmentUnionTypeDef]
     Tags: NotRequired[Mapping[str, str]]
     TriggerMode: NotRequired[str]
+    OnBehalfOf: NotRequired[OnBehalfOfIdentityType]
 
 
 class UpdateWorkflowRequestTypeDef(TypedDict):
@@ -476,6 +494,7 @@ class UpdateWorkflowRequestTypeDef(TypedDict):
     NetworkConfiguration: NotRequired[NetworkConfigurationUnionTypeDef]
     Environment: NotRequired[EnvironmentUnionTypeDef]
     TriggerMode: NotRequired[str]
+    OnBehalfOf: NotRequired[OnBehalfOfIdentityType]
 
 
 class ListWorkflowRunsResponseTypeDef(TypedDict):

@@ -3,9 +3,11 @@ from wfdb.io.annotation import (
     Annotation,
     mrgann,
     rdann,
+    read_annotations,
     show_ann_classes,
     show_ann_labels,
     wrann,
+    write_annotations,
 )
 from wfdb.io.datasource import (
     DataSource,
@@ -23,10 +25,12 @@ from wfdb.io.download import (
 )
 from wfdb.io.headers import (
     MultiSegmentHeader,
+    MultiSegmentHeaderBundle,
     SegmentReference,
     SignalHeader,
     SingleSegmentHeader,
 )
+from wfdb.io.metadata import LogicalSignalMetadata, RecordMetadata
 from wfdb.io.record import (
     SIGNAL_CLASSES,
     MultiRecord,
@@ -38,9 +42,14 @@ from wfdb.io.record import (
     rdrecord,
     rdsamp,
     read_header,
+    read_multi_segment_headers,
+    read_record,
+    read_signal_values,
     sampfreq,
     signame,
     wfdbdesc,
     wfdbtime,
+    write_record,
     wrsamp,
 )
+from wfdb.io.signal_values import ExpandedSignals, SignalRead, UniformSignals

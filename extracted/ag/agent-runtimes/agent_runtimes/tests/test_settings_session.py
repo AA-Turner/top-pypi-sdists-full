@@ -55,7 +55,7 @@ def fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sessions, "_TRIED", set())
     monkeypatch.setattr(sessions, "_SIGNED_OUT", set())
     monkeypatch.setattr(sessions, "_HELD", {})
-    monkeypatch.delenv("AGENT_RUNTIMES_VISITORS", raising=False)
+    monkeypatch.delenv("AGENT_RUNTIMES_ANONYMOUS_SHARED", raising=False)
     monkeypatch.delenv(sessions.LINKEDIN.settings_secret, raising=False)
 
 
@@ -272,7 +272,7 @@ def test_a_value_that_is_no_cookie_is_refused_without_asking() -> None:
 @pytest.fixture
 def alpine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv(
-        "AGENT_RUNTIMES_JUPYTER_SANDBOX", "http://127.0.0.1:2300/jupyter?token=t"
+        "AGENT_RUNTIMES_JUPYTER_SANDBOX", "http://127.0.0.1:2300/jupyter"
     )
     monkeypatch.setenv("USER_DATA_DIR", str(tmp_path / "local" / "profile"))
     monkeypatch.setattr(sessions, "on_musl", lambda: True)
@@ -376,12 +376,14 @@ def test_sign_out_forgets_the_runtimes_copy_alone(
     assert sessions.settings_cookie(sessions.LINKEDIN) == ""
 
 
-def test_a_visitors_runtime_is_never_given_it(
+def test_an_anonymous_shared_runtime_is_never_given_it(
     alpine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls, _, _ = alpine
     monkeypatch.setenv("LINKEDIN_LI_AT", FAKE)
-    monkeypatch.setattr("agent_runtimes.apps.visitors.visitors_runtime", lambda: True)
+    monkeypatch.setattr(
+        "agent_runtimes.apps.anonymous_shared.anonymous_shared_runtime", lambda: True
+    )
     assert asyncio.run(sessions.seed(sessions.LINKEDIN)) == ""
     assert calls == []
 

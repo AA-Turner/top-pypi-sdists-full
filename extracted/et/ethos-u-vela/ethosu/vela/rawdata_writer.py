@@ -133,6 +133,8 @@ def write_rawdata_output(nng, arch, filename):
                 variable_elem_size=[],
                 variable_region=[],
                 variable_offset=[],
+                variable_data=[],
+                variable_data_size=[],
             )
 
 
@@ -162,6 +164,12 @@ def write_rawdata_output_from_model(filename, model):
         variable_elem_size=[t.element_size for t in model.variables],
         variable_region=[t.region for t in model.variables],
         variable_offset=[t.address for t in model.variables],
+        # Initial data of each variable, to be copied to variable_offset[i] in variable_region[i]. Entries are empty for
+        # variables without initial data and must be skipped, not zero-filled, as variables can share an address.
+        # np.savez stores bytes as fixed-width strings, which drop trailing zero bytes when read back, so pad each
+        # entry to variable_data_size[i] bytes on load.
+        variable_data=[bytes(t.data) for t in model.variables],
+        variable_data_size=[len(bytes(t.data)) for t in model.variables],
         input_quantization=[_quantization_entry_from_tensor(t) for t in model.inputs],
         output_quantization=[_quantization_entry_from_tensor(t) for t in model.outputs],
         variable_quantization=[_quantization_entry_from_tensor(t) for t in model.variables],

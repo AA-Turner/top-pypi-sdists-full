@@ -17,7 +17,7 @@ dependencies = [
   "pipreqs-fivetran==1.1.3",
   "prompt-toolkit==3.0.53",
   "pathspec==1.1.1",
-  "cryptography==49.0.0",
+  "cryptography==50.0.2",
   "pytz==2026.5",
   "tqdm==4.70.0",
   "fivetran-connector-sdk-core>=0.2,<1",  # runs the connector locally; the latest of this major version (a new major version breaks this package). While it is 0.x, every release must stay compatible with this package

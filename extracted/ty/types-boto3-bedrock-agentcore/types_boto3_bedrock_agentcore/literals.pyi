@@ -26,6 +26,7 @@ __all__ = (
     "ABTestStatusType",
     "AgentInsightArchiveStatusType",
     "AgentInsightCustomerMetadataStatusType",
+    "AmountModeType",
     "AutomationStreamStatusType",
     "BatchEvaluationStatusType",
     "BedrockAgentCoreServiceName",
@@ -33,7 +34,10 @@ __all__ = (
     "BrowserActionStatusType",
     "BrowserEnterprisePolicyTypeType",
     "BrowserSessionStatusType",
+    "BuyerApprovalStatusType",
     "CapacityProviderSessionStatusType",
+    "CaptureStatusType",
+    "CaptureStrategyType",
     "CloudWatchLogsFilterOperatorType",
     "CodeInterpreterSessionStatusType",
     "CommandExecutionStatusType",
@@ -82,9 +86,12 @@ __all__ = (
     "Oauth2FlowTypeType",
     "OperatorTypeType",
     "PaginatorName",
+    "PayPalEnvironmentTypeType",
     "PaymentHttpMethodTypeType",
     "PaymentInstrumentStatusType",
     "PaymentInstrumentTypeType",
+    "PaymentIntentCurrencyType",
+    "PaymentIntentStatusType",
     "PaymentSessionStatusType",
     "PaymentStatusType",
     "PaymentTypeType",
@@ -124,6 +131,7 @@ AgentInsightArchiveStatusType = Literal["ACTIVE", "ARCHIVED"]
 AgentInsightCustomerMetadataStatusType = Literal[
     "AVAILABLE", "CUSTOMER_KEY_UNAVAILABLE", "UNAVAILABLE"
 ]
+AmountModeType = Literal["EXACT", "UPTO"]
 AutomationStreamStatusType = Literal["DISABLED", "ENABLED"]
 BatchEvaluationStatusType = Literal[
     "COMPLETED",
@@ -139,9 +147,18 @@ BlockchainChainIdType = Literal["BASE", "BASE_SEPOLIA", "ETHEREUM", "SOLANA", "S
 BrowserActionStatusType = Literal["FAILED", "SUCCESS"]
 BrowserEnterprisePolicyTypeType = Literal["MANAGED", "RECOMMENDED"]
 BrowserSessionStatusType = Literal["READY", "TERMINATED"]
+BuyerApprovalStatusType = Literal[
+    "BUYER_APPROVAL_CONFIRMED",
+    "BUYER_APPROVAL_EXPIRED",
+    "BUYER_APPROVAL_IN_PROGRESS",
+    "BUYER_APPROVAL_REJECTED",
+    "BUYER_APPROVAL_REQUIRED",
+]
 CapacityProviderSessionStatusType = Literal[
     "Active", "Deleted", "Deleting", "Deprovisioning", "Provisioning", "Stopped"
 ]
+CaptureStatusType = Literal["CAPTURED", "CAPTURE_PENDING", "FAILED"]
+CaptureStrategyType = Literal["FUTURE", "INSTANT", "SETUP"]
 CloudWatchLogsFilterOperatorType = Literal[
     "Contains",
     "Equals",
@@ -279,9 +296,25 @@ MouseButtonType = Literal["LEFT", "MIDDLE", "RIGHT"]
 OAuthGrantTypeType = Literal["AUTHORIZATION_CODE", "CLIENT_CREDENTIALS", "TOKEN_EXCHANGE"]
 Oauth2FlowTypeType = Literal["M2M", "ON_BEHALF_OF_TOKEN_EXCHANGE", "USER_FEDERATION"]
 OperatorTypeType = Literal["EQUALS_TO", "EXISTS", "NOT_EXISTS"]
+PayPalEnvironmentTypeType = Literal["LIVE", "SANDBOX"]
 PaymentHttpMethodTypeType = Literal["DELETE", "GET", "PATCH", "POST", "PUT"]
 PaymentInstrumentStatusType = Literal["ACTIVE", "BLOCKED", "DELETED", "FAILED", "INITIATED"]
 PaymentInstrumentTypeType = Literal["EMBEDDED_CRYPTO_WALLET"]
+PaymentIntentCurrencyType = Literal["EUR", "USD"]
+PaymentIntentStatusType = Literal[
+    "AUTHORIZED",
+    "CANCELLED",
+    "CAPTURED",
+    "CREATED",
+    "FAILED",
+    "INITIATED",
+    "PARTIALLY_CAPTURED",
+    "PAYMENT_DECLINED",
+    "REAUTH_REQUIRED",
+    "SAVED",
+    "SAVE_FAILED",
+    "SAVE_PENDING",
+]
 PaymentSessionStatusType = Literal["ACTIVE", "DELETED", "EXPIRED"]
 PaymentStatusType = Literal["PROOF_GENERATED"]
 PaymentTypeType = Literal["AWS_BILLING_X402", "CRYPTO_X402", "MPP"]
@@ -443,6 +476,7 @@ ServiceName = Literal[
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -452,6 +486,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -464,6 +499,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -496,6 +532,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -539,6 +576,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -576,6 +615,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",

@@ -23,6 +23,8 @@ COMPRESSED_FMTS = ["508", "516", "524"]
 OFFSET_FMTS = ["80", "160"]
 # All WFDB dat formats - https://www.physionet.org/physiotools/wag/signal-5.htm
 DAT_FMTS = ALIGNED_FMTS + UNALIGNED_FMTS + COMPRESSED_FMTS
+# Formats that wr_dat_file can encode.
+WRITABLE_FMTS = ("80", "212", "16", "24", "32", "508", "516", "524")
 
 # Bytes required to hold each sample (including wasted space) for each
 # WFDB dat formats
@@ -452,6 +454,7 @@ class SignalMixin:
                     # Choose appropriate fmts based on estimated signal resolutions.
                     res = est_res(self.e_p_signal)
                     self.fmt = _wfdb_fmt(res, single_fmt)
+                    self.adc_gain, self.baseline = self.calc_adc_params()
                 # If there is a fmt set
                 else:
                     self.check_field("fmt", "all")
@@ -942,7 +945,7 @@ class SignalMixin:
                     # Do not allow changing integer dtype to lower value due to
                     # over/underflow
                     if not np.can_cast(current_dtype, return_dtype, "safe"):
-                        raise Exception(
+                        raise ValueError(
                             "Cannot convert digital samples to lower dtype. Risk of overflow/underflow."
                         )
                     self.d_signal = self.d_signal.astype(return_dtype, copy=False)
@@ -953,7 +956,7 @@ class SignalMixin:
                         # Do not allow changing integer dtype to lower value due to
                         # over/underflow
                         if not np.can_cast(current_dtype, return_dtype, "safe"):
-                            raise Exception(
+                            raise ValueError(
                                 "Cannot convert digital samples to lower dtype. Risk of overflow/underflow."
                             )
                         self.e_d_signal[ch] = self.e_d_signal[ch].astype(
@@ -2202,7 +2205,7 @@ def _digi_nan(fmt):
 def est_res(signals):
     """Estimate the resolution of each signal in a multi-channel signal in bits.
 
-    Maximum of 32 bits.
+    Ignore missing samples when estimating the resolution, up to 32 bits.
 
     Parameters
     ----------
@@ -2239,6 +2242,15 @@ def est_res(signals):
                 sorted_sig = np.sort(np.unique(signals))
             else:
                 sorted_sig = np.sort(np.unique(signals[:, ch]))
+
+        if np.isinf(sorted_sig).any():
+            raise ValueError("Signal contains inf. Cannot perform adc.")
+        # Missing physical samples have a dedicated digital marker and must
+        # not affect the estimated resolution.
+        sorted_sig = sorted_sig[~np.isnan(sorted_sig)]
+        if len(sorted_sig) < 2:
+            res.append(0)
+            continue
 
         min_inc = min(np.diff(sorted_sig))
 
@@ -2531,7 +2543,7 @@ def wr_dat_file(
     else:
         raise ValueError(
             "This library currently only supports writing the "
-            "following formats: 80, 16, 24, 32, 508, 516, 524"
+            "following formats: " + ", ".join(WRITABLE_FMTS)
         )
 
     # Byte offset in the file

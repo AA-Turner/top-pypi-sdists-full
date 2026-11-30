@@ -104,6 +104,19 @@ def _adapter_module(model):
     return importlib.import_module(path) if path is not None else None
 
 
+def _deployment_observe(model):
+    """``(rig, runner) -> observe`` for a base whose deployments name their own cameras on this
+    rig (DeployBase.session.robot_observe, or FLUX 3 Action's yam_camera_keys), else None."""
+    base = deploy_bases.of_model(model)
+    path = base.session.robot_observe.get(YAM.name) if base is not None else None
+    if path is not None:
+        module, _, name = path.partition(":")
+        return getattr(importlib.import_module(module), name)
+    if model == FLUX3_BASE_MODEL:
+        return deployment_observe
+    return None
+
+
 def _end_effector_execution_contract(model, adapter):
     binding = _end_effector_binding(model)
     adapter.require_policy(
@@ -227,6 +240,8 @@ class YamTaskRunner(AttendedTaskRunner):
                 rig.observe(ctx), observation_factory=observation_factory,
             ))
             contract = _end_effector_execution_contract(model, end_effector_adapter)
+        elif observe is None and (obs_hook := _deployment_observe(model)) is not None:
+            observe = obs_hook(rig, lambda: self)
         super().__init__(
             rig, embodiment=YAM, model=model, connect=connect, observe=observe,
             end_effector_adapter=end_effector_adapter, execution_contract=contract, **options,
@@ -365,15 +380,13 @@ def run_yam(
         check_can(config, print_fn=print_fn, discover_can=discover_can)
 
     def make_runner(rig, lifecycle):
-        # A FLUX deployment names its own cameras: it takes the rig's frames under its keys
-        # (π0.5, ABC-VLA and InternW0-Δ deployments of YAM read the YAM observation itself).
-        names_cameras = model == FLUX3_BASE_MODEL
+        # A deployment that names its own cameras (FLUX, Praxis-1) takes the rig's frames under
+        # its keys via DeployBase.session.robot_observe (wired inside YamTaskRunner.__init__).
         runner = YamTaskRunner(
             rig,
             lifecycle=lifecycle,
             # While compute starts, arms an earlier run left holding are named, with how long.
             while_compute_starts=partial(watch_resident_holds, config.arms),
-            **({"observe": deployment_observe(rig, lambda: runner)} if names_cameras else {}),
             # The preview and the task loop share this connection.
             connect=partial(connect, steady_send=steady_send)
             if steady_send is not None else connect,

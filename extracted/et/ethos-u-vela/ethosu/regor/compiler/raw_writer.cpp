@@ -39,6 +39,7 @@ static constexpr int SCRATCH_REGION = 1;
 static constexpr int SCRATCH_FAST_REGION = 2;
 static constexpr int INPUT_REGION = 3;
 static constexpr int OUTPUT_REGION = 4;
+static constexpr int PERSISTENT_REGION = 5;
 
 std::vector<std::pair<std::unique_ptr<const uint8_t[]>, size_t>> RawWriter::Serialise(
     const std::vector<std::unique_ptr<Graph>> &graphs, const std::vector<TensorAddressMap> &tensor_address_maps)
@@ -340,7 +341,14 @@ void RawWriter::SerialiseVariableTensor(const Tensor *tensor, const MemUsageAddr
 
     const auto quantPayload = SerialiseQuantization(tensor);
     const bool hasQuantization = !quantPayload.empty();
-    const size_t serialisedTensorSize = sizeof(regor_raw_tensor_header_t) + quantPayload.size();
+    const size_t dataSize = DataTypeStorageSizeBytes(tensor->Type(), tensor->StorageShape().Elements());
+    const bool hasData = tensor->HasInitialData();
+    if ( hasData && size_t(tensor->Buffer()->Size()) < dataSize )
+    {
+        throw std::invalid_argument(fmt::format("Variable tensor '{}' has {} bytes of initial data but occupies {} bytes",
+            tensor->Name(), tensor->Buffer()->Size(), dataSize));
+    }
+    const size_t serialisedTensorSize = sizeof(regor_raw_tensor_header_t) + quantPayload.size() + (hasData ? dataSize : 0);
     auto serialisedTensor = std::make_unique<uint8_t[]>(serialisedTensorSize);
 
     // Initialise variable tensor header
@@ -350,11 +358,15 @@ void RawWriter::SerialiseVariableTensor(const Tensor *tensor, const MemUsageAddr
     {
         header.flags |= REGOR_RAW_TENSOR_FLAG_HAS_QUANTIZATION;
     }
-    header.tensor.variable.region = SCRATCH_REGION;
+    if ( hasData )
+    {
+        header.flags |= REGOR_RAW_TENSOR_FLAG_HAS_DATA;
+    }
+    header.tensor.variable.region = address.usage.Any(MemUsage::Persistent) ? PERSISTENT_REGION : SCRATCH_REGION;
     header.tensor.variable.element_size = DataTypeStorageSizeBytes(tensor->Type(), 1);
     auto shape = Shape::PadAxes(tensor->StorageShape(), 6, 1).ToList<uint32_t>();
     std::copy_n(shape.begin(), 6, header.tensor.variable.shape);
-    header.tensor.variable.size = DataTypeStorageSizeBytes(tensor->Type(), tensor->StorageShape().Elements());
+    header.tensor.variable.size = dataSize;
     header.tensor.variable.address = address.address;
 
     // Copy header
@@ -363,6 +375,13 @@ void RawWriter::SerialiseVariableTensor(const Tensor *tensor, const MemUsageAddr
     if ( hasQuantization )
     {
         std::copy_n(quantPayload.data(), quantPayload.size(), serialisedTensor.get() + sizeof(regor_raw_tensor_header_t));
+    }
+
+    // Copy initial data to right after the quantization payload
+    if ( hasData )
+    {
+        std::copy_n(tensor->Buffer()->Data<uint8_t>(), dataSize,
+            serialisedTensor.get() + sizeof(regor_raw_tensor_header_t) + quantPayload.size());
     }
 
     _raw.emplace_back(std::move(serialisedTensor), serialisedTensorSize);

@@ -61,15 +61,21 @@ class SuiteState:
         result = await self.session.run(
             selection=Selection(dataset=self.dataset, row_ids=[row_id]), attempt=attempt
         )
-        row = result.rows[0]
-        assert row.status == "done", f"{row.id}: {row.error or row.status}"
-        assert len(row.verdicts) == len(self.suite.evaluators), (
-            "Missing evaluator verdicts"
-        )
-        failures = [v for v in row.verdicts if v.state not in ("passed", "measurement")]
-        assert not failures, "\n".join(
-            f"{v.evaluator}: {v.state} {v.verdict}" for v in failures
-        )
+        # A row planned several times comes back with every run; the test passes only if all do.
+        problems = []
+        for row in result.rows:
+            if row.status != "done":
+                problems.append(f"{row.id}: {row.error or row.status}")
+            elif len(row.verdicts) != len(self.suite.evaluators):
+                problems.append(f"{row.id}: Missing evaluator verdicts")
+            problems.extend(
+                f"{row.id} {v.evaluator}: {v.state} {v.verdict}"
+                if len(result.rows) > 1
+                else f"{v.evaluator}: {v.state} {v.verdict}"
+                for v in row.verdicts
+                if v.state not in ("passed", "measurement")
+            )
+        assert not problems, "\n".join(problems)
 
     async def run_batch(self) -> None:
         self.started = True

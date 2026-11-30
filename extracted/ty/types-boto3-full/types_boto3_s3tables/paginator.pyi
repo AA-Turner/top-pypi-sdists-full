@@ -13,6 +13,7 @@ Usage::
     from types_boto3_s3tables.client import S3TablesClient
     from types_boto3_s3tables.paginator import (
         ListNamespacesPaginator,
+        ListStorageLensConfigurationsPaginator,
         ListTableBucketsPaginator,
         ListTableMigrationsPaginator,
         ListTablesPaginator,
@@ -22,6 +23,7 @@ Usage::
     client: S3TablesClient = session.client("s3tables")
 
     list_namespaces_paginator: ListNamespacesPaginator = client.get_paginator("list_namespaces")
+    list_storage_lens_configurations_paginator: ListStorageLensConfigurationsPaginator = client.get_paginator("list_storage_lens_configurations")
     list_table_buckets_paginator: ListTableBucketsPaginator = client.get_paginator("list_table_buckets")
     list_table_migrations_paginator: ListTableMigrationsPaginator = client.get_paginator("list_table_migrations")
     list_tables_paginator: ListTablesPaginator = client.get_paginator("list_tables")
@@ -38,6 +40,8 @@ from botocore.paginate import PageIterator, Paginator
 from .type_defs import (
     ListNamespacesRequestPaginateTypeDef,
     ListNamespacesResponseTypeDef,
+    ListStorageLensConfigurationsRequestPaginateTypeDef,
+    ListStorageLensConfigurationsResponseTypeDef,
     ListTableBucketsRequestPaginateTypeDef,
     ListTableBucketsResponseTypeDef,
     ListTableMigrationsRequestPaginateTypeDef,
@@ -53,6 +57,7 @@ else:
 
 __all__ = (
     "ListNamespacesPaginator",
+    "ListStorageLensConfigurationsPaginator",
     "ListTableBucketsPaginator",
     "ListTableMigrationsPaginator",
     "ListTablesPaginator",
@@ -74,6 +79,26 @@ class ListNamespacesPaginator(_ListNamespacesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/paginator/ListNamespaces.html#S3Tables.Paginator.ListNamespaces.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_s3tables/paginators/#listnamespacespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListStorageLensConfigurationsPaginatorBase = Paginator[
+        ListStorageLensConfigurationsResponseTypeDef
+    ]
+else:
+    _ListStorageLensConfigurationsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListStorageLensConfigurationsPaginator(_ListStorageLensConfigurationsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/paginator/ListStorageLensConfigurations.html#S3Tables.Paginator.ListStorageLensConfigurations)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_s3tables/paginators/#liststoragelensconfigurationspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListStorageLensConfigurationsRequestPaginateTypeDef]
+    ) -> PageIterator[ListStorageLensConfigurationsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/paginator/ListStorageLensConfigurations.html#S3Tables.Paginator.ListStorageLensConfigurations.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_s3tables/paginators/#liststoragelensconfigurationspaginator)
         """
 
 if TYPE_CHECKING:

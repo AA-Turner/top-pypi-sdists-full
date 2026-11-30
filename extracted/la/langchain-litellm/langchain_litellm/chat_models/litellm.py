@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import functools
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -80,8 +81,9 @@ from langchain_core.runnables import Runnable, RunnablePassthrough
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langchain_core.utils.pydantic import TypeBaseModel, is_basemodel_subclass
+from litellm.llms.anthropic.common_utils import AnthropicModelInfo
 from litellm.types.utils import Delta
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import is_typeddict
 
 from langchain_litellm._version import __version__
@@ -90,6 +92,12 @@ logger = logging.getLogger(__name__)
 
 # Per-call kwargs that decide WHERE litellm sends the request.
 _DESTINATION_KEYS = ("model", "custom_llm_provider")
+# Settings that make litellm or its Router re-send a failed request elsewhere.
+_FALLBACK_SETTINGS = (
+    "fallbacks",
+    "context_window_fallbacks",
+    "content_policy_fallbacks",
+)
 
 # OpenAI's string tool_choice modes, which litellm maps per provider. Any other
 # string names a tool.
@@ -126,6 +134,33 @@ def _get_field(source: Any, name: str) -> Any:
     if isinstance(source, dict):
         return source.get(name)
     return getattr(source, name, None)
+
+
+def _last_messages_with_response_id(
+    messages: list[BaseMessage],
+) -> tuple[list[BaseMessage], str | None]:
+    """Return turns after the latest Responses API reply, retaining instructions."""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if isinstance(message, AIMessage):
+            response_id = message.response_metadata.get("id")
+            if isinstance(response_id, str) and response_id.startswith("resp_"):
+                instructions = [
+                    prior
+                    for prior in messages[:index]
+                    if (converted := _convert_message_to_dict(prior)).get("role")
+                    == "system"
+                    and isinstance(converted.get("content"), str)
+                ]
+                return [*instructions, *messages[index + 1 :]], response_id
+    return messages, None
+
+
+def _response_id_metadata(response: Any) -> dict[str, Any]:
+    """The reply's id as litellm returns it: the upstream ``resp_`` id from its
+    Responses API bridge, a ``chatcmpl-`` id from Chat Completions."""
+    response_id = _get_field(response, "id")
+    return {"id": response_id} if response_id is not None else {}
 
 
 # Hosts that serve Claude through litellm's Anthropic message format. An
@@ -178,6 +213,8 @@ _NON_ROUTING_PARAMS = (
     "guardrailConfig",
     "performanceConfig",
     "requestMetadata",
+    # The Bedrock model or inference profile to call, which never changes the host.
+    "model_id",
     # Load balancing between the deployments of one Router group.
     "rpm",
     "tpm",
@@ -356,6 +393,31 @@ def _issuing_endpoint(
         provider, name = name.split("/", 1)
     if not provider or not name.startswith("responses/"):
         return None
+    store = _response_store_key(
+        provider, api_base, api_key, organization, extra_headers
+    )
+    if store is None:
+        return None
+    _, servers, credentials = store
+    issuer = "\0".join(
+        [provider, name.removeprefix("responses/").lower(), *servers, *credentials]
+    )
+    return _issuer_digest(issuer)
+
+
+def _response_store_key(
+    provider: str,
+    api_base: str | None,
+    api_key: str | None,
+    organization: str | None,
+    extra_headers: Mapping[str, Any] | None,
+) -> tuple[str, tuple[str, ...], tuple[str, ...]] | None:
+    """Identify a Responses API store without including the model name.
+
+    The values are compared only in memory and must never be logged or included in
+    errors: the credentials tuple contains secrets. Keep its sources and order in
+    sync with ``_issuing_endpoint``.
+    """
     env = provider.upper()
     bases = [
         api_base,
@@ -363,9 +425,10 @@ def _issuing_endpoint(
         os.environ.get(f"{env}_BASE_URL"),
         os.environ.get(f"{env}_API_BASE"),
     ]
-    servers = [_server(base) for base in bases]
-    if any(server is None for server in servers):
+    resolved_servers = [_server(base) for base in bases]
+    if any(server is None for server in resolved_servers):
         return None
+    servers = tuple(server or "" for server in resolved_servers)
     credentials = [
         api_key,
         getattr(litellm, "api_key", None),
@@ -381,15 +444,11 @@ def _issuing_endpoint(
             if header.lower() in _ACCOUNT_HEADERS
         ),
     ]
-    issuer = "\0".join(
-        [
-            provider,
-            name.removeprefix("responses/").lower(),
-            *[server or "" for server in servers],
-            *[str(credential or "") for credential in credentials],
-        ]
+    return (
+        provider,
+        servers,
+        tuple(str(credential or "") for credential in credentials),
     )
-    return _issuer_digest(issuer)
 
 
 @functools.lru_cache(maxsize=64)
@@ -404,12 +463,16 @@ def _issuer_digest(issuer: str) -> str:
     ).hex()
 
 
-def _responses_api_gap(model: str, provider: str) -> str | None:
+def _responses_api_gap(
+    model: str, provider: str, model_info: Mapping[str, Any] | None = None
+) -> str | None:
     """Why litellm does not send ``model``, as ``get_llm_provider`` names it for
     ``provider``, to that provider's Responses API, or None when it does.
 
     Whether litellm bridges a name hangs on its model map, and a provider without a
     Responses API is answered over its chat API instead, so litellm is asked both.
+    ``model_info`` is a Router deployment's own. litellm 1.109 and later route that
+    deployment by the ``mode`` it sets; earlier ones write the mode into the model map.
     """
     # litellm 1.102 and later answer a name that asks for Chat Completions there, even
     # when told to route every OpenAI call to the Responses API.
@@ -420,11 +483,19 @@ def _responses_api_gap(model: str, provider: str) -> str | None:
     )
     if config is None:
         return f"litellm has no Responses API for provider {provider!r}"
-    bridge, _ = litellm.main.responses_api_bridge_check(
-        model=model, custom_llm_provider=provider
+    check = litellm.main.responses_api_bridge_check
+    # Only a litellm that routes a deployment by its own model_info takes it.
+    takes_model_info = "deployment_model_info" in inspect.signature(check).parameters
+    pinned: dict[str, Any] = (
+        {"deployment_model_info": model_info} if takes_model_info else {}
     )
+    bridge, sent = check(model=model, custom_llm_provider=provider, **pinned)
     if bridge.get("mode") != "responses":
         return "litellm sends it to Chat Completions"
+    # The bridge drops 'responses/' before litellm reads the name, so a routed
+    # OpenAI name can still ask for Chat Completions.
+    if provider == "openai" and sent.startswith("chat_completions/"):
+        return "its name asks for Chat Completions"
     return None
 
 
@@ -437,6 +508,46 @@ def _aliased(model: str | None) -> str | None:
     """The model litellm resolves ``model`` to through its alias map."""
     aliases = litellm.model_alias_map
     return aliases[model] if aliases and model in aliases else model
+
+
+def _is_claude(model: str | None) -> bool:
+    """Whether ``model`` names Claude once litellm's alias map has applied."""
+    return "claude" in (_aliased(model) or "").lower()
+
+
+def _resolve_deployment(
+    deployment: Mapping[str, Any],
+) -> tuple[dict[str, Any], str, str | None, list[str]]:
+    """A call's or deployment's params, model and provider as ``litellm.completion``
+    resolves them before it picks the route, and what replaced its model.
+
+    The named credential fills what is missing, the model alias applies, and the
+    ``azure`` flag or a ``deployment_id`` forces Azure.
+    """
+    resolved = dict(deployment)
+    litellm.utils.load_credentials_from_list(resolved)
+    model: str = resolved["model"]
+    provider = resolved.get("custom_llm_provider")
+    replaced = []
+    aliased = _aliased(model) or model
+    if aliased != model:
+        replaced.append(f"litellm.model_alias_map renames it {aliased!r}")
+        model = aliased
+    if resolved.get("azure") is True:
+        replaced.append("azure=True makes it an Azure deployment")
+        provider = "azure"
+    if resolved.get("deployment_id") is not None:
+        replaced.append(
+            f"its deployment_id {resolved['deployment_id']!r} replaces the model name"
+        )
+        model, provider = resolved["deployment_id"], "azure"
+    return resolved, model, provider, replaced
+
+
+def _sent_base(params: Mapping[str, Any]) -> str | None:
+    """The base litellm sends to: ``base_url`` replaces ``api_base``."""
+    base_url = params.get("base_url")
+    return base_url if base_url is not None else params.get("api_base")
 
 
 def _only_endpoint(params: Mapping[str, Any], endpoint: str | None) -> str | None:
@@ -930,12 +1041,14 @@ def _sends_manual_thinking(
     effort = params.get("reasoning_effort")
     if thinking is None and effort is None:
         return False
+    # litellm swaps an alias in before it resolves the provider.
+    model = _aliased(model) or model
     try:
         bare_model, provider, _, _ = litellm.get_llm_provider(
             model=model, custom_llm_provider=custom_llm_provider, api_base=api_base
         )
     except litellm.BadRequestError:
-        # An alias or routed name that litellm resolves only when the call is made.
+        # A routed name that litellm resolves only when the call is made.
         return False
     mapped = litellm.get_optional_params(
         model=bare_model,
@@ -946,6 +1059,57 @@ def _sends_manual_thinking(
         max_tokens=params.get("max_tokens"),
     ).get("thinking")
     return isinstance(mapped, dict) and mapped.get("type") == "enabled"
+
+
+def _refuses_forced_tools(model: str | None, custom_llm_provider: str | None) -> bool:
+    """Whether litellm's model map marks ``model`` as refusing a forced tool.
+
+    The map keys a model both with and without a provider prefix, so each form is
+    read by name. Never through ``litellm.get_llm_provider``, which prints a banner
+    for a name it cannot route and logs in to some providers.
+    """
+    name = _aliased(model)
+    if not name:
+        return False
+    prefix, _, bare = name.partition("/")
+    names = [name]
+    if custom_llm_provider:
+        names.append(f"{custom_llm_provider}/{name}")
+    if bare and prefix in litellm.provider_list:
+        names.append(bare)
+    return any(AnthropicModelInfo.forced_tool_use_unsupported(n) for n in names)
+
+
+def _force_named_built_in_tools(
+    tool_choice: dict[str, Any] | str | bool | None, tools: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, Any] | str | bool | None]:
+    """Return the tools and choice that force the bound built-in tools a choice names.
+
+    litellm refuses a choice such as ``{"type": "web_search"}``, so only the named tools
+    go, with ``"required"``. A choice names one by its type and, for an MCP server, its
+    label. A tool with a name is chosen by that name, so it never counts here, and any
+    other choice comes back as given, beside every tool.
+    """
+    named: dict[str, Any]
+    if isinstance(tool_choice, str):
+        # A tool's name outranks a built-in tool's type.
+        if any(tool.get("function", tool).get("name") == tool_choice for tool in tools):
+            return tools, tool_choice
+        named = {"type": tool_choice}
+    elif isinstance(tool_choice, dict) and "type" in tool_choice:
+        named = tool_choice
+    else:
+        return tools, tool_choice
+
+    chosen = [
+        tool
+        for tool in tools
+        if tool.get("type") != "function"
+        and "name" not in tool
+        and named.items()
+        <= {key: tool[key] for key in ("type", "server_label") if key in tool}.items()
+    ]
+    return (chosen, "required") if chosen else (tools, tool_choice)
 
 
 class ChatLiteLLMException(Exception):
@@ -1027,6 +1191,17 @@ def _convert_dict_to_message(_dict: Mapping[str, Any]) -> BaseMessage:
 
             # Populate standard tool_calls attribute
             for tc in _dict["tool_calls"]:
+                # A custom tool takes one freeform string, which LangChain hands a
+                # single-input tool as __arg1.
+                if (custom := _get_field(tc, "custom")) is not None:
+                    tool_calls.append(
+                        ToolCall(
+                            name=custom["name"],
+                            args={"__arg1": custom["input"]},
+                            id=tc["id"],
+                        )
+                    )
+                    continue
                 try:
                     # Handle both dict and object (Pydantic) access safely
                     tc_id = (
@@ -1182,6 +1357,23 @@ register_translator(
 )
 
 
+def _tool_call_chunk(raw: Any) -> ToolCallChunk:
+    """A streamed tool call as a chunk; any of its fields may be missing on a delta."""
+    if (custom := _get_field(raw, "custom")) is None:
+        function = _get_field(raw, "function")
+        name = _get_field(function, "name")
+        args = _get_field(function, "arguments")
+    else:
+        # Core joins a call's chunks and parse_partial_json closes the result, so the
+        # chunk naming the call opens the JSON and each one adds its input escaped.
+        name = _get_field(custom, "name")
+        opener = '{"__arg1": "' if name else ""
+        args = opener + json.dumps(_get_field(custom, "input") or "")[1:-1]
+    return ToolCallChunk(
+        name=name, args=args, id=_get_field(raw, "id"), index=_get_field(raw, "index")
+    )
+
+
 def _convert_delta_to_message_chunk(
     delta: Delta | dict[str, Any],
     default_class: type[BaseMessageChunk],
@@ -1240,22 +1432,7 @@ def _convert_delta_to_message_chunk(
     tool_call_chunks = []
     if raw_tool_calls:
         additional_kwargs["tool_calls"] = raw_tool_calls
-        try:
-            tool_call_chunks = [
-                ToolCallChunk(
-                    name=rtc["function"]["name"]
-                    if isinstance(rtc, dict)
-                    else rtc.function.name,
-                    args=rtc["function"]["arguments"]
-                    if isinstance(rtc, dict)
-                    else rtc.function.arguments,
-                    id=rtc["id"] if isinstance(rtc, dict) else rtc.id,
-                    index=rtc["index"] if isinstance(rtc, dict) else rtc.index,
-                )
-                for rtc in raw_tool_calls
-            ]
-        except KeyError:
-            pass
+        tool_call_chunks = [_tool_call_chunk(rtc) for rtc in raw_tool_calls]
 
     if role == "user" or default_class == HumanMessageChunk:
         return HumanMessageChunk(content=content)
@@ -1288,7 +1465,21 @@ def _convert_delta_to_message_chunk(
         return default_class(content=content)  # type: ignore[call-arg]
 
 
-def _lc_tool_call_to_openai_tool_call(tool_call: ToolCall) -> dict[str, Any]:
+def _lc_tool_call_to_openai_tool_call(
+    tool_call: ToolCall, *, custom: bool
+) -> dict[str, Any]:
+    if custom:
+        if tool_call["args"].keys() != {"__arg1"}:
+            raise ValueError(
+                f"Tool call {tool_call['id']!r} calls the custom tool "
+                f"{tool_call['name']!r}, which takes one string, so its args must be "
+                f"{{'__arg1': <input>}}; got the keys {sorted(tool_call['args'])}."
+            )
+        return {
+            "type": "custom",
+            "id": tool_call["id"],
+            "custom": {"name": tool_call["name"], "input": tool_call["args"]["__arg1"]},
+        }
     return {
         "type": "function",
         "id": tool_call["id"],
@@ -1311,6 +1502,20 @@ def _is_skipped_content_block(block: dict[str, Any]) -> bool:
         value = block.get("value")
         return isinstance(value, dict) and _is_skipped_content_block(value)
     return block.get("type") in _SKIPPED_CONTENT_BLOCK_TYPES
+
+
+def _collapse_text_only_content(content: list[Any]) -> str | list[Any]:
+    """Join a list of bare strings into one string, else type each bare string.
+
+    A bare string is not a content part, so beside other items it goes out as a
+    text block; dicts and any other item pass through. An empty list joins to "".
+    """
+    if all(isinstance(item, str) for item in content):
+        return "".join(content)
+    return [
+        {"type": "text", "text": item} if isinstance(item, str) else item
+        for item in content
+    ]
 
 
 def _convert_message_to_dict(message: BaseMessage) -> dict[str, Any]:
@@ -1371,7 +1576,7 @@ def _convert_message_to_dict(message: BaseMessage) -> dict[str, Any]:
         # Update content with the processed list.
         # If filtering removed all blocks, collapse to empty string so the
         # provider doesn't receive an empty list.
-        content = new_content or ""
+        content = _collapse_text_only_content(new_content)
 
     # Initialize the message dictionary with the processed content
     message_dict: dict[str, Any] = {"content": content}
@@ -1387,8 +1592,15 @@ def _convert_message_to_dict(message: BaseMessage) -> dict[str, Any]:
         if "function_call" in message.additional_kwargs:
             message_dict["function_call"] = message.additional_kwargs["function_call"]
         if message.tool_calls:
+            # Only the reply as litellm returned it records which tools are custom.
+            custom_tools = {
+                _get_field(custom, "name")
+                for raw in message.additional_kwargs.get("tool_calls") or []
+                if (custom := _get_field(raw, "custom")) is not None
+            }
             message_dict["tool_calls"] = [
-                _lc_tool_call_to_openai_tool_call(tc) for tc in message.tool_calls
+                _lc_tool_call_to_openai_tool_call(tc, custom=tc["name"] in custom_tools)
+                for tc in message.tool_calls
             ]
         # A call that failed to parse was never dispatched, so it must not go back:
         # the provider fails the same parse on the same raw arguments.
@@ -1431,13 +1643,35 @@ class ChatLiteLLM(BaseChatModel):
     or not, in any process that imports ``langchain_litellm``. Spans are the offsets
     litellm reports, which for Gemini grounding are bytes within a part. A reply
     streamed through litellm's Responses API bridge carries none: litellm drops them.
+
+    A call to a custom (freeform) tool reaches ``tool_calls``, streamed or not, with
+    its input as ``args={"__arg1": input}``, the one argument a single-input
+    LangChain ``Tool`` takes, and goes back to the provider as a custom call.
+    litellm's Responses API bridge returns one as a function call instead, with the
+    raw input as its arguments.
     """
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+    """Keep the caller's input, credentials included, out of validation errors."""
+
     client: Any = None  #: :meta private:
-    model: str = "gpt-3.5-turbo"
+    model: str
+    """The model to call, named as litellm routes it: ``"<provider>/<model>"``.
+
+    Any provider the installed litellm routes works as is. One it lacks raises
+    litellm's own ``BadRequestError``: a new provider takes a newer litellm, not a
+    change here.
+
+    Required: there is no default, since any model picked here is one its provider
+    will eventually retire. ``model_name`` given alone stands in for it.
+    """
     model_name: str | None = None
+    """Sent in place of ``model`` when set."""
     stream_options: dict[str, Any] | None = None
-    """Model name to use."""
+    """``stream_options`` sent when streaming, ``{"include_usage": True}`` if unset.
+
+    A per-call ``stream_options`` wins over ``model_kwargs``, which wins over this.
+    """
     openai_api_key: str | None = Field(default=None, repr=False)
     azure_api_key: str | None = Field(default=None, repr=False)
     anthropic_api_key: str | None = Field(default=None, repr=False)
@@ -1464,19 +1698,45 @@ class ChatLiteLLM(BaseChatModel):
     """Send calls to the provider's Responses API instead of Chat Completions.
 
     litellm translates each request and reply, so calls are written as usual, but
-    it drops Chat Completions-only params such as ``stop`` and ``n``. A model
-    litellm cannot bridge raises ``ValueError``. ``None`` and ``False`` leave the
-    route to litellm, which sends some models, such as ``gpt-5-pro``, there anyway.
-    On ``ChatLiteLLMRouter`` the flag checks the Router's deployments rather than
-    renaming them.
+    it drops Chat Completions-only params such as ``stop`` and ``n``. The call is
+    resolved as litellm resolves it, through named credentials, ``base_url``, model
+    aliases and the ``azure`` flag. A model litellm cannot bridge raises
+    ``ValueError``, as does a ``deployment_id``, which litellm puts in place of the
+    model: name the model ``azure/<deployment>`` instead. A name litellm would send
+    as another model raises it as well: litellm drops every ``responses/`` from a
+    routed name, so behind a proxy ``openai/responses/gpt-4o-mini`` would arrive as
+    ``openai/gpt-4o-mini``. So does an OpenAI name that asks litellm for Chat
+    Completions, such as ``openai/chat_completions/<model>``. Any fallback raises too,
+    since litellm sends it under its own name; to keep fallbacks, drop the flag and
+    name the model and each fallback ``<provider>/responses/<model>``. ``None`` and
+    ``False`` leave the route to litellm, which sends some models, such as
+    ``gpt-5-pro``, there anyway. On ``ChatLiteLLMRouter`` the flag checks the
+    Router's deployments rather than renaming them.
 
     A reply's reasoning item goes back on later turns when it carries encrypted
     content, the turn holds no other, and the model, endpoint and credentials are
     the ones that issued it, since only there can it be decrypted. Ask for the
     content with ``model_kwargs={"extra_body": {"include":
     ["reasoning.encrypted_content"]}}``, adding ``"store": False`` for stateless
-    turns. litellm keeps only the last item of a reply it does not stream, and calls
-    it routes to the Responses API on its own keep none."""
+    turns. Of a reply it does not stream, litellm before 1.109 keeps only the last
+    item, as later releases still do for every provider but OpenAI. Calls litellm
+    routes to the Responses API on its own keep none."""
+    use_previous_response_id: bool = False
+    """Chain Responses API calls through the latest stored response.
+
+    Each call sends the id of the latest ``AIMessage`` whose ``response_metadata``
+    holds a Responses API id (``resp_...``) as ``previous_response_id``, with only
+    the turns after that message, through litellm's Responses API. String system
+    messages go again as instructions, since the server never carries instructions
+    over. From 1.110.2, litellm first lists the chain's stored input and strips any
+    system prompt stored there from the instructions. A caller's own
+    ``previous_response_id`` leaves the history as given.
+
+    Set it on the model: a per-call or ``model_kwargs`` value raises ``ValueError``,
+    as do ``store=False`` and any fallback, since a fallback may answer from a store
+    that never issued the id. On ``ChatLiteLLMRouter`` it checks the deployments
+    rather than renaming them, and the group must share one response store.
+    """
     base_model: str | None = None
     extra_headers: dict[str, str] | None = Field(default=None, repr=False)
     request_timeout: float | tuple[float, float] | None = None
@@ -1493,7 +1753,8 @@ class ChatLiteLLM(BaseChatModel):
        Must be positive."""
     n: int | None = None
     """Number of chat completions to generate for each prompt. Note that the API may
-       not return the full n completions if duplicates are generated."""
+       not return the full n completions if duplicates are generated. Streaming
+       yields a single message, so it raises ``ValueError`` when ``n`` is above 1."""
     max_tokens: int | None = None
     """The maximum number of tokens to generate in the reply."""
     num_ctx: int | None = None
@@ -1513,6 +1774,14 @@ class ChatLiteLLM(BaseChatModel):
             return True
         return self._litellm_sends_manual_thinking(overrides)
 
+    def _model_refuses_forced_tools(self, overrides: Mapping[str, Any]) -> bool:
+        """Answer whether the model this call reaches refuses any forced tool."""
+        model, provider = self._constructor_destination()
+        return _refuses_forced_tools(
+            overrides.get("model") or model or self.model,
+            overrides.get("custom_llm_provider") or provider,
+        )
+
     def _litellm_sends_manual_thinking(self, overrides: Mapping[str, Any]) -> bool:
         model, provider = self._constructor_destination()
         return _sends_manual_thinking(
@@ -1523,7 +1792,8 @@ class ChatLiteLLM(BaseChatModel):
         )
 
     def _is_claude_model(self) -> bool:
-        return "claude" in (self.model_name or self.model).lower()
+        model, _ = self._constructor_destination()
+        return _is_claude(model)
 
     @property
     def _default_params(self) -> dict[str, Any]:
@@ -1629,18 +1899,68 @@ class ChatLiteLLM(BaseChatModel):
 
     def _route_to_responses_api(self, params: Mapping[str, Any]) -> str:
         """The model to send so litellm's own bridge carries the call to a Responses
-        API: ``params["model"]`` named ``<provider>/responses/<model>``."""
-        model = params["model"]
+        API: the model ``params`` resolve to, named ``<provider>/responses/<model>``.
+
+        ``params`` resolve as ``_resolve_deployment`` resolves them, since litellm
+        settles the model and provider before it picks the route. litellm sends a
+        fallback under its own name, so any fallback setting is refused.
+        """
+        previous_id = self.use_previous_response_id
+        flag = "use_previous_response_id" if previous_id else "use_responses_api"
+        fallback = next((key for key in _FALLBACK_SETTINGS if params.get(key)), None)
+        if fallback is not None or litellm.model_fallbacks:
+            fix = (
+                "disable use_previous_response_id"
+                if previous_id
+                else "drop use_responses_api and name the model and each fallback "
+                "'<provider>/responses/<model>'"
+            )
+            raise ValueError(
+                f"{flag}=True, but {fallback or 'litellm.model_fallbacks'} is set, "
+                "and only the called model is routed to the Responses API, so a "
+                "fallback may reach Chat Completions. Remove that fallback setting, "
+                f"or {fix}."
+            )
+        resolved, model, provider, _ = _resolve_deployment(params)
+        if resolved.get("deployment_id") is not None:
+            # litellm puts the deployment in place of the model after this rename.
+            raise ValueError(
+                f"{flag}=True, but litellm cannot send a call with deployment_id to "
+                "a Responses API. Name the deployment in the model instead, as "
+                "'azure/<deployment>'."
+            )
         named, provider, _, _ = litellm.get_llm_provider(
-            model=model,
-            custom_llm_provider=params.get("custom_llm_provider"),
-            api_base=params.get("api_base"),
+            model=model, custom_llm_provider=provider, api_base=_sent_base(resolved)
         )
         routed = f"responses/{named.removeprefix('responses/')}"
         if not _sends_to_responses_api(routed, provider):
+            fix = (
+                "Chain an OpenAI or Azure Responses model, or drop "
+                "use_previous_response_id to send the full history."
+                if previous_id
+                else "Use a model litellm sends to a Responses API, or disable "
+                "use_responses_api."
+            )
             raise ValueError(
-                f"use_responses_api=True, but litellm cannot send {model!r} to a "
-                "Responses API."
+                f"{flag}=True, but litellm cannot send {model!r} to a Responses API. "
+                f"{fix}"
+            )
+        # litellm drops every "responses/" from a routed name. A name routed already
+        # goes out as it would without the flag, so only the rename can change it.
+        _, sent = litellm.main.responses_api_bridge_check(
+            model=routed, custom_llm_provider=provider
+        )
+        if routed != named and sent != named:
+            fix = (
+                "Chain a model whose name has no 'responses/', or drop "
+                "use_previous_response_id to send the full history."
+                if previous_id
+                else "Disable use_responses_api, or serve the model under a name "
+                "without 'responses/'."
+            )
+            raise ValueError(
+                f"{flag}=True, but litellm would send {model!r} to the Responses API "
+                f"as {sent!r}, since it drops every 'responses/' from the name. {fix}"
             )
         return f"{provider}/{routed}"
 
@@ -1663,10 +1983,20 @@ class ChatLiteLLM(BaseChatModel):
 
         A ``None`` override means "not supplied", matching how litellm reads params.
 
-        ``use_responses_api`` routes the destination once it is settled, so a
-        redirected call reaches the Responses API too. It is read like the
-        destination, from the call, ``model_kwargs`` or the field, and never sent.
+        ``use_responses_api`` is read from the call, ``model_kwargs`` or the field
+        and routes the destination once it is settled. ``use_previous_response_id``
+        is a model field, not a per-call LiteLLM parameter.
         """
+        if "use_previous_response_id" in kwargs:
+            raise ValueError(
+                "Set use_previous_response_id on the ChatLiteLLM model, not in "
+                "bind() or per-call arguments."
+            )
+        if "use_previous_response_id" in self.model_kwargs:
+            raise ValueError(
+                "Set use_previous_response_id on the ChatLiteLLM model, not in "
+                "model_kwargs."
+            )
         merged = {**params, **kwargs}
 
         # None means omitted: fall back rather than sending a null destination.
@@ -1677,7 +2007,7 @@ class ChatLiteLLM(BaseChatModel):
         use_responses_api = merged.pop("use_responses_api", None)
         if use_responses_api is None:
             use_responses_api = self.use_responses_api
-        if use_responses_api:
+        if use_responses_api or self.use_previous_response_id:
             merged["model"] = self._route_to_responses_api(merged)
 
         redirected = {
@@ -1738,10 +2068,18 @@ class ChatLiteLLM(BaseChatModel):
         messages: Sequence[BaseMessage],
         message_dicts: list[dict[str, Any]],
         params: dict[str, Any],
+        chained_response_id: str | None = None,
     ) -> str | None:
         """Replay what reasoning items this request may carry back; say who issues
         its reply's."""
-        endpoint = self._reasoning_endpoint(params)
+        reasoning_params = params
+        if (
+            chained_response_id is not None
+            and params.get("previous_response_id") == chained_response_id
+        ):
+            reasoning_params = {**params}
+            reasoning_params.pop("previous_response_id", None)
+        endpoint = self._reasoning_endpoint(reasoning_params)
         _attach_reasoning_items(messages, message_dicts, endpoint)
         return endpoint
 
@@ -1829,6 +2167,17 @@ class ChatLiteLLM(BaseChatModel):
             if type(None) not in get_args(field.annotation):
                 del values[name]
 
+        # model_name wins on every call, so it names the model when given alone. A
+        # subclass that declares a default model keeps it.
+        if not values.get("model"):
+            if values.get("model_name"):
+                values["model"] = values["model_name"]
+            elif cls.model_fields["model"].is_required():
+                raise ValueError(
+                    f'{cls.__name__} needs a model: pass model="<provider>/<model>", '
+                    "the name litellm routes by."
+                )
+
         # extra="ignore" would drop these without a word, so say where the endpoint goes.
         for name in _IGNORED_ENDPOINT_NAMES:
             if values.get(name) is not None:
@@ -1876,12 +2225,18 @@ class ChatLiteLLM(BaseChatModel):
             )
             return generate_from_stream(stream_iter)
 
+        messages, chained_response_id = self._messages_for_request(messages, kwargs)
         message_dicts, params = self._create_message_dicts(messages, stop)
+        if chained_response_id is not None:
+            params["previous_response_id"] = chained_response_id
         params = self._merge_call_params(params, kwargs)
+        self._validate_chained_request(params)
         # This branch parses a mapping, so it must not inherit stream=True from a
         # streaming=True instance that the caller overrode with stream=False.
         params["stream"] = False
-        reasoning = self._bind_reasoning(messages, message_dicts, params)
+        reasoning = self._bind_reasoning(
+            messages, message_dicts, params, chained_response_id
+        )
         binding = self._bind_thinking(messages, message_dicts, params)
         response = self.completion_with_retry(
             messages=message_dicts, run_manager=run_manager, **params
@@ -1905,6 +2260,7 @@ class ChatLiteLLM(BaseChatModel):
                 message.response_metadata = {
                     "model_name": self.model_name or self.model,
                     "model_provider": "litellm",
+                    **_response_id_metadata(response),
                     **_cost_metadata(response),
                 }
                 message.usage_metadata = usage_metadata
@@ -1941,6 +2297,34 @@ class ChatLiteLLM(BaseChatModel):
         message_dicts = [_convert_message_to_dict(m) for m in messages]
         return message_dicts, params
 
+    def _messages_for_request(
+        self, messages: list[BaseMessage], kwargs: Mapping[str, Any]
+    ) -> tuple[list[BaseMessage], str | None]:
+        """Trim history unless the caller supplied an explicit response id."""
+        explicit_id = kwargs.get("previous_response_id") or self.model_kwargs.get(
+            "previous_response_id"
+        )
+        if self.use_previous_response_id and not explicit_id:
+            return _last_messages_with_response_id(messages)
+        return messages, None
+
+    def _validate_chained_request(self, params: Mapping[str, Any]) -> None:
+        """Refuse chaining when replies are not stored.
+
+        ``_route_to_responses_api`` has already refused any fallback.
+        """
+        if not self.use_previous_response_id:
+            return
+        extra_body = params.get("extra_body")
+        if params.get("store") is False or (
+            isinstance(extra_body, Mapping) and extra_body.get("store") is False
+        ):
+            raise ValueError(
+                "use_previous_response_id=True requires stored Responses API "
+                "replies, but store=False was configured in store or extra_body. "
+                "Remove store=False or disable use_previous_response_id."
+            )
+
     def _stream(
         self,
         messages: list[BaseMessage],
@@ -1948,20 +2332,30 @@ class ChatLiteLLM(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
+        messages, chained_response_id = self._messages_for_request(messages, kwargs)
         message_dicts, params = self._create_message_dicts(messages, stop)
+        if chained_response_id is not None:
+            params["previous_response_id"] = chained_response_id
         params = {**self._merge_call_params(params, kwargs), "stream": True}
-        if "stream_options" not in kwargs:
+        if params.get("n") is not None and params["n"] > 1:
+            raise ValueError("n must be 1 when streaming.")
+        self._validate_chained_request(params)
+        # `params` already holds the call kwargs and `model_kwargs`; either one wins.
+        if "stream_options" not in params:
             params["stream_options"] = (
                 self.stream_options
                 if self.stream_options is not None
                 else {"include_usage": True}
             )
-        reasoning = self._bind_reasoning(messages, message_dicts, params)
+        reasoning = self._bind_reasoning(
+            messages, message_dicts, params, chained_response_id
+        )
         binding = self._bind_thinking(messages, message_dicts, params)
         thinking = _ThinkingBlockAssembler(*binding) if binding else None
         default_chunk_class = AIMessageChunk
         first_chunk_yielded = False
         cost_named = False
+        reply_id = None
 
         for chunk in self.completion_with_retry(
             messages=message_dicts, run_manager=run_manager, **params
@@ -1969,6 +2363,8 @@ class ChatLiteLLM(BaseChatModel):
             # Ensure chunk is a dict
             if not isinstance(chunk, dict):
                 chunk = chunk.model_dump()
+            if chunk.get("id"):
+                reply_id = chunk["id"]
 
             # Extract usage metadata first
             usage_metadata = None
@@ -2018,6 +2414,8 @@ class ChatLiteLLM(BaseChatModel):
 
             if finish_reason is not None and isinstance(chunk, AIMessageChunk):
                 chunk.response_metadata["finish_reason"] = finish_reason
+                if reply_id:
+                    chunk.response_metadata["id"] = reply_id
 
             # Response-level, so here as on invoke, where llm_output lands them.
             if root_metadata and isinstance(chunk, AIMessageChunk):
@@ -2041,20 +2439,30 @@ class ChatLiteLLM(BaseChatModel):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
+        messages, chained_response_id = self._messages_for_request(messages, kwargs)
         message_dicts, params = self._create_message_dicts(messages, stop)
+        if chained_response_id is not None:
+            params["previous_response_id"] = chained_response_id
         params = {**self._merge_call_params(params, kwargs), "stream": True}
-        if "stream_options" not in kwargs:
+        if params.get("n") is not None and params["n"] > 1:
+            raise ValueError("n must be 1 when streaming.")
+        self._validate_chained_request(params)
+        # `params` already holds the call kwargs and `model_kwargs`; either one wins.
+        if "stream_options" not in params:
             params["stream_options"] = (
                 self.stream_options
                 if self.stream_options is not None
                 else {"include_usage": True}
             )
-        reasoning = self._bind_reasoning(messages, message_dicts, params)
+        reasoning = self._bind_reasoning(
+            messages, message_dicts, params, chained_response_id
+        )
         binding = self._bind_thinking(messages, message_dicts, params)
         thinking = _ThinkingBlockAssembler(*binding) if binding else None
         default_chunk_class = AIMessageChunk
         first_chunk_yielded = False
         cost_named = False
+        reply_id = None
 
         async for chunk in await self.acompletion_with_retry(
             messages=message_dicts, run_manager=run_manager, **params
@@ -2062,6 +2470,8 @@ class ChatLiteLLM(BaseChatModel):
             # Ensure chunk is a dict
             if not isinstance(chunk, dict):
                 chunk = chunk.model_dump()
+            if chunk.get("id"):
+                reply_id = chunk["id"]
 
             # Extract usage metadata first
             usage_metadata = None
@@ -2110,6 +2520,8 @@ class ChatLiteLLM(BaseChatModel):
 
             if finish_reason is not None and isinstance(chunk, AIMessageChunk):
                 chunk.response_metadata["finish_reason"] = finish_reason
+                if reply_id:
+                    chunk.response_metadata["id"] = reply_id
 
             # Response-level, so here as on invoke, where llm_output lands them.
             if root_metadata and isinstance(chunk, AIMessageChunk):
@@ -2141,12 +2553,18 @@ class ChatLiteLLM(BaseChatModel):
             )
             return await agenerate_from_stream(stream_iter)
 
+        messages, chained_response_id = self._messages_for_request(messages, kwargs)
         message_dicts, params = self._create_message_dicts(messages, stop)
+        if chained_response_id is not None:
+            params["previous_response_id"] = chained_response_id
         params = self._merge_call_params(params, kwargs)
+        self._validate_chained_request(params)
         # This branch parses a mapping, so it must not inherit stream=True from a
         # streaming=True instance that the caller overrode with stream=False.
         params["stream"] = False
-        reasoning = self._bind_reasoning(messages, message_dicts, params)
+        reasoning = self._bind_reasoning(
+            messages, message_dicts, params, chained_response_id
+        )
         binding = self._bind_thinking(messages, message_dicts, params)
         response = await self.acompletion_with_retry(
             messages=message_dicts, run_manager=run_manager, **params
@@ -2178,9 +2596,10 @@ class ChatLiteLLM(BaseChatModel):
                 models, callables, and BaseTools will be automatically converted to
                 their schema dictionary representation.
             tool_choice: Controls tool-calling behavior. Options are:
-                - str of the form ``"<<tool_name>>"``: calls <<tool_name>>, which
-                must be a bound function tool. The keywords below win over a tool
-                of the same name.
+                - str of the form ``"<<tool_name>>"``: calls <<tool_name>>, a bound
+                function tool or, failing that, a bound built-in tool by its type,
+                such as ``"web_search"``. The keywords below win over a tool of the
+                same name.
                 - ``"auto"``:
                     automatically selects a tool (including no tool).
                 - ``"none"``:
@@ -2189,14 +2608,33 @@ class ChatLiteLLM(BaseChatModel):
                     forces at least one tool to be called.
                 - dict of the form:
                 ``{"type": "function", "function": {"name": <<tool_name>>}}``,
-                which must name a bound function tool; any other dict goes to litellm
-                as is.
+                which must name a bound function tool. A dict matching a bound
+                built-in tool, such as ``{"type": "web_search"}`` or
+                ``{"type": "mcp", "server_label": <<label>>}``, calls it. Any other
+                dict goes to litellm as is.
                 - ``False`` or ``None``: no effect
+
+                litellm refuses a choice naming a built-in tool, so naming one sends
+                only the tools it names, with ``"required"``: the other bound tools sit
+                out that call.
+
+                A forced choice becomes ``"auto"``, with a warning, where it would be
+                refused: on a model litellm marks as refusing any forced tool, and on
+                Claude beside manual thinking set before binding, not at invoke time.
+                ``ChatLiteLLMRouter`` also checks the deployments a call reaches
+                through ``model_group_alias``, a wildcard or the Router's own
+                fallbacks, so one refusing fallback makes every call ``"auto"``,
+                including the calls its own group serves. The client cannot see a
+                LiteLLM proxy's deployments, so pass ``"auto"`` to a proxied Claude
+                model with manual thinking.
             **kwargs: Any additional parameters to pass to the
                 :class:`~langchain_core.runnables.Runnable` constructor.
         """
 
         formatted_tools = [convert_to_openai_tool(tool) for tool in tools]
+        formatted_tools, tool_choice = _force_named_built_in_tools(
+            tool_choice, formatted_tools
+        )
 
         # Robustly handle tool_choice='any' or True for ALL providers.
         # Many providers (Gemini, Vertex, etc.) via LiteLLM reject "any" but accept "required".
@@ -2233,8 +2671,8 @@ class ChatLiteLLM(BaseChatModel):
                     f"but the bound function tools are {tool_names}."
                 )
 
-        # Claude refuses a forced tool beside manual thinking, so downgrade to "auto"
-        # there; other providers and adaptive thinking keep the forced choice.
+        # Downgrade a forced choice to "auto" where it is refused: on a model litellm
+        # marks as refusing any forced tool, and on Claude beside manual thinking.
         # Prior art: langchain-ai/langchain#35544, langchain-ai/langchain-aws#927.
         # "any" is already mapped to "required" above, and litellm reads
         # {"type": "required"} as that same string.
@@ -2243,19 +2681,25 @@ class ChatLiteLLM(BaseChatModel):
             or function_choice is not None
             or (isinstance(tool_choice, dict) and tool_choice.get("type") == "required")
         )
-        if (
-            tool_choice_is_forced
-            and self._is_claude_model()
-            and self._thinking_refuses_forced_tools(kwargs)
-        ):
-            logger.warning(
-                "tool_choice=%r is incompatible with thinking/extended "
-                "thinking on Claude models. Downgrading tool_choice to 'auto' "
-                "so the model can produce chain-of-thought reasoning before "
-                "calling tools.",
-                tool_choice,
-            )
-            tool_choice = "auto"
+        if tool_choice_is_forced:
+            if self._model_refuses_forced_tools(kwargs):
+                logger.warning(
+                    "tool_choice=%r is unsupported by this model. "
+                    "Downgrading tool_choice to 'auto'; tool calls may be omitted.",
+                    tool_choice,
+                )
+                tool_choice = "auto"
+            elif self._is_claude_model() and self._thinking_refuses_forced_tools(
+                kwargs
+            ):
+                logger.warning(
+                    "tool_choice=%r is incompatible with thinking/extended "
+                    "thinking on Claude models. Downgrading tool_choice to 'auto' "
+                    "so the model can produce chain-of-thought reasoning before "
+                    "calling tools.",
+                    tool_choice,
+                )
+                tool_choice = "auto"
 
         return super().bind(tools=formatted_tools, tool_choice=tool_choice, **kwargs)
 
@@ -2283,7 +2727,16 @@ class ChatLiteLLM(BaseChatModel):
             tool_choice_value = "required"
             bind_kwargs = {"tool_choice": tool_choice_value}
 
-            if self._is_claude_model() and self._thinking_refuses_forced_tools({}):
+            warning_message: str | None = None
+            if self._model_refuses_forced_tools({}):
+                warning_message = (
+                    "Structured output via function calling is not guaranteed "
+                    "because this model does not support forced tool use. "
+                    "Tool calls may be omitted; this runnable will raise "
+                    "OutputParserException when no tool call is returned. "
+                    'Consider using `method="json_schema"` where supported.'
+                )
+            elif self._is_claude_model() and self._thinking_refuses_forced_tools({}):
                 warning_message = (
                     "Structured output via function calling is not guaranteed on "
                     "Claude models when `thinking` is enabled. Tool calls may be "
@@ -2291,6 +2744,8 @@ class ChatLiteLLM(BaseChatModel):
                     "no tool call is returned. Consider disabling `thinking` or "
                     'using `method="json_schema"`.'
                 )
+
+            if warning_message is not None:
                 warnings.warn(warning_message, stacklevel=2)
                 bind_kwargs = {}
 
@@ -2394,6 +2849,8 @@ class ChatLiteLLM(BaseChatModel):
             "n": self.n,
             "num_ctx": self.num_ctx,
             "use_responses_api": self.use_responses_api,
+            "use_previous_response_id": self.use_previous_response_id,
+            "max_tokens": self.model_kwargs.get("max_tokens", self.max_tokens),
         }
 
     def _get_ls_params(
@@ -2451,21 +2908,43 @@ def _create_usage_metadata(token_usage: Any) -> UsageMetadata:
     # ── input token details (cache) ───────────────────────────────────────
     cache_read = _get_field(token_usage, "cache_read_input_tokens")
     cache_creation = _get_field(token_usage, "cache_creation_input_tokens")
+    prompt_details = _get_field(token_usage, "prompt_tokens_details")
 
     # Fallback: some providers nest cache info inside prompt_tokens_details
     # instead of top-level keys.
-    if cache_read is None or cache_creation is None:
-        prompt_details = _get_field(token_usage, "prompt_tokens_details")
-        if prompt_details is not None:
-            if cache_read is None:
-                cache_read = _get_field(prompt_details, "cached_tokens")
-            if cache_creation is None:
-                cache_creation = _get_field(prompt_details, "cache_creation_tokens")
+    if (cache_read is None or cache_creation is None) and prompt_details is not None:
+        if cache_read is None:
+            cache_read = _get_field(prompt_details, "cached_tokens")
+        if cache_creation is None:
+            cache_creation = _get_field(prompt_details, "cache_creation_tokens")
+
+    input_audio = (
+        _get_field(prompt_details, "audio_tokens")
+        if prompt_details is not None
+        else None
+    )
 
     input_token_details: dict = {
+        "audio": int(input_audio) if input_audio is not None else None,
         "cache_read": int(cache_read) if cache_read is not None else None,
         "cache_creation": int(cache_creation) if cache_creation is not None else None,
     }
+
+    creation_details = _get_field(prompt_details, "cache_creation_token_details")
+    cache_lifetimes = {
+        key: count
+        for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+        if (count := _get_field(creation_details, key)) is not None
+    }
+    if (
+        cache_lifetimes
+        and all(type(count) is int and count >= 0 for count in cache_lifetimes.values())
+        and input_token_details["cache_creation"]
+        in (None, sum(cache_lifetimes.values()))
+    ):
+        input_token_details.update(cache_lifetimes)
+        # Token-detail categories are additive; the split replaces the aggregate.
+        input_token_details["cache_creation"] = 0
 
     # ── output token details (reasoning) ──────────────────────────────────
     completion_details = _get_field(token_usage, "completion_tokens_details")
@@ -2474,7 +2953,13 @@ def _create_usage_metadata(token_usage: Any) -> UsageMetadata:
         if completion_details is not None
         else None
     )
+    output_audio = (
+        _get_field(completion_details, "audio_tokens")
+        if completion_details is not None
+        else None
+    )
     output_token_details: dict = {
+        "audio": int(output_audio) if output_audio is not None else None,
         "reasoning": int(reasoning) if reasoning is not None else None,
     }
 

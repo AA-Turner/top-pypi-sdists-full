@@ -53,6 +53,8 @@ from typing import Any
 import numpy as np
 from dreamscale_core import xr1_deploy as C
 
+from dreamscale.deploy_bases.session import build_runtime_contract, parse_deployment_core
+
 LABEL = C.XR1_PUBLIC_NAME
 # What the block carries of the robot and its contract (``public_embodiment``), required ...
 _REQUIRED = (
@@ -137,11 +139,8 @@ class Xr1SessionDeployment:
     @classmethod
     def from_json(cls, data: Any) -> Xr1SessionDeployment:
         """Strict on what it reads, tolerant of fields it doesn't (as Hy-VLA's)."""
-        if not isinstance(data, dict) or data.get("base_model") != C.XR1_BASE_MODEL:
-            raise ValueError(f"the server returned no {LABEL} deployment contract")
-        missing = [key for key in _REQUIRED if key not in data]
-        if missing:
-            raise ValueError(f"incomplete {LABEL} deployment contract (no {missing[0]})")
+        # Its base and keys only: parse_semantic reads (and refuses) its robot.
+        parse_deployment_core(data, base_model=C.XR1_BASE_MODEL, label=LABEL, keys=_REQUIRED)
         try:
             semantic = _semantic(data)
         except (TypeError, ValueError) as error:
@@ -166,7 +165,7 @@ class Xr1SessionDeployment:
             raise ValueError(f"a {LABEL} deployment with RTC off has no prefix cap")
         if method == "trained":
             try:
-                if type(cap) is not int or C.rtc_cap(trained, cap) != cap:
+                if C.rtc_cap(trained, cap) != cap:
                     raise ValueError(f"the RTC prefix is 1-{trained} rows for this checkpoint")
             except ValueError as error:
                 raise ValueError(f"invalid {LABEL} RTC setting: {error}") from None
@@ -339,34 +338,16 @@ def _first(error: ValueError) -> str:
 
 
 def runtime_contract(resolved: Any, deployment: Any) -> Any:
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, Xr1SessionDeployment):
         deployment = Xr1SessionDeployment.from_json(deployment)
-    trained = deployment.rtc_method == "trained"
-    expected = {
-        "backend": "pytorch",
-        "rtc": "on" if trained else "off",
-        "rtc_contract": C.TRAINED_RTC_CONTRACT if trained else None,
-        "action_hz": deployment.action_hz,
-        "chunk_size": deployment.returned_actions,
-        "action_dim": deployment.action_dim,
-        "action_space": C.ACTION_SPACE,
+    return build_runtime_contract(
+        resolved, deployment, label=LABEL,
+        rtc_contract=C.TRAINED_RTC_CONTRACT if deployment.rtc_method == "trained" else None,
         # Absolute end-effector rows: between chunks the robot holds its measured pose.
-        "hold_behavior": C.HOLD_BEHAVIOR,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError(f"{LABEL} runtime differs from the deployment's sealed contract")
-    return RuntimeContract(
-        action_hz=float(deployment.action_hz),
+        hold_behavior=C.HOLD_BEHAVIOR,
         # Each answer's rows (the whole chunk when it returns it); the robot runs the first
         # executed_actions of them.
         chunk_size=deployment.returned_actions,
-        action_dim=deployment.action_dim,
-        action_space=C.ACTION_SPACE,
-        hold_behavior=C.HOLD_BEHAVIOR,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
         normalized_gripper_indices=deployment.normalized_gripper_indices,
         # Capture resolution: the server crops to each camera's trained box, then resizes.
         wire_image=None,

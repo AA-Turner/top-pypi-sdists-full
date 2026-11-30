@@ -463,6 +463,8 @@ def policy_contract(
             # A catalog model's trained prefix bound (its entry's rtc_max_prefix_rows).
             entry = _catalog.entry(internal_model(model))
             max_prefix_rows = None if entry is None else entry.rtc_max_prefix_rows
+        if max_prefix_rows is not None and contract.chunk_size:
+            max_prefix_rows = min(int(max_prefix_rows), int(contract.chunk_size))
     elif guides_committed_rows(resolved, deployment):
         # Test-time RTC holds at most a chunk less the fresh rows its request keeps
         # (build_dynamic_full_horizon_rtc_request's reserve).

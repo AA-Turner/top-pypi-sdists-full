@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from dreamscale_core.deploy_errors import wrong_wire
 from dreamscale_core.verne_v05_deploy import (
     ACTION_HORIZON,
     ACTION_HZ,
@@ -25,6 +26,7 @@ from dreamscale_core.verne_v05_deploy import (
     MIN_REPLAN_STEPS,
     POSE_WIDTH,
     PRESET,
+    PRESET_LABEL,
     PRESETS,
     SINGLE_ARM,
     TICK_STEPS,
@@ -37,6 +39,12 @@ from dreamscale_core.verne_v05_deploy import (
     raw_gripper,
 )
 from dreamscale_transport.images import STRETCH_256_OPENCV
+
+from dreamscale.deploy_bases.session import (
+    build_runtime_contract,
+    check_rtc,
+    parse_deployment_core,
+)
 
 
 @dataclass(frozen=True)
@@ -120,26 +128,19 @@ class VerneV05SessionDeployment:
     @classmethod
     def from_json(cls, data: Any) -> VerneV05SessionDeployment:
         """Strict on what it reads, tolerant of fields it doesn't."""
-        if not isinstance(data, dict) or data.get("base_model") != VERNE_V05_BASE_MODEL:
-            raise ValueError("the server returned no Verne V0.5 deployment contract")
-        try:
-            result = cls(
-                **{key: data[key] for key in (
-                    "id", "preset", "state_dim", "action_dim", "action_horizon",
-                    "executed_actions", "action_hz", "action_space", "trained_rtc_max_delay",
-                    "rtc_method",
-                )},
-                cameras=tuple(VerneV05Camera.model_validate(camera)
-                              for camera in data["cameras"]),
-                arms=tuple(data["arms"]),
-                rtc_max_delay=data.get("rtc_max_delay"),
-                gripper_range=(tuple(tuple(float(v) for v in span)
-                                     for span in data["gripper_range"])
-                               if data.get("gripper_range") is not None else None),
-                ee_frame=data.get("ee_frame"),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("incomplete Verne V0.5 deployment contract") from error
+        result = cls(**parse_deployment_core(
+            data, base_model=VERNE_V05_BASE_MODEL, label="Verne V0.5",
+            keys=("preset", "action_horizon", "trained_rtc_max_delay", "rtc_method"),
+            camera=VerneV05Camera.model_validate,
+            extra=lambda data: {
+                "arms": tuple(data["arms"]),
+                "rtc_max_delay": data.get("rtc_max_delay"),
+                "gripper_range": (tuple(tuple(float(v) for v in span)
+                                        for span in data["gripper_range"])
+                                  if data.get("gripper_range") is not None else None),
+                "ee_frame": data.get("ee_frame"),
+            },
+        ))
         trained = result.trained_rtc_max_delay
         features = [camera.feature for camera in result.cameras]
         memory = data.get("memory") or {}
@@ -158,9 +159,10 @@ class VerneV05SessionDeployment:
             or result.action_hz != ACTION_HZ
             or result.action_space != "model_defined"
             or data.get("rotation_6d", "rows") != "rows"
+            or not isinstance(data.get("gripper_indices", ()), list | tuple)
             or list(data.get("gripper_indices", gripper_indices(result.arms)))
             != list(gripper_indices(result.arms))
-            or memory.get("tick_steps", TICK_STEPS) != TICK_STEPS
+            or not isinstance(memory, dict) or memory.get("tick_steps", TICK_STEPS) != TICK_STEPS
             or type(trained) is not int or not 0 <= trained <= MAX_TRAINED_RTC_DELAY
             or not features or features != sorted(set(features))
             or len(set(result.camera_keys)) != len(result.cameras)
@@ -174,49 +176,19 @@ class VerneV05SessionDeployment:
             tuple((camera.key, camera.feature) for camera in result.cameras) != CAMERAS
             or result.arms != ARM_ORDER
         ):
-            raise ValueError("the server's bimanual YAM Verne V0.5 deployment isn't the YAM wire")
-        if result.rtc_method == "off":
-            if result.rtc_max_delay is not None:
-                raise ValueError("a Verne V0.5 deployment with RTC off has no prefix cap")
-        elif result.rtc_method != "trained" or (
-            type(result.rtc_max_delay) is not int
-            or not 1 <= result.rtc_max_delay <= trained
-        ):
-            raise ValueError(
-                f"the server returned an unknown RTC setting {result.rtc_method!r} for this "
-                "Verne V0.5 deployment"
-            )
+            raise wrong_wire("Verne V0.5", PRESET_LABEL)
+        check_rtc("Verne V0.5", result.rtc_method, result.rtc_max_delay, {"trained": trained})
         return result
 
 
 def runtime_contract(resolved, deployment):
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, VerneV05SessionDeployment):
         deployment = VerneV05SessionDeployment.from_json(deployment)
-    trained = deployment.rtc_method == "trained"
-    # Pose rows: the robot waits for each chunk rather than holding a joint position.
-    hold = "wait"
-    expected = {
-        "backend": "pytorch",
-        "rtc": "on" if trained else "off",
-        "rtc_contract": TRAINED_RTC_CONTRACT if trained else None,
-        "action_hz": deployment.action_hz,
-        "chunk_size": deployment.executed_actions,
-        "action_dim": deployment.action_dim,
-        "action_space": deployment.action_space,
-        "hold_behavior": hold,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError("Verne V0.5 runtime differs from the deployment's sealed contract")
-    return RuntimeContract(
-        action_hz=float(deployment.action_hz),
-        chunk_size=deployment.executed_actions,
-        action_dim=deployment.action_dim,
-        action_space=deployment.action_space,
-        hold_behavior=hold,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
+    return build_runtime_contract(
+        resolved, deployment, label="Verne V0.5",
+        rtc_contract=TRAINED_RTC_CONTRACT if deployment.rtc_method == "trained" else None,
+        # Pose rows: the robot waits for each chunk rather than holding a joint position.
+        hold_behavior="wait",
         wire_image=STRETCH_256_OPENCV,
         episode_tick_steps=TICK_STEPS,
         min_replan_steps=min(MIN_REPLAN_STEPS, deployment.executed_actions - 1),

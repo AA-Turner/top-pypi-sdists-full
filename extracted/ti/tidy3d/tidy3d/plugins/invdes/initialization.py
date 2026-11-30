@@ -6,7 +6,14 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 import numpy as np
-from pydantic import Field, NonNegativeInt, field_validator, model_validator
+from flexcompute.core.validation import raise_first_error
+from flexcompute.em.invdes.validation import (
+    validate_params_dtype,
+    validate_params_range,
+    validate_params_rank,
+    validate_params_shape,
+)
+from pydantic import Field, NonNegativeInt, field_validator
 
 import tidy3d as td
 from tidy3d._runtime import always_validate
@@ -16,8 +23,6 @@ from tidy3d.exceptions import ValidationError
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
-
-    from tidy3d.compat import Self
 
 
 class AbstractInitializationSpec(Tidy3dBaseModel, ABC):
@@ -37,32 +42,23 @@ class RandomInitializationSpec(AbstractInitializationSpec):
     """
 
     min_value: float = Field(
-        0.0,
+        default=0.0,
         ge=0.0,
         le=1.0,
         title="Minimum Value",
         description="Minimum value for the random parameters (inclusive).",
     )
     max_value: float = Field(
-        1.0,
+        default=1.0,
         ge=0.0,
         le=1.0,
         title="Maximum Value",
         description="Maximum value for the random parameters (exclusive).",
     )
     seed: NonNegativeInt | None = Field(
-        None,
+        default=None,
         description="Seed for the random number generator.",
     )
-
-    @model_validator(mode="after")
-    def _validate_max_ge_min(self) -> Self:
-        """Ensure that max_value is greater than or equal to min_value."""
-        if self.min_value > self.max_value:
-            raise ValidationError(
-                f"'max_value' ({self.max_value}) must be greater or equal than 'min_value' ({self.min_value})"
-            )
-        return self
 
     def create_parameters(self, shape: tuple[int, ...]) -> NDArray:
         """Generate the parameter array based on the specification."""
@@ -74,7 +70,7 @@ class UniformInitializationSpec(AbstractInitializationSpec):
     """Specification for uniform initial parameters."""
 
     value: float = Field(
-        0.5,
+        default=0.5,
         ge=0.0,
         le=1.0,
         title="Value",
@@ -95,12 +91,20 @@ class CustomInitializationSpec(AbstractInitializationSpec):
         description="Custom parameters provided by the user.",
     )
 
+    # The three checks stay field validators because of fast mode: the dtype check is
+    # ``@always_validate`` (it casts and warns), so it runs there while range and rank are skipped, and
+    # range has to precede it. Moving range and rank onto the construction path would run them in fast
+    # mode and change which error comes first.
     @field_validator("params")
     @classmethod
     def _validate_params_range(cls, val: NDArray) -> NDArray:
         """Ensure that all parameter values are between 0 and 1."""
-        if np.any((val < 0) | (val > 1)):
-            raise ValidationError("'params' need to be between 0 and 1.")
+        from flexcompute.em.invdes.schema.initialization import (
+            CustomInitializationSpec as CustomInitializationSpecSchema,
+        )
+
+        carrier = CustomInitializationSpecSchema.model_construct(params=val)
+        raise_first_error(validate_params_range(carrier), ValidationError)
         return val
 
     @field_validator("params")
@@ -108,31 +112,40 @@ class CustomInitializationSpec(AbstractInitializationSpec):
     @always_validate
     def _validate_params_dtype(cls, val: NDArray) -> NDArray:
         """Ensure that params is real-valued."""
+        from flexcompute.em.invdes.schema.initialization import (
+            CustomInitializationSpec as CustomInitializationSpecSchema,
+        )
+
+        carrier = CustomInitializationSpecSchema.model_construct(params=val)
+        raise_first_error(validate_params_dtype(carrier), ValidationError)
         if np.issubdtype(val.dtype, np.bool_):
             td.log.warning(
                 "Got a boolean array for 'params'. This will be treated as a floating point array."
             )
             val = val.astype(float)
-        elif not np.issubdtype(val.dtype, np.floating):
-            raise ValidationError(f"'params' need to be real-valued, but got '{val.dtype}'.")
         return val
 
     @field_validator("params")
     @classmethod
     def _validate_params_3d(cls, val: NDArray) -> NDArray:
         """Ensure that params is a 3D array."""
-        if val.ndim != 3:
-            raise ValidationError(f"'params' must be 3D, but got {val.ndim}D.")
+        from flexcompute.em.invdes.schema.initialization import (
+            CustomInitializationSpec as CustomInitializationSpecSchema,
+        )
+
+        carrier = CustomInitializationSpecSchema.model_construct(params=val)
+        raise_first_error(validate_params_rank(carrier), ValidationError)
         return val
 
     def create_parameters(self, shape: tuple[int, ...]) -> NDArray:
         """Return the custom parameters provided by the user."""
+        from flexcompute.em.invdes.schema.initialization import (
+            CustomInitializationSpec as CustomInitializationSpecSchema,
+        )
+
         params = np.asarray(self.params)
-        if params.shape != shape:
-            raise ValueError(
-                f"Provided 'params.shape' ('{params.shape}') does not match "
-                f"the shape of the custom parameters ('{shape}')."
-            )
+        carrier = CustomInitializationSpecSchema.model_construct(params=params)
+        raise_first_error(validate_params_shape(carrier, shape), ValueError)
         return params
 
 

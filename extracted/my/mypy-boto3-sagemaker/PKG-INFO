@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: mypy-boto3-sagemaker
-Version: 1.44.9
-Summary: Type annotations for boto3 SageMaker 1.44.9 service generated with mypy-boto3-builder 8.12.0
+Version: 1.44.15
+Summary: Type annotations for boto3 SageMaker 1.44.15 service generated with mypy-boto3-builder 8.12.0
 Author-email: Vlad Emelianov <vlad.emelianov.nz@gmail.com>
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/youtype/mypy_boto3_builder
@@ -42,7 +42,7 @@ Dynamic: license-file
 
 ![boto3.typed](https://github.com/youtype/mypy_boto3_builder/raw/main/logo.png)
 
-Type annotations for [boto3 SageMaker 1.44.9](https://pypi.org/project/boto3/)
+Type annotations for [boto3 SageMaker 1.44.15](https://pypi.org/project/boto3/)
 compatible with [VSCode](https://code.visualstudio.com/),
 [PyCharm](https://www.jetbrains.com/pycharm/),
 [Emacs](https://www.gnu.org/software/emacs/),
@@ -105,7 +105,7 @@ You can generate type annotations for `boto3` package locally with
 isolation.
 
 1. Run mypy-boto3-builder in your package root directory:
-   `uvx --with 'boto3==1.44.9' mypy-boto3-builder`
+   `uvx --with 'boto3==1.44.15' mypy-boto3-builder`
 2. Select `boto3-stubs` AWS SDK.
 3. Add `SageMaker` service.
 4. Use provided commands to install generated packages.
@@ -355,6 +355,7 @@ from mypy_boto3_sagemaker.paginator import (
     ListAssociationsPaginator,
     ListAutoMLJobsPaginator,
     ListCandidatesForAutoMLJobPaginator,
+    ListCandidatesPaginator,
     ListCapacityReservationsPaginator,
     ListClusterEventsPaginator,
     ListClusterExtensionVersionsPaginator,
@@ -393,6 +394,7 @@ from mypy_boto3_sagemaker.paginator import (
     ListJobsPaginator,
     ListLabelingJobsForWorkteamPaginator,
     ListLabelingJobsPaginator,
+    ListLeaderboardsPaginator,
     ListLineageGroupsPaginator,
     ListMlflowAppsPaginator,
     ListMlflowTrackingServersPaginator,
@@ -402,6 +404,8 @@ from mypy_boto3_sagemaker.paginator import (
     ListModelCardsPaginator,
     ListModelExplainabilityJobDefinitionsPaginator,
     ListModelMetadataPaginator,
+    ListModelMonitorConfigsPaginator,
+    ListModelMonitorExecutionsPaginator,
     ListModelPackageGroupsPaginator,
     ListModelPackagesPaginator,
     ListModelQualityJobDefinitionsPaginator,
@@ -479,6 +483,7 @@ list_auto_ml_jobs_paginator: ListAutoMLJobsPaginator = client.get_paginator("lis
 list_candidates_for_auto_ml_job_paginator: ListCandidatesForAutoMLJobPaginator = (
     client.get_paginator("list_candidates_for_auto_ml_job")
 )
+list_candidates_paginator: ListCandidatesPaginator = client.get_paginator("list_candidates")
 list_capacity_reservations_paginator: ListCapacityReservationsPaginator = client.get_paginator(
     "list_capacity_reservations"
 )
@@ -571,6 +576,7 @@ list_labeling_jobs_for_workteam_paginator: ListLabelingJobsForWorkteamPaginator 
     client.get_paginator("list_labeling_jobs_for_workteam")
 )
 list_labeling_jobs_paginator: ListLabelingJobsPaginator = client.get_paginator("list_labeling_jobs")
+list_leaderboards_paginator: ListLeaderboardsPaginator = client.get_paginator("list_leaderboards")
 list_lineage_groups_paginator: ListLineageGroupsPaginator = client.get_paginator(
     "list_lineage_groups"
 )
@@ -593,6 +599,12 @@ list_model_explainability_job_definitions_paginator: ListModelExplainabilityJobD
 )
 list_model_metadata_paginator: ListModelMetadataPaginator = client.get_paginator(
     "list_model_metadata"
+)
+list_model_monitor_configs_paginator: ListModelMonitorConfigsPaginator = client.get_paginator(
+    "list_model_monitor_configs"
+)
+list_model_monitor_executions_paginator: ListModelMonitorExecutionsPaginator = client.get_paginator(
+    "list_model_monitor_executions"
 )
 list_model_package_groups_paginator: ListModelPackageGroupsPaginator = client.get_paginator(
     "list_model_package_groups"

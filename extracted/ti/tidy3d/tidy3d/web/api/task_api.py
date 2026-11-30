@@ -14,10 +14,16 @@ from typing import TYPE_CHECKING, Any
 from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeElapsedColumn
 
 from tidy3d.components.medium import AbstractCustomMedium
-from tidy3d.components.mode.mode_solver import ModeSolver
+from tidy3d.components.medium.protected import (
+    has_protected_media,
+    protected_asset_refs,
+    warn_protected_surrogate,
+)
+from tidy3d.components.mode.mode_solver import ModeSolver, warn_mode_solver_deprecated
 from tidy3d.components.mode.simulation import ModeSimulation
+from tidy3d.components.simulation import Simulation
+from tidy3d.components.tcad.mesher import VolumeMesher
 from tidy3d.components.tcad.simulation.heat_charge import HeatChargeSimulation, TCADAnalysisTypes
-from tidy3d.components.workflow import resolve_workflow
 from tidy3d.config import config
 from tidy3d.exceptions import DataError, WebError, format_chained_exception_message
 from tidy3d.log import get_logging_console, log
@@ -28,24 +34,33 @@ from tidy3d.web.api.states import (
     END_STATES,
     ERROR_STATES,
     MAX_STEPS,
+    POSTPROCESS_STATES,
     PRE_VALIDATE_STATES,
     STATE_PROGRESS_PERCENTAGE,
+    SUCCESS_STATES,
     status_to_stage,
 )
+from tidy3d.web.api.workflow_model import is_foreign_model, resolve_product_workflow
 from tidy3d.web.cache import resolve_local_cache
+from tidy3d.web.core.client_identity import get_client_identity
 from tidy3d.web.core.constants import (
     CM_DATA_HDF5_GZ,
     MODE_DATA_HDF5_GZ,
-    MODE_FILE_HDF5_GZ,
-    MODELER_FILE_HDF5_GZ,
     SIM_FILE_HDF5,
-    SIM_FILE_HDF5_GZ,
     SIMULATION_DATA_HDF5_GZ,
 )
+from tidy3d.web.core.exceptions import WebError as CoreWebError
+from tidy3d.web.core.http_util import http
 from tidy3d.web.core.s3utils import upload_file
 from tidy3d.web.core.task_core import BatchTask, Folder, SimulationTask, TaskFactory, WebTask
 from tidy3d.web.core.task_info import ChargeType, TaskInfo
-from tidy3d.web.core.types import TaskType
+from tidy3d.web.core.types import MODELER_GROUP_TASK_TYPE, MODELER_TASK_TYPES, PayType, TaskType
+from tidy3d.web.core.workspace import resolve_task_context
+from tidy3d.web.execution_cost_limit import (
+    execution_flexcredit_cost_reserved,
+    execution_flexcredit_limit_enabled,
+    reserve_execution_flexcredit_costs,
+)
 
 from .connect_util import REFRESH_TIME, get_grid_points_str, get_time_steps_str, wait_for_connection
 from .run_options import (
@@ -54,11 +69,12 @@ from .run_options import (
     resolve_run_start_options,
     resolve_upload_options,
     resolve_vgpu_start_options,
+    validate_vgpu_allocation,
 )
 from .tidy3d_stub import Tidy3dStub, Tidy3dStubData, task_type_name_of
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Sequence
     from os import PathLike
     from typing import Literal
 
@@ -67,14 +83,19 @@ if TYPE_CHECKING:
     from tidy3d.web.cache import CacheEntry
     from tidy3d.web.core.constants import TaskId
     from tidy3d.web.core.task_info import BatchDetail
-    from tidy3d.web.core.types import PayType
 
 
 RUN_REFRESH_TIME = 1.0
 SIM_FILE_JSON = "simulation.json"
 
 GUI_SUPPORTED_TASK_TYPES = ["FDTD", "MODE_SOLVER", "HEAT", "TERMINAL_CM"]
-BETA_TASK_TYPES = ["HEAT", "EME", "HEAT_CHARGE", "VOLUME_MESH"]
+BETA_TASK_TYPES = ["HEAT", "EME", "HEAT_CHARGE", "VOLUME_MESH", "THERMAL_SYSTEM"]
+RUN_PROGRESS_TASK_TYPES = {
+    TaskType.EME.name,
+    TaskType.MODE.name,
+    TaskType.MODE_SOLVER.name,
+    TaskType.THERMAL_SYSTEM.name,
+}
 SOLVER_NAME = {
     "FDTD": "FDTD",
     "MODE_SOLVER": "Mode",
@@ -83,7 +104,72 @@ SOLVER_NAME = {
     "HEAT": "Heat",
     "HEAT_CHARGE": "HeatCharge",
     "VOLUME_MESH": "VolumeMesher",
+    "THERMAL_SYSTEM": "ThermalSystem",
 }
+
+_PRODUCT_MODEL_OUTSIDE_PRODUCT_WEB_MESSAGE = (
+    "Product workflow models are submitted through their product's web module, for example "
+    "'flexcompute.rf.web' for FlexRF models, not through 'tidy3d.web' directly."
+)
+
+
+def _preprocess_cache_mode(
+    simulation: WorkflowOperationType,
+    *,
+    simulation_type: str | None,
+    parent_tasks: list[str] | tuple[str, ...] | None,
+    store_preprocess_cache: bool,
+) -> str:
+    """Resolve the task mode for an explicit ordinary-FDTD cache request."""
+    ordinary_fdtd = (
+        isinstance(simulation, Simulation)
+        and simulation.simulation_type == "tidy3d"
+        and simulation_type in {None, "tidy3d"}
+    )
+
+    if store_preprocess_cache:
+        if parent_tasks:
+            raise DataError(
+                "A preprocess-cache producer cannot also consume a parent preprocess cache."
+            )
+        if not ordinary_fdtd:
+            raise DataError(
+                "'store_preprocess_cache=True' is supported only for ordinary, non-autograd "
+                "FDTD simulations."
+            )
+        return "export"
+
+    if parent_tasks and ordinary_fdtd:
+        if len(parent_tasks) != 1:
+            raise DataError(
+                "An ordinary FDTD preprocess-cache consumer requires exactly one parent task ID."
+            )
+        return "load"
+
+    return "off"
+
+
+def _validate_preprocess_cache_eligibility(simulation: WorkflowOperationType, mode: str) -> None:
+    """Reject unsupported producer and consumer simulations before task allocation."""
+    if mode == "off":
+        return
+    error = simulation._preprocess_cache_ineligibility()
+    if error is not None:
+        message, location = error
+        suffix = "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in location)
+        raise DataError(f"Invalid preprocess-cache simulation{suffix}: {message}")
+
+
+# RF clients identify with the flex-rf: protocol family; the service recognizes RF requests by
+# this prefix, which is a wire identifier, not the package name.
+RF_PROTOCOL_PREFIX = "flex-rf:"
+
+
+def _active_product_protocol() -> str | None:
+    """Return the product protocol owned by the active client context, if any."""
+    identity = get_client_identity()
+    protocol = identity.protocol_version if identity is not None else None
+    return protocol if protocol and protocol.startswith(RF_PROTOCOL_PREFIX) else None
 
 
 @dataclass(frozen=True)
@@ -109,11 +195,10 @@ DEFAULT_DATA_FILENAME = {
     TaskType.HEAT.name: "simulation_data.hdf5",
     TaskType.HEAT_CHARGE.name: "simulation_data.hdf5",
     TaskType.VOLUME_MESH.name: "simulation_data.hdf5",
+    TaskType.THERMAL_SYSTEM.name: "simulation_data.hdf5",
     TaskType.MODAL_CM.name: "cm_data.hdf5",
     TaskType.TERMINAL_CM.name: "cm_data.hdf5",
-    "COMPONENT_MODELER": "cm_data.hdf5",
-    "TERMINAL_COMPONENT_MODELER": "cm_data.hdf5",
-    "RF": "cm_data.hdf5",
+    MODELER_GROUP_TASK_TYPE: "cm_data.hdf5",
 }
 
 
@@ -217,7 +302,7 @@ def _task_type_from_task(task: WebTask, task_type: str | None = None) -> str | N
     if isinstance(task_type, TaskType):
         task_type = task_type.name
     if isinstance(task, BatchTask):
-        return task_type or "RF"
+        return task_type or MODELER_GROUP_TASK_TYPE
     return task_type
 
 
@@ -282,7 +367,7 @@ def _get_task_urls(
     group_id: str | None = None,
 ) -> tuple[str, str | None]:
     """Log task and folder links to the web UI."""
-    if task_type in ["RF", "TERMINAL_CM", "MODAL_CM"]:
+    if task_type in MODELER_TASK_TYPES:
         url = _get_url_rf(group_id or resource_id)
     else:
         url = _get_url(resource_id)
@@ -310,6 +395,10 @@ def _batch_detail_error(resource_id: str) -> WebError | None:
 
     if status not in ERROR_STATES:
         return None
+
+    block_info = batch_detail.taskBlockInfo
+    if status == "blocked" and block_info and block_info.taskBlockMsg:
+        raise WebError(f"Batch '{resource_id}' is blocked: {block_info.taskBlockMsg}")
 
     if hasattr(batch_detail, "validateErrors") and batch_detail.validateErrors:
         try:
@@ -432,16 +521,44 @@ def restore_simulation_if_cached(
     path: PathLike | None = None,
     reduce_simulation: Literal["auto", True, False] = "auto",
     verbose: bool = True,
+    required_metadata_flags: Sequence[str] = (),
 ) -> tuple[PathLike | None, TaskId | None]:
-    """Attempt to restore simulation data from a local cache entry, if available."""
+    """Attempt to restore simulation data from a local cache entry, if available.
+
+    ``required_metadata_flags`` names entry-metadata keys that must be truthy for the
+    entry to count as a hit; entries written before a flag existed are treated as
+    misses.
+
+    Autograd forward simulations additionally always require the sample-set sidecar
+    flag: every restore path (sync and async strategies, ``Job.load_if_cached``, and
+    batch step restores) funnels through this function, and a cached parent whose
+    upload predates the sidecar cannot feed a remote backward task — treating it as
+    a miss makes the forward rerun actually produce a usable parent.
+    """
+    required_metadata_flags = tuple(required_metadata_flags)
+    if getattr(simulation, "simulation_type", None) == "autograd_fwd":
+        from tidy3d.web.api.autograd.constants import AUTOGRAD_SIDECAR_CACHE_FLAG
+
+        if AUTOGRAD_SIDECAR_CACHE_FLAG not in required_metadata_flags:
+            required_metadata_flags += (AUTOGRAD_SIDECAR_CACHE_FLAG,)
+
     simulation_cache = resolve_local_cache()
     retrieved_simulation_path = None
     cached_task_id = None
     if simulation_cache is not None:
         sim_for_cache = simulation
-        if isinstance(simulation, ModeSolver | ModeSimulation):
+        if isinstance(simulation, ModeSolver):
             sim_for_cache = get_reduced_simulation(simulation, reduce_simulation)
         entry = simulation_cache.try_fetch(simulation=sim_for_cache, verbose=verbose)
+        if entry is not None and any(
+            not entry.metadata.get(flag) for flag in required_metadata_flags
+        ):
+            log.info(
+                "Ignoring local cache entry for this simulation: it was created without "
+                f"required capabilities {list(required_metadata_flags)} (likely by an "
+                "older tidy3d version); rerunning instead of restoring."
+            )
+            entry = None
         if entry is not None:
             if path is not None:
                 copied = _copy_simulation_data_from_cache_entry(entry, path)
@@ -489,11 +606,18 @@ def load_simulation_if_cached(
 
 def _upload_sidecar_artifacts(
     resource_id: TaskId,
-    sidecar_artifacts: Mapping[str, Tidy3dBaseModel],
+    sidecar_artifacts: Mapping[str, Tidy3dBaseModel | Path],
     verbose: bool,
 ) -> None:
-    """Serialize and upload internal sidecar artifacts for an allocated task."""
+    """Serialize and upload internal sidecar artifacts for an allocated task.
+
+    A ``Path`` value is a file the caller already serialized (and owns); it is uploaded
+    as-is.
+    """
     for remote_filename, artifact in sidecar_artifacts.items():
+        if isinstance(artifact, Path):
+            upload_file(resource_id, artifact, remote_filename, verbose=verbose)
+            continue
         suffix = "".join(Path(remote_filename).suffixes) or ".hdf5"
         handle, fname = tempfile.mkstemp(suffix=suffix)
         os.close(handle)
@@ -523,6 +647,7 @@ def upload(
     reduce_simulation: Literal["auto", True, False] = "auto",
     verbose_estimate_cost: bool | None = None,
     _workflow_step: bool = False,
+    store_preprocess_cache: bool = False,
 ) -> TaskId:
     return _upload(
         simulation=simulation,
@@ -537,6 +662,7 @@ def upload(
         solver_version=solver_version,
         reduce_simulation=reduce_simulation,
         verbose_estimate_cost=verbose_estimate_cost,
+        store_preprocess_cache=store_preprocess_cache,
         _workflow_step=_workflow_step,
     )
 
@@ -556,13 +682,33 @@ def _upload(
     reduce_simulation: Literal["auto", True, False] = "auto",
     verbose_estimate_cost: bool | None = None,
     _workflow_step: bool = False,
-    _sidecar_artifacts: Mapping[str, Tidy3dBaseModel] | None = None,
+    _sidecar_artifacts: Mapping[str, Tidy3dBaseModel | Path] | None = None,
+    store_preprocess_cache: bool = False,
 ) -> TaskId:
     """Private upload implementation with optional internal sidecar artifacts."""
     _raise_if_upload_container(simulation)
 
+    if isinstance(simulation, ModeSolver):
+        warn_mode_solver_deprecated()
+    protected_input = has_protected_media(simulation)
+    if isinstance(simulation, ModeSolver) and protected_input:
+        raise WebError(
+            "Protected media are not supported for direct ModeSolver upload. "
+            "Use hosted ModeSimulation through tidy3d.web instead."
+        )
+    if protected_input and not isinstance(
+        simulation, Simulation | ModeSimulation | HeatChargeSimulation | VolumeMesher
+    ):
+        raise WebError(
+            "Protected media are only supported for hosted FDTD Simulation, hosted "
+            "ModeSimulation, and hosted heat, charge and volume-meshing uploads."
+        )
+
+    if _active_product_protocol() is None and is_foreign_model(simulation):
+        raise DataError(_PRODUCT_MODEL_OUTSIDE_PRODUCT_WEB_MESSAGE)
+
     if not _workflow_step:
-        workflow = resolve_workflow(simulation)
+        workflow = resolve_product_workflow(simulation)
         if len(workflow.steps) > 1:
             raise DataError(
                 "'web.upload()' does not support multi-step simulations. "
@@ -578,9 +724,27 @@ def _upload(
         solver_version=solver_version,
         simulation_type=simulation_type,
     )
+    preprocess_cache_mode = _preprocess_cache_mode(
+        simulation,
+        simulation_type=upload_options.simulation_type,
+        parent_tasks=parent_tasks,
+        store_preprocess_cache=store_preprocess_cache,
+    )
+    if not _workflow_step:
+        _validate_preprocess_cache_eligibility(simulation, preprocess_cache_mode)
 
     if isinstance(simulation, ModeSolver | ModeSimulation):
         simulation = get_reduced_simulation(simulation, reduce_simulation)
+
+    if has_protected_media(simulation):
+        if getattr(config, "profile", "default") == "nexus":
+            raise WebError(
+                "Protected media are not supported for Nexus execution. "
+                "Use the hosted Tidy3D cloud execution path."
+            )
+        if any(ref.encrypted_payload is None for ref in protected_asset_refs(simulation)):
+            raise WebError("Protected assets require their encrypted payload for hosted upload.")
+        warn_protected_surrogate(simulation, "Hosted upload")
 
     stub = Tidy3dStub(simulation=simulation)
     stub.validate_pre_upload(source_required=source_required)
@@ -599,6 +763,7 @@ def _upload(
         upload_options.simulation_type,
         parent_tasks,
         "Gz",
+        preprocess_cache_mode=preprocess_cache_mode,
     )
 
     group_id = getattr(task, "groupId", None)
@@ -619,17 +784,10 @@ def _upload(
             console.log(f"View task using web UI at [link={url}]'{url}'[/link].")
             console.log(f"Task folder: [link={folder_url}]'{task.folder_name}'[/link].")
 
-    remote_sim_file = SIM_FILE_HDF5_GZ
-    if task_type == "MODE_SOLVER":
-        remote_sim_file = MODE_FILE_HDF5_GZ
-    elif task_type in ["RF", "TERMINAL_CM", "MODAL_CM"]:
-        remote_sim_file = MODELER_FILE_HDF5_GZ
-
     task.upload_simulation(
         stub=stub,
         verbose=verbose,
         progress_callback=progress_callback,
-        remote_sim_file=remote_sim_file,
     )
     if _sidecar_artifacts is not None:
         _upload_sidecar_artifacts(resource_id, _sidecar_artifacts, verbose=verbose)
@@ -641,17 +799,38 @@ def _upload(
         verbose=verbose_estimate_cost,
     )
 
-    task.validate_post_upload(parent_tasks=parent_tasks)
+    task.validate_post_upload(
+        parent_tasks=parent_tasks,
+        preprocess_cache_mode=preprocess_cache_mode,
+    )
 
     return resource_id
 
 
 @wait_for_connection
-def get_info(task_id: TaskId, verbose: bool = True) -> TaskInfo | BatchDetail:
+def _get_task_detail(task: WebTask) -> TaskInfo | BatchDetail:
+    """Retry a detail read without restarting the enclosing workflow or enriching metadata."""
+    return task.detail()
+
+
+@wait_for_connection
+def _get_task_info(task_id: TaskId, verbose: bool = True) -> TaskInfo | BatchDetail:
+    """Read task information for polling without resolving project metadata."""
     task = TaskFactory.get(task_id, verbose=verbose)
     if not task:
         raise ValueError("Task not found.")
-    return task.detail()
+    return _get_task_detail(task)
+
+
+@wait_for_connection
+def get_info(task_id: TaskId, verbose: bool = True) -> TaskInfo | BatchDetail:
+    info = _get_task_info(task_id, verbose=verbose)
+    if isinstance(info, TaskInfo):
+        try:
+            info, _ = resolve_task_context(info, include_operation=True)
+        except CoreWebError as exc:
+            log.warning(f"{exc} Returning task details only.")
+    return info
 
 
 @wait_for_connection
@@ -664,6 +843,7 @@ def start(
     vgpu_allocation: int | None = None,
     ignore_memory_limit: bool | None = None,
 ) -> None:
+    validate_vgpu_allocation(vgpu_allocation, apply_config_default=False)
     task = TaskFactory.get(task_id)
     if not task:
         raise ValueError("Task not found.")
@@ -695,6 +875,17 @@ def start(
         resolved_priority = vgpu_options.priority
         resolved_vgpu_allocation = vgpu_options.vgpu_allocation
         resolved_ignore_memory_limit = vgpu_options.ignore_memory_limit
+    if (
+        execution_flexcredit_limit_enabled()
+        and resolved_pay_type != PayType.VGPU
+        and not execution_flexcredit_cost_reserved(task_id)
+    ):
+        estimate = estimate_cost_info(
+            task_id,
+            verbose=False,
+            solver_version=dispatch_options.solver_version,
+        )
+        reserve_execution_flexcredit_costs({task_id: estimate.maximum})
     task.submit(
         solver_version=dispatch_options.solver_version,
         worker_group=dispatch_options.worker_group,
@@ -703,6 +894,45 @@ def start(
         vgpu_allocation=resolved_vgpu_allocation,
         ignore_memory_limit=resolved_ignore_memory_limit,
         additional_payload=dispatch_options.additional_payload,
+    )
+
+
+def _log_remote_cache_hit(task_id: TaskId) -> None:
+    """Check once for optional cache feedback without retrying an accepted submission."""
+    if not config.web.enable_caching or TaskFactory._REGISTRY.get(task_id) is BatchTask:
+        return
+    try:
+        info = SimulationTask(taskId=task_id).detail()
+    except Exception as error:
+        log.warning(
+            f"Task '{task_id}' was submitted, but remote cache reuse could not be checked: {error}"
+        )
+        return
+    if not info.useCaching:
+        return
+
+    workspace: str | None = info.workspace
+    if workspace is None and info.groupId:
+        try:
+            group = http.get(
+                f"tidy3d/group/{info.groupId}",
+                params={"version": info.version},
+                suppress_404=True,
+            )
+            workspace = ((group or {}).get("workspaceItem") or {}).get("type", "").lower()
+        except Exception as error:
+            log.warning(f"Could not determine the workspace for cached task '{task_id}': {error}")
+
+    cache_label = "Server-side cache"
+    origin = "an earlier simulation run"
+    if workspace == "shared":
+        cache_label = "Shared workspace cache"
+        origin = "an earlier run in this shared workspace. Another member may have started that run"
+    elif workspace == "private":
+        origin = "one of your earlier runs"
+    get_logging_console().log(
+        f"{cache_label}: task '{info.taskName or task_id}' ({task_id}) reused results from "
+        f"{origin}. The solver did not run again."
     )
 
 
@@ -723,13 +953,16 @@ def _get_batch_detail_handle_error_status(batch: BatchTask) -> BatchDetail:
     return detail
 
 
+@wait_for_connection
 def get_status(task_id: TaskId) -> str:
     """Get the status of a task. Raises an error if status is ``error``."""
     task = TaskFactory.get(task_id)
     if isinstance(task, BatchTask):
         return _get_batch_detail_handle_error_status(task).status
 
-    task_info = get_info(task_id)
+    if not task:
+        raise ValueError("Task not found.")
+    task_info = _get_task_detail(task)
     status = task_info.status
     if status == "visualize":
         return "success"
@@ -890,17 +1123,19 @@ def monitor(task_id: TaskId, verbose: bool = True, worker_group: str | None = No
     """Print the real time task progress until completion."""
     del worker_group
 
-    task_kind = TaskFactory.get_kind(task_id)
-    if task_kind is BatchTask:
+    task = TaskFactory.get(task_id)
+    if isinstance(task, BatchTask):
         return _monitor_modeler_batch(task_id, verbose=verbose)
+    if not task:
+        raise ValueError("Task not found.")
 
     console = get_logging_console() if verbose else None
-    task_info = get_info(task_id)
+    task_info = _get_task_detail(task)
     task_name = task_info.taskName
     task_type = task_info.taskType
 
     def get_estimated_cost() -> float:
-        task_info_local = get_info(task_id)
+        task_info_local = _get_task_detail(task)
         block_info = task_info_local.taskBlockInfo
         if block_info and block_info.chargeType == ChargeType.FREE:
             est_flex_unit = 0
@@ -960,6 +1195,7 @@ def monitor(task_id: TaskId, verbose: bool = True, worker_group: str | None = No
             with Progress(console=console) as progress:
                 pbar_pd = progress.add_task("% done", total=100)
                 perc_done, _ = get_run_info(task_id)
+                progress.update(pbar_pd, completed=perc_done or 0, refresh=True)
 
                 while (
                     perc_done is not None and perc_done < 100 and get_status(task_id) == "running"
@@ -969,6 +1205,7 @@ def monitor(task_id: TaskId, verbose: bool = True, worker_group: str | None = No
                         pbar_pd,
                         completed=perc_done,
                         description=f"solver progress (field decay = {field_decay:.2e})",
+                        refresh=True,
                     )
                     time.sleep(RUN_REFRESH_TIME)
 
@@ -982,19 +1219,36 @@ def monitor(task_id: TaskId, verbose: bool = True, worker_group: str | None = No
                     refresh=True,
                     description=f"solver progress (field decay = {field_decay:.2e})",
                 )
-        elif task_type == "EME":
+        elif task_type in RUN_PROGRESS_TASK_TYPES:
             with Progress(console=console) as progress:
                 pbar_pd = progress.add_task("% done", total=100)
                 perc_done, _ = get_run_info(task_id)
+                progress.update(pbar_pd, completed=perc_done or 0, refresh=True)
+                status = get_status(task_id)
 
-                while (
-                    perc_done is not None and perc_done < 100 and get_status(task_id) == "running"
-                ):
+                while perc_done is not None and perc_done < 100 and status == "running":
                     perc_done, _ = get_run_info(task_id)
-                    progress.update(pbar_pd, completed=perc_done, description="solver progress")
+                    progress.update(
+                        pbar_pd,
+                        completed=perc_done,
+                        description="solver progress",
+                        refresh=True,
+                    )
                     time.sleep(RUN_REFRESH_TIME)
+                    status = get_status(task_id)
 
-                progress.update(pbar_pd, completed=100, refresh=True, description="solver progress")
+                final_perc_done, _ = get_run_info(task_id)
+                if status in POSTPROCESS_STATES | SUCCESS_STATES:
+                    progress.update(
+                        pbar_pd, completed=100, refresh=True, description="solver progress"
+                    )
+                elif final_perc_done is not None:
+                    progress.update(
+                        pbar_pd,
+                        completed=final_perc_done,
+                        refresh=True,
+                        description="solver progress",
+                    )
         else:
             while get_status(task_id) == "running":
                 _ = get_run_info(task_id)
@@ -1106,10 +1360,12 @@ def load(
     simulation_cache = resolve_local_cache()
     should_store_in_cache = store_in_cache and simulation_cache is not None and not from_cache
     if should_store_in_cache and (not reuse_existing_path or cache_simulation is not None):
-        if reuse_existing_path:
+        if cache_simulation is not None:
             workflow_type = task_type_name_of(cache_simulation)
         else:
-            info = get_info(task_id, verbose=False)
+            info = _get_task_info(task_id, verbose=False)
+            if (getattr(info, "protocolVersion", None) or "").startswith(RF_PROTOCOL_PREFIX):
+                return stub_data
             workflow_type = getattr(info, "taskType", None)
         if workflow_type != TaskType.MODE_SOLVER.name:
             simulation, should_store = _cache_simulation_for_load(
@@ -1119,12 +1375,20 @@ def load(
                 cache_simulation=cache_simulation,
             )
             if should_store:
+                extra_metadata = None
+                if getattr(simulation, "simulation_type", None) == "autograd_fwd":
+                    # uploads from this client always include the sample-set sidecar,
+                    # so record that capability for remote-gradient cache restores
+                    from tidy3d.web.api.autograd.constants import AUTOGRAD_SIDECAR_CACHE_FLAG
+
+                    extra_metadata = {AUTOGRAD_SIDECAR_CACHE_FLAG: True}
                 simulation_cache.store_result(
                     stub_data=stub_data,
                     task_id=task_id,
                     path=path,
                     workflow_type=workflow_type,
                     simulation=simulation,
+                    extra_metadata=extra_metadata,
                 )
 
     return stub_data
@@ -1208,19 +1472,10 @@ def download_simulation(
     if isinstance(task, BatchTask):
         raise NotImplementedError("Operation not implemented for modeler batches.")
 
-    task_type = _task_type_from_task(task)
-    if task_type is None:
-        info = get_info(task_id, verbose=False)
-        task_type = getattr(info, "taskType", None)
-
-    remote_sim_file = (
-        MODE_FILE_HDF5_GZ if task_type == TaskType.MODE_SOLVER.name else SIM_FILE_HDF5_GZ
-    )
     task.get_simulation_hdf5(
         path,
         verbose=verbose,
         progress_callback=progress_callback,
-        remote_sim_file=remote_sim_file,
     )
 
 
@@ -1315,6 +1570,8 @@ def estimate_cost_info(
 
     task = TaskFactory.get(task_id, verbose=False)
     detail = task.detail()
+    if solver_version is None:
+        solver_version = config.run.solver_version
     if isinstance(task, BatchTask):
         check_task_type = "FDTD" if detail.taskType == "MODAL_CM" else "RF_FDTD"
         status = detail.status.lower()
@@ -1337,13 +1594,23 @@ def estimate_cost_info(
             _log_flex_credit_estimate(console, estimate)
         return estimate
 
+    if detail.useCaching:
+        estimate = FlexCreditEstimate(
+            maximum=0.0, task_type=detail.taskType, is_final_billed_cost=True
+        )
+        if verbose:
+            console.log(
+                "Estimated FlexCredit cost: 0.000. Results reused from the server cache at no charge."
+            )
+        return estimate
+
     task.estimate_cost(solver_version=solver_version)
-    task_info = get_info(task_id)
+    task_info = _get_task_detail(task)
     status = task_info.metadataStatus
 
     while status not in ALL_POST_VALIDATE_STATES:
         time.sleep(REFRESH_TIME)
-        task_info = get_info(task_id)
+        task_info = _get_task_detail(task)
         status = task_info.metadataStatus
 
     if status in ERROR_STATES:
@@ -1409,17 +1676,25 @@ def real_cost(task_id: TaskId, verbose: bool = True) -> float | None:
         )
 
     console = get_logging_console() if verbose else None
-    task_info = get_info(task_id)
-    flex_unit = task_info.realFlexUnit
+    task_info = _get_task_info(task_id, verbose=verbose)
+    # Linked task details can still contain the source run's billed cost.
+    cache_hit = getattr(task_info, "useCaching", False)
+    flex_unit = 0.0 if cache_hit else task_info.realFlexUnit
     ori_flex_unit = getattr(task_info, "oriRealFlexUnit", flex_unit)
-    if not flex_unit:
+    if flex_unit == 0 and not cache_hit and task_info.status not in END_STATES:
+        flex_unit = None
+    if flex_unit is None:
         log.warning(
             f"Billed FlexCredit for task '{task_id}' is not available. If the task has been "
             "successfully run, it should be available shortly."
         )
     elif verbose:
         console.log(f"Billed flex credit cost: {flex_unit:1.3f}.")
-        if flex_unit != ori_flex_unit and "FDTD" in task_info.taskType:
+        if (
+            ori_flex_unit is not None
+            and flex_unit > ori_flex_unit
+            and "FDTD" in (task_info.taskType or "")
+        ):
             console.log(
                 "Note: the task cost pro-rated due to early shutoff was below the minimum "
                 "threshold, due to fast shutoff. Decreasing the simulation 'run_time' should "

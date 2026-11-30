@@ -54,10 +54,10 @@ public:
     Database *Get();
     int SourceId(UniqueId uid);
     int OptimisedId(UniqueId uid);
-    int SourceOp(const Operation *op, int ext_key = -1);
+    int SourceOp(const Operation *op, int ext_key = -1, int ext_subgraph_key = -1);
     void AddOptimised(UniqueId fromId, const Operation *to);
     void AddSubOp(UniqueId primaryUid, UniqueId subOpUid);
-    void AddCommand(UniqueId opId, int stream, int cmdIndex, UniqueId id);
+    void AddCommand(UniqueId opId, int stream, int cmdIndex, UniqueId id, int hwId);
     int AddStream();
     void AddAllocations(const LiveRangeGraph *lrGraph);
 };

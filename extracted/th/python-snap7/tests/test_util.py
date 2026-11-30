@@ -3,12 +3,13 @@ import logging
 import pytest
 import unittest
 import struct
-from typing import cast
+from typing import Callable, cast
 from unittest.mock import MagicMock
 
 from snap7 import DB, Row
 from snap7.type import Area, WordLen
-from snap7.util import get_byte, get_time, get_fstring, get_int, get_string, get_wstring
+from snap7.util import BufferTooShortError, getters
+from snap7.util import get_byte, get_s5time, get_time, get_fstring, get_int, get_string, get_wstring
 from snap7.util import set_byte, set_time, set_fstring, set_int, setters
 from snap7.util.db import print_row
 
@@ -249,6 +250,85 @@ class TestS7util(unittest.TestCase):
 
         self.assertEqual(row["testS5time"], "0:00:00.100000")
 
+    def test_get_s5time_ignores_bits_14_and_15(self) -> None:
+        for raw in ("1123", "5123", "9123", "d123"):
+            self.assertEqual(get_s5time(bytearray.fromhex(raw), 0), "0:00:12.300000", raw)
+
+    def test_get_s5time_rejects_non_bcd(self) -> None:
+        with self.assertRaises(ValueError):
+            get_s5time(bytearray.fromhex("1a23"), 0)
+
+    def test_set_s5time(self) -> None:
+        cases: list[tuple[datetime.timedelta | str, str]] = [
+            (datetime.timedelta(0), "0000"),
+            (datetime.timedelta(milliseconds=10), "0001"),
+            (datetime.timedelta(milliseconds=9990), "0999"),
+            (datetime.timedelta(milliseconds=9999), "0999"),  # just below the 100 ms base
+            (datetime.timedelta(milliseconds=99999), "1999"),  # just below the 1 s base
+            (datetime.timedelta(milliseconds=999900), "2999"),  # just below the 10 s base
+            (datetime.timedelta(seconds=10), "1100"),
+            (datetime.timedelta(seconds=12, milliseconds=300), "1123"),
+            (datetime.timedelta(minutes=1, seconds=5, milliseconds=10), "1650"),  # truncated to 100 ms
+            (datetime.timedelta(minutes=10), "2600"),
+            (datetime.timedelta(hours=2, minutes=46, seconds=30), "3999"),
+            ("0:00:12.3", "1123"),
+            ("0:00:12.300000", "1123"),
+        ]
+        for value, expected in cases:
+            data = bytearray(2)
+            setters.set_s5time(data, 0, value)
+            self.assertEqual(data.hex(), expected, value)
+
+    def test_set_s5time_round_trip(self) -> None:
+        test_array = bytearray(_bytearray)
+        row = Row(test_array, test_spec, layout_offset=4)
+        row["testS5time"] = datetime.timedelta(minutes=2, seconds=3)
+        self.assertEqual(row["testS5time"], "0:02:03")
+        row["testS5time"] = "0:00:12.300000"
+        self.assertEqual(row["testS5time"], "0:00:12.300000")
+
+    def test_set_s5time_out_of_range(self) -> None:
+        data = bytearray(2)
+        with self.assertRaises(ValueError):
+            setters.set_s5time(data, 0, datetime.timedelta(hours=2, minutes=46, seconds=31))
+        with self.assertRaises(ValueError):
+            setters.set_s5time(data, 0, datetime.timedelta(milliseconds=-10))
+        with self.assertRaises(ValueError):
+            setters.set_s5time(data, 0, "12s")
+        with self.assertRaises(ValueError):
+            setters.set_s5time(data, 0, "0:75:99")
+        with self.assertRaises(ValueError):
+            setters.set_s5time(data, 0, "0:00:60")
+        with self.assertRaises(TypeError):
+            setters.set_s5time(data, 0, 1500)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            setters.set_s5time(bytearray(1), 0, datetime.timedelta(seconds=1))
+
+    def test_row_64bit_types(self) -> None:
+        spec = """
+0     testLint     LINT
+8     testUlint    ULINT
+16    testLword    LWORD
+24    testLtime    LTIME
+32    testLtod     LTOD
+40    testLdt      LDT
+48    testDt       DT
+"""
+        row = Row(bytearray(56), spec, layout_offset=0)
+        values: dict[str, object] = {
+            "testLint": -9_000_000_000,
+            "testUlint": 2**64 - 1,
+            "testLword": 0xDEADBEEFCAFE,
+            "testLtime": datetime.timedelta(seconds=-1, milliseconds=-500),
+            "testLtod": datetime.timedelta(hours=12, minutes=30),
+            "testLdt": datetime.datetime(2024, 1, 15, 10, 30, 0, 123456),
+        }
+        for name, value in values.items():
+            row[name] = value
+            self.assertEqual(row[name], value, name)
+        row["testDt"] = datetime.datetime(2020, 7, 12, 17, 32, 2, 854000)
+        self.assertEqual(row["testDt"], "2020-07-12T17:32:02.854000")
+
     def test_get_dt(self) -> None:
         """
         DATE_AND_TIME extraction from bytearray
@@ -336,6 +416,48 @@ class TestS7util(unittest.TestCase):
             row["NAME"] = "TrĪt"
         except ValueError:
             pass
+
+    def test_getters_reject_a_short_buffer(self) -> None:
+        def fstring5(buf: bytearray, index: int) -> object:
+            return getters.get_fstring(buf, index, 5)
+
+        def bool0(buf: bytearray, index: int) -> object:
+            return getters.get_bool(buf, index, 0)
+
+        sizes = {
+            "get_byte": 1, "get_word": 2, "get_int": 2, "get_uint": 2, "get_real": 4, "get_dword": 4,
+            "get_dint": 4, "get_udint": 4, "get_s5time": 2, "get_dt": 8, "get_date_time_object": 8,
+            "get_time": 4, "get_usint": 1, "get_sint": 1, "get_lint": 8, "get_lreal": 8, "get_lword": 8,
+            "get_ulint": 8, "get_tod": 4, "get_date": 2, "get_ltime": 8, "get_ltod": 8, "get_ldt": 8,
+            "get_dtl": 12, "get_char": 1, "get_wchar": 2, "get_string": 2, "get_wstring": 4,
+        }  # fmt: skip
+        cases: list[tuple[str, Callable[[bytearray, int], object], int]] = [
+            (name, getattr(getters, name), size) for name, size in sizes.items()
+        ]
+        cases += [("get_fstring", fstring5, 5), ("get_bool", bool0, 1)]
+        for name, getter, size in cases:
+            # One byte short, and the right length starting one byte too late.
+            for buf, index in ((bytearray(size - 1), 0), (bytearray(size), 1)):
+                with self.subTest(getter=name, length=len(buf), index=index):
+                    with self.assertRaises(BufferTooShortError) as raised:
+                        getter(buf, index)
+                    self.assertEqual(
+                        str(raised.exception), f"{size} bytes at index {index} do not fit in a buffer of {len(buf)} bytes"
+                    )
+
+    def test_buffer_too_short_error_is_caught_as_before(self) -> None:
+        # Getters raised IndexError or struct.error for a short buffer, setters ValueError.
+        for caught in (ValueError, IndexError, struct.error):
+            with self.assertRaises(caught):
+                get_int(bytearray(1), 0)
+            with self.assertRaises(caught):
+                set_int(bytearray(1), 0, 1)
+
+    def test_string_content_past_the_buffer_raises_buffer_too_short(self) -> None:
+        with self.assertRaises(BufferTooShortError):
+            get_string(bytearray(b"\x0a\x05abc"), 0)
+        with self.assertRaises(BufferTooShortError):
+            get_wstring(bytearray(b"\x00\x0a\x00\x05\x00a"), 0)
 
     def test_get_fstring(self) -> None:
         data = bytearray(ord(letter) for letter in "hello world    ")
@@ -775,6 +897,14 @@ class TestNewSetters(unittest.TestCase):
         struct.pack_into(">q", data, 0, 1_000_000_000)
         result = get_ltime(data, 0)
         self.assertEqual(result, datetime.timedelta(seconds=1))
+
+    def test_get_ltime_negative_sub_microsecond(self) -> None:
+        from snap7.util.getters import get_ltime
+
+        data = bytearray(8)
+        for ns, expected_us in ((1500, 1), (-1500, -1), (999, 0), (-999, 0), (-1000, -1), (-1_000_001_500, -1_000_001)):
+            struct.pack_into(">q", data, 0, ns)
+            self.assertEqual(get_ltime(data, 0), datetime.timedelta(microseconds=expected_us), ns)
 
     def test_get_ltod(self) -> None:
         from snap7.util.getters import get_ltod

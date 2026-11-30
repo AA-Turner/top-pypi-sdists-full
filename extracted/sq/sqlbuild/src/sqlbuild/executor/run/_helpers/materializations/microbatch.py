@@ -71,6 +71,7 @@ from sqlbuild.cursor_algebra.types import Bound, BoundSentinel, CursorScalar
 from sqlbuild.diagnostics.main.diagnostics_context import diagnostics_context
 from sqlbuild.diagnostics.main.log_debug_event import log_debug_event
 from sqlbuild.errors.contracts.exceptions import ExecutorInputError
+from sqlbuild.executor.auditing.main._audit_failure_message import audit_failure_message
 from sqlbuild.executor.auditing.models import AuditExecutionResult
 from sqlbuild.executor.run._helpers.execution.final_audits import (
     run_delta_scope_audits,
@@ -96,6 +97,7 @@ from sqlbuild.executor.run._helpers.materializations.incremental import (
     _apply_schema_change,
     _execute_dml,
     _widenable_columns,
+    refuse_rows_outside_window,
 )
 from sqlbuild.executor.run._helpers.reuse.fingerprinting import try_write_fingerprint
 from sqlbuild.executor.run._helpers.validation.configured_columns import require_quoted_spelling
@@ -570,12 +572,14 @@ def execute_microbatch_entry(
             build_failed_result(
                 entry=context.entry,
                 phase=ExecutionPhase.AUDIT,
-                error=(
-                    f"final audit for '{context.entry.name}' failed before full-refresh promotion "
-                    if full_refresh_relations is not None
-                    else f"final audit for '{context.entry.name}' failed after target update "
-                )
-                + ("with severity level: error"),
+                error=audit_failure_message(
+                    audit_results=final_audit_run.results,
+                    consequence=(
+                        "full refresh not promoted"
+                        if full_refresh_relations is not None
+                        else "target already updated"
+                    ),
+                ),
                 promoted_relation=targets.target_qualified,
                 warnings=state.warnings,
                 audit_results=state.audit_results,
@@ -2996,9 +3000,9 @@ def _run_microbatch_delta_audits(
         failure=build_failed_result(
             entry=context.entry,
             phase=ExecutionPhase.AUDIT,
-            error=(
-                f"batch {batch.index}: delta audit for '{context.entry.name}' failed before "
-                "target update with severity level: error"
+            error=audit_failure_message(
+                audit_results=delta_audit_run.results,
+                consequence=f"batch {batch.index} not applied to the target",
             ),
             staging_relation=targets.delta_qualified,
             warnings=updated_state.warnings,
@@ -3047,9 +3051,20 @@ def _apply_microbatch_dml(
                 )
             )
             _validate_cursor_output_columns(entry=context.entry, delta_columns=delta_columns)
+            staged_rows: int | None = refuse_rows_outside_window(
+                context=context,
+                delta_qualified=targets.delta_qualified,
+                cursor_window=(render(value=batch.start), render(value=batch.end)),
+                unit="batch",
+                window=_format_batch_window_for_display(batch=batch, entry=context.entry),
+            )
             batch_rows: int | None
             if is_full_refresh and completed_batches == 0:
-                batch_rows = _count_microbatch_delta_rows(context=context, targets=targets)
+                batch_rows = (
+                    staged_rows
+                    if staged_rows is not None
+                    else _count_microbatch_delta_rows(context=context, targets=targets)
+                )
                 context.adapter.create_table_as(
                     connection=context.connection,
                     destination=targets.target_qualified,
@@ -3077,6 +3092,8 @@ def _apply_microbatch_dml(
                 batch_rows = (
                     reported_rows
                     if reported_rows is not None
+                    else staged_rows
+                    if staged_rows is not None
                     else _count_microbatch_delta_rows(context=context, targets=targets)
                 )
     except Exception as exc:

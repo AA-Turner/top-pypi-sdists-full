@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
-
 from typer import BadParameter, CallbackParam, Context
 
 # NOTE: I'm not sure why, but these types must be imported at runtime
@@ -35,7 +33,9 @@ def conf_callback_factory(loader: ConfigLoader) -> ConfigParameterCallback:
     """
 
     def _callback(
-        ctx: Context, param: CallbackParam, param_value: TyperParameterValue
+        ctx: Context,
+        param: CallbackParam,  # noqa: ARG001
+        param_value: TyperParameterValue,
     ) -> TyperParameterValue:
         """Generated typer config parameter callback.
 
@@ -56,7 +56,9 @@ def conf_callback_factory(loader: ConfigLoader) -> ConfigParameterCallback:
             ctx.default_map = ctx.default_map or {}  # Initialize the default map
             ctx.default_map.update(conf)  # Merge the config Dict into default_map
         except Exception as ex:
-            raise BadParameter(str(ex), ctx=ctx, param=param) from ex
+            # NOTE: typer attaches `param` to the error itself. Don't pass it:
+            # typer>=0.29 types it as a private class, not `CallbackParam`.
+            raise BadParameter(str(ex), ctx=ctx) from ex
         return param_value
 
     return _callback
@@ -139,8 +141,8 @@ Returns:
 
 
 def argument_list_callback(
-    ctx: Context, param: CallbackParam, param_value: Optional[List[str]]
-) -> List[str]:
+    ctx: Context, param: CallbackParam, param_value: list[str] | None
+) -> list[str]:
     """Argument list callback.
 
     Note:
@@ -150,10 +152,10 @@ def argument_list_callback(
     Args:
         ctx (typer.Context): typer context
         param (typer.CallbackParam): typer parameter
-        param_value (Optional[List[str]]): typer parameter value
+        param_value (list[str] | None): typer parameter value
 
     Returns:
-        List[str]: argument list
+        list[str]: argument list
     """
     ctx.default_map = ctx.default_map or {}
     default = ctx.default_map.get(param.name, []) if param.name else []

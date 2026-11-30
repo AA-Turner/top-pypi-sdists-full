@@ -72,6 +72,7 @@ __all__ = (
     "DescribeUsageLimitsPaginatorName",
     "GetReservedNodeExchangeConfigurationOptionsPaginatorName",
     "GetReservedNodeExchangeOfferingsPaginatorName",
+    "IdentityFederationValueType",
     "ImpactRankingTypeType",
     "LakehouseIdcRegistrationType",
     "LakehouseRegistrationType",
@@ -168,6 +169,7 @@ GetReservedNodeExchangeConfigurationOptionsPaginatorName = Literal[
     "get_reserved_node_exchange_configuration_options"
 ]
 GetReservedNodeExchangeOfferingsPaginatorName = Literal["get_reserved_node_exchange_offerings"]
+IdentityFederationValueType = Literal["DEFAULT", "FEDERATED", "FEDERATED_WITH_GROUPS"]
 ImpactRankingTypeType = Literal["HIGH", "LOW", "MEDIUM"]
 LakehouseIdcRegistrationType = Literal["Associate", "Disassociate"]
 LakehouseRegistrationType = Literal["Deregister", "Register"]
@@ -237,6 +239,7 @@ ServiceName = Literal[
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -246,6 +249,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -258,6 +262,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -290,6 +295,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -333,6 +339,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

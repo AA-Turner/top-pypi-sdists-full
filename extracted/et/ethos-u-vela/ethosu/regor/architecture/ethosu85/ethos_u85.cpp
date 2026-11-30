@@ -117,6 +117,7 @@ ArchEthosU85::ArchEthosU85() : _subkernelMax(8, 8, 65536), _ofmBlockMax(128, 128
     _weightEncoder = std::make_unique<EthosU85WeightEncoder>(this);
     _rcsGenerator = std::make_unique<EthosU85RCSGenerator>(this);
     _constraints = std::make_unique<EthosU85Constraints>(this);
+    _beatSize = 16;
 }
 
 uint32_t ArchEthosU85::Version()
@@ -190,17 +191,9 @@ std::unique_ptr<ArchitectureOpConfig> ArchEthosU85::GetOpConfig(OpType opType, c
 }
 
 
-std::unique_ptr<ArchitectureOpGroup> ArchEthosU85::CreateOpGroup(const ArchitectureOpGroupQuery &op)
+std::unique_ptr<ArchitectureOpGroup> ArchEthosU85::CreateOpGroup()
 {
-    LOG_TRACE1("Trying to create ArchEthosU85 OpGroup for {}\n", OpTypeToString(op.type));
-
-    auto group = std::make_unique<EthosU85OpGroup>(this);
-    if ( !group->Add(op) )
-    {
-        return nullptr;
-    }
-
-    return group;
+    return std::make_unique<EthosU85OpGroup>(this);
 }
 
 std::vector<uint32_t> ArchEthosU85::ConfigRegisters()
@@ -1401,23 +1394,16 @@ void ArchEthosU85::Call(std::function<void(const std::string &)> callBack)
     callBack(REGOR_ARCH_ETHOSU85);
 }
 
-int EthosU85OpGroup::KeyToOpIndex(int key)
+int EthosU85OpGroup::OpIDToIndex(UniqueId opUID)
 {
-    if ( key > 0 )
+    for ( int i = 0; i < _opsCount; ++i )
     {
-        key = -1;
+        if ( _ops[i].opId == opUID )
+        {
+            return i;
+        }
     }
-
-    else if ( key < 0 )
-    {
-        key = (-key) - 1;
-    }
-
-    if ( key >= _opsCount )
-    {
-        key = -1;
-    }
-    return key;
+    return -1;
 }
 
 bool EthosU85OpGroup::CanStartChain(const ArchitectureOpGroupQuery &op)
@@ -1440,7 +1426,8 @@ int EthosU85OpGroup::ExternalIfms(const ArchitectureOpGroupQuery &op)
     int externalInputs = op.inputs;
     for ( int i = 0; i < op.inputs; i++ )
     {
-        if ( op.ifm[i].isConst && op.ifm[i].shape.Elements() == 1 &&
+        assert(op.ifm[i].IsSet());
+        if ( op.ifm[i].isConst && op.ifm[i].shape.IsScalar() &&
              _arch->SupportsScalar(op.type, op.ifm[i].type, MakeTensorUsage(TensorUsage::IFM, i)) )
         {
             externalInputs -= 1;
@@ -1449,7 +1436,7 @@ int EthosU85OpGroup::ExternalIfms(const ArchitectureOpGroupQuery &op)
     return externalInputs;
 }
 
-bool EthosU85OpGroup::Fuse(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn)
+bool EthosU85OpGroup::Fuse(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn)
 {
     assert(_opsCount > 0);
     if ( !_supportsFusing )
@@ -1463,7 +1450,7 @@ bool EthosU85OpGroup::Fuse(const ArchitectureOpGroupQuery &op, const std::vector
         return false;
     }
 
-    if ( dependsOn.size() > 1 )
+    if ( dependsOn.size() != 1 )
     {
         // Can only fuse with one op
         return false;
@@ -1475,10 +1462,10 @@ bool EthosU85OpGroup::Fuse(const ArchitectureOpGroupQuery &op, const std::vector
         return false;
     }
 
-    int dep = KeyToOpIndex(dependsOn[0]);
+    int dep = OpIDToIndex(dependsOn[0]);
     if ( dep < 0 )
     {
-        // invalid key
+        // invalid op ID
         return false;
     }
     const EthosU85OpGroup::OpInfo &prevOp = _ops[dep];
@@ -1534,7 +1521,7 @@ bool EthosU85OpGroup::Fuse(const ArchitectureOpGroupQuery &op, const std::vector
     return true;
 }
 
-bool EthosU85OpGroup::Chain(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn, int externalInputs)
+bool EthosU85OpGroup::Chain(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn, int externalInputs)
 {
     // This shows a chaining scenario:
     //
@@ -1580,26 +1567,32 @@ bool EthosU85OpGroup::Chain(const ArchitectureOpGroupQuery &op, const std::vecto
         return false;
     }
     const EthosU85OpGroup::OpInfo &primaryOp = _ops[0];
-    for ( int key : dependsOn )
+    const int ofmElements = op.ofm.shape.Elements();
+    if ( primaryOp.ofm.shape.Elements() != ofmElements )
     {
-        int dep = KeyToOpIndex(key);
+        // Chained operations must preserve the primary traversal volume.
+        return false;
+    }
+    bool binary = op.ifm[0].IsSet() && op.ifm[1].IsSet();
+    for ( UniqueId opUID : dependsOn )
+    {
+        int dep = OpIDToIndex(opUID);
         if ( dep < 0 )
         {
             return false;
         }
         const EthosU85OpGroup::OpInfo &prevOp = _ops[dep];
 
-        if ( prevOp.ofm.shape != op.ofm.shape )
+        if ( prevOp.ofm.shape.Elements() != ofmElements )
         {
             // cannot chain broadcasted ofm
             return false;
         }
 
-        if ( op.inputs == 1 && prevOp.ofm.key == op.ifm[0].key )
+        if ( !binary && prevOp.ofm.key == op.ifm[0].key )
         {
             // Can chain any unary EW regardless of shape as long as number of elements match
-            const bool matchingElements = primaryOp.ofm.shape.Elements() == op.ifm[0].shape.Elements();
-            if ( !matchingElements )
+            if ( ofmElements != op.ifm[0].shape.Elements() )
             {
                 return false;
             }
@@ -1607,25 +1600,42 @@ bool EthosU85OpGroup::Chain(const ArchitectureOpGroupQuery &op, const std::vecto
             _tensorCbMap[prevOp.ofm.key] = _chainIdx++;
             externalInputs--;
         }
-        else if ( op.inputs == 2 && (prevOp.ofm.key == op.ifm[0].key || prevOp.ofm.key == op.ifm[1].key) )
+        else if ( binary && (prevOp.ofm.key == op.ifm[0].key || prevOp.ofm.key == op.ifm[1].key) )
         {
-            // Can chain a binary EW if one of the following conditions are met:
-            //
-            // 1. No broadcasted IFMs
-            // 2. Same shape on the chained IFM and primary OFM (other IFM can be any shape)
-            // 3. Other IFM is scalar (chained IFM can be any shape)
-
             const size_t chainedIFMIndex = prevOp.ofm.key == op.ifm[0].key ? 0 : 1;
             assert(chainedIFMIndex < op.ifm.size());
             const size_t otherIFMIndex = prevOp.ofm.key == op.ifm[0].key ? 1 : 0;
             assert(otherIFMIndex < op.ifm.size());
-            const bool isBroadcast = op.ifm[chainedIFMIndex].shape != op.ifm[otherIFMIndex].shape;
-            const bool matchingShapes = op.ifm[chainedIFMIndex].shape == primaryOp.ofm.shape;
-            const bool matchingElements = op.ifm[chainedIFMIndex].shape.Elements() == primaryOp.ofm.shape.Elements();
-            const bool otherIsScalar = op.ifm[otherIFMIndex].shape.Elements() == 1;
-            if ( isBroadcast && !matchingShapes && !(matchingElements && otherIsScalar) )
+            const auto &chainedShape = op.ifm[chainedIFMIndex].shape;
+            // Primary chain cannot change volume
+            if ( chainedShape.Elements() != ofmElements )
             {
                 return false;
+            }
+
+            // Valid inputs are volume-compatible or scalar, broadcasts
+            // of external inputs need special treatment.
+            const int ifm0Elements = op.ifm[0].shape.Elements();
+            const int ifm1Elements = op.ifm[1].shape.Elements();
+            const bool ifm0IsBroadcast = (ifm0Elements != 1) && ifm0Elements != ofmElements;
+            const bool ifm1IsBroadcast = (ifm1Elements != 1) && ifm1Elements != ofmElements;
+            if ( ifm0IsBroadcast || ifm1IsBroadcast )
+            {
+                // Operator ofm shapes must match the chain for broadcasts to be included.
+                if ( chainedShape != primaryOp.ofm.shape || op.ofm.shape != primaryOp.ofm.shape )
+                {
+                    return false;
+                }
+
+                // Allow matching non-reshaped broadcasts that preserve volume
+                // IFM0: [1, 4, 8, 16] + IFM1: [1, 1, 1, 16] -> OFM: [1, 4, 8, 16]
+                const Shape &ifmShape = op.ifm[otherIFMIndex].shape;
+                // Missing mask axes allow broadcast (as if set to 1)
+                unsigned compatibleAxes = ifmShape.EqualMask(op.ofm.shape) | ifmShape.EqualMask(ifmShape.WithOnes());
+                if ( compatibleAxes != ifmShape.ShapeMask() )
+                {
+                    return false;
+                }
             }
 
             _tensorCbMap[prevOp.ofm.key] = _chainIdx++;
@@ -1642,9 +1652,17 @@ bool EthosU85OpGroup::Chain(const ArchitectureOpGroupQuery &op, const std::vecto
     return true;
 }
 
-int EthosU85OpGroup::Add(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn)
+ArchitectureOpGroup::Result EthosU85OpGroup::Add(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn)
 {
     int externalInputs = ExternalIfms(op);
+    assert(op.ifm[0].IsSet() && "Fusible ops must have an IFM");
+    bool fused = false;
+
+    // Must be room to add the operator
+    if ( _opsCount >= int(std::size(_ops)) )
+    {
+        return Result::Rejected;
+    }
 
     if ( _opsCount == 0 )
     {
@@ -1658,30 +1676,30 @@ int EthosU85OpGroup::Add(const ArchitectureOpGroupQuery &op, const std::vector<i
     }
     else if ( IsActivation(op.type) || op.type == OpType::Transpose || op.type == OpType::Reverse )
     {
-        if ( Fuse(op, dependsOn) == false )
+        if ( !Fuse(op, dependsOn) )
         {
-            return 0;
+            return Result::Rejected;
         }
+        fused = true;
     }
     else
     {
-        if ( Chain(op, dependsOn, externalInputs) == false )
+        if ( !Chain(op, dependsOn, externalInputs) )
         {
-            return 0;
+            return Result::Rejected;
         }
     }
 
-    // Generated key
-    int key = (-_opsCount) - 1;
     // Save copy of op
-    _ops[_opsCount] = op;
-    _opsInternal[_opsCount].dependsOn = dependsOn;
+    static_cast<ArchitectureOpGroupQuery &>(_ops[_opsCount]) = op;
+    _ops[_opsCount].fused = fused;
+    _ops[_opsCount].dependsOn = dependsOn;
     _opsCount++;
 
     // Update requirements
     if ( op.type == OpType::LUT ) _requirements.Set(Requirement::UsesLUT);
 
-    return key;
+    return fused ? Result::Fused : Result::Added;
 }
 
 int EthosU85OpGroup::ChainingBuffer(UniqueId tensorUID)

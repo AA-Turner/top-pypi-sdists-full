@@ -265,7 +265,7 @@ EXPORTED = ExportedBase(
     state="refuse",
 )
 BASE = DeployBase(
-    family="hy_vla", name=NAME, label="Hy-VLA", cli=CLI, listed_as="hy-vla",
+    family="hy_vla", name=NAME, label="Hy-VLA", cli=CLI,
     create=Create(command=_create_hy_vla),
     show=Show(robot_line=hy_vla_robot_line, facts=_hy_vla_facts, lists_rtc=True),
     detect=Detect(as_itself=True, found_lines=hy_vla_found_lines),

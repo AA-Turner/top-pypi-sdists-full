@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: desktop-notifier
-Version: 6.2.0
+Version: 6.3.0
 Summary: Python library for cross-platform desktop notifications
 Author-email: Sam Schott <sam.schott@outlook.com>
 License-Expression: MIT
@@ -13,31 +13,31 @@ Classifier: Operating System :: MacOS :: MacOS X
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Topic :: Communications
 Classifier: Topic :: Desktop Environment
 Classifier: Topic :: Desktop Environment :: Gnome
 Classifier: Topic :: Desktop Environment :: K Desktop Environment (KDE)
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.9
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: bidict
+Requires-Dist: bidict>=0.24.1
 Requires-Dist: packaging
-Requires-Dist: typing-extensions
-Requires-Dist: dbus-fast; sys_platform == "linux"
-Requires-Dist: rubicon-objc>=0.5; sys_platform == "darwin"
-Requires-Dist: winrt-runtime>=3.1; sys_platform == "win32"
-Requires-Dist: winrt-windows.applicationmodel.core>=3.1; sys_platform == "win32"
-Requires-Dist: winrt-windows.data.xml.dom>=3.1; sys_platform == "win32"
-Requires-Dist: winrt-windows.foundation>=3.1; sys_platform == "win32"
-Requires-Dist: winrt-windows.foundation.collections>=3.1; sys_platform == "win32"
-Requires-Dist: winrt-windows.ui.notifications>=3.1; sys_platform == "win32"
+Requires-Dist: immutabledict
+Requires-Dist: dbus-fast>=5.0; sys_platform == "linux"
+Requires-Dist: rubicon-objc>=0.5.7; sys_platform == "darwin"
+Requires-Dist: winrt-runtime>=4.0.1; sys_platform == "win32"
+Requires-Dist: winrt-windows.applicationmodel.core>=4.0.1; sys_platform == "win32"
+Requires-Dist: winrt-windows.data.xml.dom>=4.0.1; sys_platform == "win32"
+Requires-Dist: winrt-windows.foundation>=4.0.1; sys_platform == "win32"
+Requires-Dist: winrt-windows.foundation.collections>=4.0.1; sys_platform == "win32"
+Requires-Dist: winrt-windows.ui.notifications>=4.0.1; sys_platform == "win32"
 Provides-Extra: dev
 Requires-Dist: black; extra == "dev"
 Requires-Dist: bump2version; extra == "dev"
@@ -46,12 +46,12 @@ Requires-Dist: flake8-pyproject; extra == "dev"
 Requires-Dist: isort; extra == "dev"
 Requires-Dist: mypy; extra == "dev"
 Requires-Dist: pytest; extra == "dev"
-Requires-Dist: pytest-asyncio; extra == "dev"
+Requires-Dist: pytest-asyncio>=1.4.1; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
 Provides-Extra: docs
-Requires-Dist: furo==2025.7.19; extra == "docs"
-Requires-Dist: sphinx==8.1.3; extra == "docs"
-Requires-Dist: sphinx-autoapi==3.6.0; extra == "docs"
+Requires-Dist: furo==2025.12.19; extra == "docs"
+Requires-Dist: sphinx==9.2.0; extra == "docs"
+Requires-Dist: sphinx-autoapi==3.9.0; extra == "docs"
 Requires-Dist: sphinx-mdinclude==0.6.2; extra == "docs"
 Dynamic: license-file
 
@@ -175,10 +175,10 @@ Foundation CFRunLoop with asyncio:
 
 ```Python
 import asyncio
-from rubicon.objc.eventloop import EventLoopPolicy
+from rubicon.objc.eventloop import RubiconEventLoop
 
-# Install the event loop policy
-asyncio.set_event_loop_policy(EventLoopPolicy())
+with asyncio.Runner(loop_factory=RubiconEventLoop) as runner:
+    runner.run(main())
 ```
 
 Desktop-notifier itself uses Rubicon Objective-C to interface with Cocoa APIs. A full
@@ -226,6 +226,6 @@ This package is opinionated in a few ways:
 
 ## Dependencies
 
-* [dbus-next](https://github.com/altdesktop/python-dbus-next) on Linux
+* [dbus-fast](https://github.com/Bluetooth-Devices/dbus-fast) on Linux
 * [rubicon-objc](https://github.com/beeware/rubicon-objc) on macOS
 * [pywinrt](https://github.com/pywinrt/pywinrt) on Windows

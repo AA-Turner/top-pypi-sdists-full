@@ -2,13 +2,16 @@
 
 import asyncio
 import logging
+import os
+import signal
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Label
+from textual.drivers.headless_driver import HeadlessDriver
+from textual.widgets import Input, Label
 
 from trickkiste import tui_widgets
 from trickkiste.base_tui_app import TuiBaseApp
@@ -179,6 +182,54 @@ def test_framed_app() -> None:
     assert tool.strip() == "│ tool v1"
     assert "1. Mail" in text
     assert "a@b" in text
+
+
+class InputFrameApp(FrameApp):
+    """A frame with a focused `Input`, which must not swallow Ctrl-Z"""
+
+    def compose(self) -> ComposeResult:
+        """The frame, then the `Input`"""
+        yield from super().compose()
+        yield Input()
+
+
+def test_framed_app_suspends_process_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ctrl-Z restores the terminal, then stops the process group (and so
+    `uv`), not just Python, and resumes afterwards
+    """
+    calls: list[object] = []
+    monkeypatch.setattr(os, "killpg", lambda *a: calls.append(("killpg", a)))
+    monkeypatch.setattr(os, "kill", lambda *a: calls.append(("kill", a)))
+    monkeypatch.setattr(HeadlessDriver, "can_suspend", True, raising=False)
+
+    def recorded(name: str) -> Callable[[HeadlessDriver], None]:
+        original = getattr(HeadlessDriver, name)
+
+        def method(self: HeadlessDriver) -> None:
+            calls.append(name)
+            original(self)
+
+        return method
+
+    for name in ("suspend_application_mode", "resume_application_mode"):
+        monkeypatch.setattr(HeadlessDriver, name, recorded(name))
+
+    async def scenario() -> None:
+        app = InputFrameApp()
+        async with app.run_test(size=(60, 10)) as pilot:
+            app.query_one(Input).focus()
+            await pilot.pause()
+            await pilot.press("ctrl+z")
+            await pilot.pause()
+
+    asyncio.run(scenario())
+    assert calls == [
+        "suspend_application_mode",
+        ("killpg", (0, signal.SIGSTOP)),
+        "resume_application_mode",
+    ]
 
 
 @pytest.fixture

@@ -9,6 +9,7 @@ Scenario folders (meant to be committed), under <project>/fixtures/<scenario>/:
         state.json
     record_data/
         fixture.jsonl    captured @action calls, one JSON object per line
+        configuration.json   non-password configuration form fields; only when configuration_form() is defined
     record_end/      output of the record run (seeded from record_start/)
         warehouse.db
         state.json

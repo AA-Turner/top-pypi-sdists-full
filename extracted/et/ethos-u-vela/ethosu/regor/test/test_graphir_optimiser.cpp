@@ -33,6 +33,84 @@
 
 using namespace regor;
 
+TEST_CASE("test_graphir_optimiser - INT4 passthrough consumers")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    const unsigned passthroughMask = GENERATE(0U, 1U, 2U, 3U);
+    const std::vector<uint8_t> packedValues{0xF8, 0x10, 0xE7};
+    auto weights = std::make_shared<Tensor>("weights", DataType::Int4Packed8, Shape(1, 1, 1, 6),
+        std::make_shared<Buffer>(std::vector<uint8_t>(packedValues)));
+    auto input = CreateTensor("input", Shape(1, 1, 1, 6), DataType::Int8);
+    std::vector<std::shared_ptr<Operation>> ops;
+    for ( int i = 0; i < 2; ++i )
+    {
+        auto output = CreateTensor(fmt::format("output{}", i), Shape(1, 1, 1, 6), DataType::Int8);
+        ops.push_back(CreateOperation(passthroughMask & (1U << i) ? OpType::Passthrough : OpType::Add,
+            TensorUsage::IFM0, input, TensorUsage::IFM1, weights, TensorUsage::OFM, output));
+    }
+    auto graph = CreateGraph(ops);
+    GraphOptimiserOptions options;
+    std::vector<std::unique_ptr<Graph>> graphs;
+    auto optimisers = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+    optimisers.back()->Process(graph.get());
+
+    const std::vector<int8_t> unpackedValues{-8, -1, 0, 1, 7, -2};
+    for ( int i = 0; i < 2; ++i )
+    {
+        const auto tensor = ops[i]->Input(TensorUsage::IFM1)->tensor;
+        if ( passthroughMask & (1U << i) )
+        {
+            REQUIRE(tensor == weights);
+            REQUIRE(tensor->Type() == DataType::Int4Packed8);
+            REQUIRE(size_t(tensor->Buffer()->Size()) == packedValues.size());
+            const auto data = tensor->Buffer()->Data<uint8_t>();
+            const std::vector<uint8_t> actualValues(data, data + packedValues.size());
+            REQUIRE_THAT(actualValues, Catch::Matchers::Equals(packedValues));
+        }
+        else
+        {
+            REQUIRE(tensor->Type() == DataType::Int8);
+            REQUIRE(size_t(tensor->Buffer()->Size()) == unpackedValues.size());
+            const auto data = tensor->Buffer()->Data<int8_t>();
+            const std::vector<int8_t> actualValues(data, data + unpackedValues.size());
+            REQUIRE_THAT(actualValues, Catch::Matchers::Equals(unpackedValues));
+            // If no ops are passthrough tensor unpacking is done in place
+            REQUIRE((tensor == weights) == (passthroughMask == 0));
+        }
+    }
+    if ( passthroughMask == 0 || passthroughMask == 3 )
+        REQUIRE(ops[0]->Input(TensorUsage::IFM1)->tensor == ops[1]->Input(TensorUsage::IFM1)->tensor);
+}
+
+TEST_CASE("test_graphir_optimiser - INT4 passthrough runtime tensors")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto input = CreateTensor("input", Shape(1, 1, 1, 6), DataType::Int4Packed8);
+    auto intermediate = CreateTensor("intermediate", Shape(1, 1, 1, 6), DataType::Int4Packed8);
+    auto output = CreateTensor("output", Shape(1, 1, 1, 6), DataType::Int8);
+    std::vector<std::shared_ptr<Operation>> ops;
+    ops.push_back(CreateOperation(OpType::Passthrough, TensorUsage::IFM, input, TensorUsage::OFM, intermediate));
+    const bool mixed = GENERATE(false, true);
+    auto one = CreateTensor("one", Shape(1, 1, 1, 1), DataType::Int8, 1);
+    ops.push_back(CreateOperation(mixed ? OpType::Add : OpType::Passthrough, TensorUsage::IFM0, intermediate,
+        TensorUsage::IFM1, one, TensorUsage::OFM, output));
+    auto graph = CreateGraph(ops);
+    GraphOptimiserOptions options;
+    std::vector<std::unique_ptr<Graph>> graphs;
+    auto optimisers = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+    if ( mixed )
+    {
+        REQUIRE_THROWS_WITH(optimisers.back()->Process(graph.get()),
+            "Cannot convert INT4 tensor 'intermediate' shared by passthrough and non-passthrough operations without runtime conversion");
+    }
+    else
+    {
+        REQUIRE_NOTHROW(optimisers.back()->Process(graph.get()));
+        REQUIRE(input->Type() == DataType::Int4Packed8);
+        REQUIRE(intermediate->Type() == DataType::Int4Packed8);
+    }
+}
+
 
 TEST_CASE("test_graphir_optimiser - constant propagation")
 {
@@ -62,7 +140,8 @@ TEST_CASE("test_graphir_optimiser - constant propagation")
         }();
 
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
         std::vector<Operation *> allOps;
 
@@ -103,7 +182,8 @@ TEST_CASE("test_graphir_optimiser - constant propagation")
         }();
 
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
         std::vector<Operation *> allOps;
 
@@ -149,7 +229,8 @@ TEST_CASE("test_graphir_optimiser - constant propagation")
         }();
 
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
         std::vector<Operation *> allOps;
 
@@ -187,7 +268,8 @@ TEST_CASE("test_graphir_optimiser - constant propagation")
         }();
 
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
         std::vector<Operation *> allOps;
 
@@ -244,7 +326,8 @@ TEST_CASE("test_graphir_optimiser - constant propagation")
         }();
 
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
         std::vector<Operation *> allOps;
 
@@ -294,7 +377,8 @@ TEST_CASE("test_graphir_optimiser - ReduceSum")
         }();
 
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
         REQUIRE(!optimiser.empty());
         optimiser.back()->Process(graph.get());
@@ -324,25 +408,26 @@ TEST_CASE("test_graphir_optimiser - transpose removal")
     REQUIRE(err == "noerror");
 
     std::vector<std::shared_ptr<Operation>> ops;
-    auto cadd = CreateTensor("CADD", Shape(1, 1, 1, 1), DataType::Int8, 1);
     auto input = CreateTensor("INPUT", Shape(1, 10, 5, 4), DataType::Int8);
+    auto input1 = CreateTensor("INPUT1", Shape(1, 1, 1, 1), DataType::Int8);
     auto ofm1 = CreateTensor("OFM", Shape(1, 10, 5, 4), DataType::Int8);
     auto ofm2 = CreateTensor("OFM", Shape(1, 10, 5, 4), DataType::Int8);
     auto output = CreateTensor("OUTPUT", Shape(1, 10, 5, 4), DataType::Int8);
 
     // Add->Transpose(none)->Add
-    ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM, input, TensorUsage::IFM1, cadd, TensorUsage::OFM, ofm1));
+    ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM, input, TensorUsage::IFM1, input1, TensorUsage::OFM, ofm1));
 
     ops.push_back(CreateOperation(OpType::Transpose, TensorUsage::IFM, ofm1, TensorUsage::OFM, ofm2));
     transpose_attr_t *attr = ops.back()->Attribute<transpose_attr_t>();
     attr->perm = Shape(0, 1, 2, 3);
 
-    ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM, ofm2, TensorUsage::IFM1, cadd, TensorUsage::OFM, output));
+    ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM, ofm2, TensorUsage::IFM1, input1, TensorUsage::OFM, output));
 
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -375,7 +460,8 @@ TEST_CASE("test_graphir_optimiser - transpose removal for unit tensors")
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -394,15 +480,15 @@ TEST_CASE("test_graphir_optimiser - transpose merge")
     REQUIRE(err == "noerror");
 
     std::vector<std::shared_ptr<Operation>> ops;
-    auto cadd = CreateTensor("CADD", Shape(1, 1, 1, 1), DataType::Int8, 1);
     auto input = CreateTensor("INPUT", Shape(1, 10, 4, 5), DataType::Int8);
+    auto input1 = CreateTensor("INPUT1", Shape(1, 1, 1, 1), DataType::Int8);
     auto ofm1 = CreateTensor("OFM", Shape(1, 10, 4, 5), DataType::Int8);
     auto ofm2 = CreateTensor("OFM", Shape(1, 10, 5, 4), DataType::Int8);
     auto ofm3 = CreateTensor("OFM", Shape(1, 10, 4, 5), DataType::Int8);
     auto output = CreateTensor("OUTPUT", Shape(1, 10, 4, 5), DataType::Int8);
 
     // Add->Transpose(there)->Transpose(back)->Add
-    ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM, input, TensorUsage::IFM1, cadd, TensorUsage::OFM, ofm1));
+    ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM, input, TensorUsage::IFM1, input1, TensorUsage::OFM, ofm1));
 
     ops.push_back(CreateOperation(OpType::Transpose, TensorUsage::IFM, ofm1, TensorUsage::OFM, ofm2));
     transpose_attr_t *attr = ops.back()->Attribute<transpose_attr_t>();
@@ -412,12 +498,13 @@ TEST_CASE("test_graphir_optimiser - transpose merge")
     attr = ops.back()->Attribute<transpose_attr_t>();
     attr->perm = Shape(0, 1, 3, 2);
 
-    ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM, ofm3, TensorUsage::IFM1, cadd, TensorUsage::OFM, output));
+    ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM, ofm3, TensorUsage::IFM1, input1, TensorUsage::OFM, output));
 
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -458,7 +545,8 @@ TEST_CASE("test_graphir_optimiser - transpose merge with metadata reshape result
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -502,7 +590,8 @@ TEST_CASE("test_graphir_optimiser - transpose merge with metadata reshape result
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -554,7 +643,8 @@ TEST_CASE("test_graphir_optimiser - transpose merge with metadata reshape result
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -612,7 +702,8 @@ TEST_CASE("test_graphir_optimiser - replace pad by explicit padding")
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -627,6 +718,36 @@ TEST_CASE("test_graphir_optimiser - replace pad by explicit padding")
     REQUIRE(padding.Right() == 2);
     REQUIRE(padding.Near() == 0);
     REQUIRE(padding.Far() == 0);
+}
+
+TEST_CASE("test_graphir_optimiser - preserve output rescale rounding when fusing rescales")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto input = CreateTensor("INPUT", Shape(1, 1, 1, 1), DataType::Int8);
+    auto intermediate = CreateTensor("INTERMEDIATE", Shape(1, 1, 1, 1), DataType::Int8);
+    auto output = CreateTensor("OUTPUT", Shape(1, 1, 1, 1), DataType::Int8);
+
+    std::vector<std::shared_ptr<Operation>> ops;
+    ops.push_back(CreateOperation(OpType::Rescale, TensorUsage::IFM, input, TensorUsage::OFM, intermediate));
+    ops.back()->Attribute<rescale_attr_t>()->double_round = false;
+    ops.back()->Output(TensorUsage::OFM)->quantization.scales = {QuantizedScale(1 << 30, 30)};
+    ops.push_back(CreateOperation(OpType::Rescale, TensorUsage::IFM, intermediate, TensorUsage::OFM, output));
+    ops.back()->Attribute<rescale_attr_t>()->double_round = true;
+    ops.back()->Output(TensorUsage::OFM)->quantization.scales = {QuantizedScale(1 << 30, 32)};
+
+    auto graph = CreateGraph(ops);
+    GraphOptimiserOptions options;
+    std::vector<std::unique_ptr<Graph>> graphs;
+    auto optimisers = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+    optimisers.back()->Process(graph.get());
+
+    std::vector<Operation *> allOps;
+    graph->GetAllOperations(allOps);
+    REQUIRE(allOps.size() == 1);
+    REQUIRE(allOps[0]->Type() == OpType::Rescale);
+    REQUIRE(allOps[0]->Attribute<rescale_attr_t>()->double_round);
+    REQUIRE(allOps[0]->Output(TensorUsage::OFM)->rounding == RoundMode::DBL);
+    REQUIRE(allOps[0]->Output(TensorUsage::OFM)->quantization.scales[0] == QuantizedScale(1 << 30, 32));
 }
 
 TEST_CASE("test_graphir_optimiser - fuse rescale with reshape, before")
@@ -661,7 +782,8 @@ TEST_CASE("test_graphir_optimiser - fuse rescale with reshape, before")
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -709,7 +831,8 @@ TEST_CASE("test_graphir_optimiser - fuse rescale with reshape, after")
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -766,7 +889,8 @@ TEST_CASE("test_graphir_optimiser - fuse elementwise input and output rescales t
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -826,7 +950,8 @@ TEST_CASE("test_graphir_optimiser - fuse Ethos-U55 advanced add input scales")
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -886,7 +1011,8 @@ TEST_CASE("test_graphir_optimiser - do not compound fuse Ethos-U55 add to unsupp
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -953,7 +1079,8 @@ TEST_CASE("test_graphir_optimiser - do not fuse Ethos-U55 advanced add scales wi
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -1020,7 +1147,8 @@ TEST_CASE("test_graphir_optimiser - do not fuse Ethos-U55 advanced add scales wi
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -1052,7 +1180,8 @@ TEST_CASE("test_graphir_optimiser - resource data type")
     auto graph = CreateGraph(ops);
 
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
 
     optimiser.back()->Process(graph.get());
 
@@ -1164,7 +1293,8 @@ TEST_CASE("test_graphir_optimiser - duplicated tensor readers")
     SECTION("Remove Reshape")
     {
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
         REQUIRE(!optimiser.empty());
         optimiser.back()->Process(graph.get());
 
@@ -1218,7 +1348,8 @@ TEST_CASE("test_graphir_optimiser - MoveConcatSliceToProducer")
 
     auto graph = CreateGraph(ops);
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
     REQUIRE(!optimiser.empty());
 
     // Run the last optimiser step (where MoveConcatSliceToProducer lives)
@@ -1263,4 +1394,688 @@ TEST_CASE("test_graphir_optimiser - MoveConcatSliceToProducer")
     REQUIRE(abs1Ofm->shape == Shape(1, 2, 2, 8));
     REQUIRE(abs1Ofm->slice.offset == Shape(0, 0, 0, 4));
     REQUIRE(abs1Ofm->slice.shape == Shape(1, 2, 2, 4));
+}
+
+// The range proof must retain the original Int48 domain after GraphIR widens the
+// tensor to Int64.
+TEST_CASE("test_graphir_optimiser - FuseRescale uses Int48 range after widening")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    std::string err = "noerror";
+    arch->CheckConfiguration(err);
+    REQUIRE(err == "noerror");
+
+    std::vector<std::shared_ptr<Operation>> ops;
+    auto input = CreateTensor("INPUT", Shape(1, 4, 4, 1), DataType::Int48);
+    auto rescaleOfm = CreateTensor("RESCALE_OFM", Shape(1, 4, 4, 1), DataType::Int8);
+    auto output = CreateTensor("OUTPUT", Shape(1, 4, 4, 1), DataType::Int8);
+
+    // A single-consumer Rescale reaches the fusion range check after widening.
+    ops.push_back(CreateOperation(OpType::Rescale, TensorUsage::IFM, input, TensorUsage::OFM, rescaleOfm));
+    auto *rescaleAttr = ops.back()->Attribute<rescale_attr_t>();
+    rescaleAttr->double_round = false;
+    rescaleAttr->per_channel = false;
+    rescaleAttr->scale32 = false;
+    auto *signAttr = ops.back()->Attribute<sign_attr_t>();
+    signAttr->input_unsigned = false;
+    signAttr->output_unsigned = false;
+    auto &rescaleQuant = ops.back()->Output(TensorUsage::OFM)->quantization;
+    rescaleQuant.scales.clear();
+    // This valid Int16 multiplier overflows only when paired with INT64_MIN.
+    rescaleQuant.scales.push_back(QuantizedScale(17612, 10));
+
+    ops.push_back(CreateOperation(OpType::Abs, TensorUsage::IFM, rescaleOfm, TensorUsage::OFM, output));
+
+    auto graph = CreateGraph(ops);
+
+    GraphOptimiserOptions options;
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+    REQUIRE(!optimiser.empty());
+    // Must complete without integer-overflow UB.
+    optimiser.back()->Process(graph.get());
+
+    REQUIRE(input->Type() == DataType::Int64);
+
+    // The Int48 input range does not fit the Int8 output range, so the Rescale remains.
+    std::vector<Operation *> allOps;
+    graph->GetAllOperations(allOps);
+    REQUIRE(std::any_of(allOps.begin(), allOps.end(), [](const Operation *op) { return op->Type() == OpType::Rescale; }));
+}
+
+TEST_CASE("test_graphir_optimiser - postorder traversal")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    std::string err = "noerror";
+    arch->CheckConfiguration(err);
+    REQUIRE(err == "noerror");
+    SECTION("const propagation through half diamond shaped graph")
+    {
+        auto graph = [&]()
+        {
+            /* Graph with shape
+                    A
+                    |
+                    B
+                  / |
+                C   |
+                  \ |
+                    D               */
+
+            auto cifm = CreateTensor("CIFM", Shape(1, 1, 1, 3), DataType::Int8, 1);
+            auto cifm1 = CreateTensor("CIFM1", Shape(1, 1, 3, 1), DataType::Int8, 2);
+            auto cifmb = CreateTensor("CIFM-B", Shape(1, 1, 3, 1), DataType::Int8, 1);
+            auto cifmc = CreateTensor("CIFM-C", Shape(1, 1, 3, 1), DataType::Int8, 1);
+            auto aofm = CreateTensor("AOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto bofm = CreateTensor("BOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto cofm = CreateTensor("COFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto ofm = CreateTensor("OFM", Shape(1, 1, 3, 3), DataType::Int8);
+
+            std::vector<std::shared_ptr<Operation>> ops;
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cifm, TensorUsage::IFM1, cifm1, TensorUsage::OFM, aofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, aofm, TensorUsage::IFM1, cifmb, TensorUsage::OFM, bofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cifmc, TensorUsage::OFM, cofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cofm, TensorUsage::OFM, ofm));
+
+            return CreateGraph(ops);
+        }();
+
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+
+        std::vector<Operation *> allOps;
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 4);
+
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+        allOps.clear();
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 1);
+        REQUIRE(allOps[0]->Inputs()[TensorUsage::IFM].tensor->IsConstant());
+        auto iview = allOps[0]->Inputs()[TensorUsage::IFM].tensor->View();
+        auto idata = iview.RawData<int8_t>();
+        for ( int i = 0; i < allOps[0]->Inputs()[TensorUsage::IFM].tensor->StorageShape().Elements(); i++ )
+        {
+            REQUIRE(idata[i] == 1 * 2 * 2);
+        }
+    }
+
+    SECTION("const propagation through diamond shaped graph")
+    {
+        auto graph = [&]()
+        {
+            /* Graph with shape
+                     A
+                     |
+                     B
+                    / \
+                   C   D
+                    \ /
+                     E               */
+
+            auto cifm = CreateTensor("CIFM", Shape(1, 1, 1, 3), DataType::Int8, 1);
+            auto cifm1 = CreateTensor("CIFM1", Shape(1, 1, 3, 1), DataType::Int8, 2);
+            auto aofm = CreateTensor("AOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto bofm = CreateTensor("BOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto cofm = CreateTensor("COFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto dofm = CreateTensor("DOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto ofm = CreateTensor("OFM", Shape(1, 1, 3, 3), DataType::Int8);
+
+            std::vector<std::shared_ptr<Operation>> ops;
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cifm, TensorUsage::IFM1, cifm1, TensorUsage::OFM, aofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, aofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, bofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, cofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, dofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cofm, TensorUsage::IFM1, dofm, TensorUsage::OFM, ofm));
+
+            return CreateGraph(ops);
+        }();
+
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+
+        std::vector<Operation *> allOps;
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 5);
+
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+        allOps.clear();
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 1);
+        REQUIRE(allOps[0]->Inputs()[TensorUsage::IFM].tensor->IsConstant());
+        auto iview = allOps[0]->Inputs()[TensorUsage::IFM].tensor->View();
+        auto idata = iview.RawData<int8_t>();
+        for ( int i = 0; i < allOps[0]->Inputs()[TensorUsage::IFM].tensor->StorageShape().Elements(); i++ )
+        {
+            REQUIRE(idata[i] == 1 * 2 * 2);
+        }
+    }
+
+    SECTION("const propagation through nested left diamond shaped graph")
+    {
+        auto graph = [&]()
+        {
+            /* Graph with shape
+                      A
+                     / \
+                     B  \
+                    / \  \
+                   C   D  F
+                    \ /  /
+                     E  /
+                     \ /
+                      G          */
+
+            auto cifm = CreateTensor("CIFM", Shape(1, 1, 1, 3), DataType::Int8, 1);
+            auto cifm1 = CreateTensor("CIFM1", Shape(1, 1, 3, 1), DataType::Int8, 2);
+            auto aofm = CreateTensor("AOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto bofm = CreateTensor("BOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto cofm = CreateTensor("COFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto dofm = CreateTensor("DOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto eofm = CreateTensor("EOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto fofm = CreateTensor("FOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto ofm = CreateTensor("OFM", Shape(1, 1, 3, 3), DataType::Int8);
+
+            std::vector<std::shared_ptr<Operation>> ops;
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cifm, TensorUsage::IFM1, cifm1, TensorUsage::OFM, aofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, aofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, bofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, cofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, dofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cofm, TensorUsage::IFM1, dofm, TensorUsage::OFM, eofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, aofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, fofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, fofm, TensorUsage::IFM1, eofm, TensorUsage::OFM, ofm));
+
+            return CreateGraph(ops);
+        }();
+
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+
+        std::vector<Operation *> allOps;
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 7);
+
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+        allOps.clear();
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 1);
+        REQUIRE(allOps[0]->Inputs()[TensorUsage::IFM].tensor->IsConstant());
+        auto iview = allOps[0]->Inputs()[TensorUsage::IFM].tensor->View();
+        auto idata = iview.RawData<int8_t>();
+        for ( int i = 0; i < allOps[0]->Inputs()[TensorUsage::IFM].tensor->StorageShape().Elements(); i++ )
+        {
+            REQUIRE(idata[i] == 1 * 2 * 2 * 2);
+        }
+    }
+
+    SECTION("const propagation through right nested diamond shaped graph")
+    {
+        auto graph = [&]()
+        {
+            /* Graph with shape
+                      A
+                     / \
+                    /   B
+                   /   / \
+                  F   C   D
+                   \   \ /
+                    \   E
+                     \ /
+                      G          */
+
+            auto cifm = CreateTensor("CIFM", Shape(1, 1, 1, 3), DataType::Int8, 1);
+            auto cifm1 = CreateTensor("CIFM1", Shape(1, 1, 3, 1), DataType::Int8, 2);
+            auto aofm = CreateTensor("AOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto bofm = CreateTensor("BOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto cofm = CreateTensor("COFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto dofm = CreateTensor("DOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto eofm = CreateTensor("EOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto fofm = CreateTensor("FOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto ofm = CreateTensor("OFM", Shape(1, 1, 3, 3), DataType::Int8);
+
+            std::vector<std::shared_ptr<Operation>> ops;
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cifm, TensorUsage::IFM1, cifm1, TensorUsage::OFM, aofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, aofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, fofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, aofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, bofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, cofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cifm, TensorUsage::OFM, dofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cofm, TensorUsage::IFM1, dofm, TensorUsage::OFM, eofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, eofm, TensorUsage::IFM1, fofm, TensorUsage::OFM, ofm));
+
+            return CreateGraph(ops);
+        }();
+
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+
+        std::vector<Operation *> allOps;
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 7);
+
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+        allOps.clear();
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 1);
+        REQUIRE(allOps[0]->Inputs()[TensorUsage::IFM].tensor->IsConstant());
+        auto iview = allOps[0]->Inputs()[TensorUsage::IFM].tensor->View();
+        auto idata = iview.RawData<int8_t>();
+        for ( int i = 0; i < allOps[0]->Inputs()[TensorUsage::IFM].tensor->StorageShape().Elements(); i++ )
+        {
+            REQUIRE(idata[i] == 1 * 2 * 2 * 2);
+        }
+    }
+
+    SECTION("const propagation through graph with two input nodes")
+    {
+        auto graph = [&]()
+        {
+            /* Graph with shape
+                    A
+                    |
+                E   B
+                | / |
+                C   |
+                  \ |
+                    D               */
+
+            auto cifm = CreateTensor("CIFM", Shape(1, 1, 1, 3), DataType::Int8, 1);
+            auto cifm1 = CreateTensor("CIFM1", Shape(1, 1, 3, 1), DataType::Int8, 2);
+            auto cifmb = CreateTensor("CIFM-B", Shape(1, 1, 3, 1), DataType::Int8, 1);
+            auto cifme = CreateTensor("CIFM-E", Shape(1, 1, 3, 1), DataType::Int8, 1);
+            auto cifme1 = CreateTensor("CIFM-E1", Shape(1, 1, 1, 3), DataType::Int8, 1);
+            auto aofm = CreateTensor("AOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto bofm = CreateTensor("BOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto cofm = CreateTensor("COFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto eofm = CreateTensor("EOFM", Shape(1, 1, 3, 3), DataType::Int8);
+            auto ofm = CreateTensor("OFM", Shape(1, 1, 3, 3), DataType::Int8);
+
+            std::vector<std::shared_ptr<Operation>> ops;
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cifm, TensorUsage::IFM1, cifm1, TensorUsage::OFM, aofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, aofm, TensorUsage::IFM1, cifmb, TensorUsage::OFM, bofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, cifme, TensorUsage::IFM1, cifme1, TensorUsage::OFM, eofm));
+
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, eofm, TensorUsage::OFM, cofm));
+            ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM, bofm, TensorUsage::IFM1, cofm, TensorUsage::OFM, ofm));
+
+            return CreateGraph(ops);
+        }();
+
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+
+        std::vector<Operation *> allOps;
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 5);
+
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+        allOps.clear();
+
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 1);
+        REQUIRE(allOps[0]->Inputs()[TensorUsage::IFM].tensor->IsConstant());
+        auto iview = allOps[0]->Inputs()[TensorUsage::IFM].tensor->View();
+        auto idata = iview.RawData<int8_t>();
+        for ( int i = 0; i < allOps[0]->Inputs()[TensorUsage::IFM].tensor->StorageShape().Elements(); i++ )
+        {
+            REQUIRE(idata[i] == 1 * 2 * 2);
+        }
+    }
+}
+
+TEST_CASE("test_graphir_optimiser - do not fold LUT with 32-bit input")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    std::string err = "noerror";
+    arch->CheckConfiguration(err);
+    REQUIRE(err == "noerror");
+
+
+    const Shape shape(1, 1, 2, 2);
+    auto ifm = CreateTensor("IFM", shape, DataType::Int32);
+    auto activationOfm = CreateTensor("ACTIVATION_OFM", shape, DataType::Int8);
+    auto lut = CreateTensor(OpTypeToString(OpType::Tanh), Shape(256), DataType::Int8, 0);
+    auto scalar = CreateTensor("SCALAR", Shape(1, 1, 1, 1), DataType::Int8, 2);
+    auto ofm = CreateTensor("OFM", shape, DataType::Int8);
+
+    auto activation = CreateOperation(OpType::LUT, TensorUsage::IFM, ifm, TensorUsage::LUT, lut, TensorUsage::OFM, activationOfm);
+    auto mul = CreateOperation(OpType::Mul, TensorUsage::IFM0, activationOfm, TensorUsage::IFM1, scalar, TensorUsage::OFM, ofm);
+    std::vector<std::shared_ptr<Operation>> ops = {activation, mul};
+    auto graph = CreateGraph(ops);
+
+    GraphOptimiserOptions options;
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(GraphNotation::TFLite, arch.get(), options, nullptr, graphs);
+    REQUIRE(!optimiser.empty());
+    optimiser.back()->Process(graph.get());
+
+    std::vector<Operation *> allOps;
+    graph->GetAllOperations(allOps);
+    REQUIRE(allOps.size() == 2);
+    REQUIRE(allOps[0] == activation.get());
+    REQUIRE(allOps[1] == mul.get());
+}
+
+TEST_CASE("test_graphir_optimiser - fold consecutive luts")
+{
+    auto arch = CreateArchDefault<ArchEthosU55>();
+    std::string err = "noerror";
+    arch->CheckConfiguration(err);
+    REQUIRE(err == "noerror");
+
+    std::vector<std::shared_ptr<Operation>> ops;
+
+    const auto hasFoldedLut = [](const std::vector<Operation *> &_ops, const std::string &name)
+    {
+        bool found = false;
+        for ( const auto *op : _ops )
+        {
+            if ( op->Type() == OpType::LUT )
+            {
+                if ( op->Input(TensorUsage::LUT)->tensor->Name() == "LUT_" + name ) found = true;
+            }
+        }
+        return found;
+    };
+
+    SECTION("MUL->MUL")
+    {
+        /*
+        Graph with shape
+
+        IN0    IN1
+          \    /
+            ADD
+            |
+            MUL(scalar a)   both MUL operations will be converted to a single LUT
+            |
+            MUL(scalar b)
+            |
+            ADD
+            |
+            OUT
+
+        */
+        auto in0 = CreateTensor("IN0", Shape(1, 1, 2, 2), DataType::Int8);
+        auto in1 = CreateTensor("IN1", Shape(1, 1, 2, 2), DataType::Int8);
+
+        int a = 3;
+        auto t_scalar_a = CreateTensor("SCALAR_A", Shape(1, 1, 1, 1), DataType::Int8, a);
+        int b = 2;
+        auto t_scalar_b = CreateTensor("SCALAR_B", Shape(1, 1, 1, 1), DataType::Int8, b);
+
+        auto t_add = CreateTensor("T_ADD", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM0, in0, TensorUsage::IFM1, in1, TensorUsage::OFM, t_add));
+
+        auto t_mul_a = CreateTensor("T_MUL_A", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM0, t_add, TensorUsage::IFM1, t_scalar_a, TensorUsage::OFM, t_mul_a));
+
+        auto t_mul_b = CreateTensor("T_MUL_B", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM0, t_mul_a, TensorUsage::IFM1, t_scalar_b, TensorUsage::OFM, t_mul_b));
+
+        auto out = CreateTensor("OUT", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM0, t_mul_b, TensorUsage::IFM1, in0, TensorUsage::OFM, out));
+        auto graph = CreateGraph(ops);
+
+        std::vector<Operation *> allOps_before;
+        graph->GetAllOperations(allOps_before);
+
+        REQUIRE(allOps_before.size() == 4);
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(GraphNotation::TFLite, arch.get(), options, nullptr, graphs);
+        REQUIRE(!optimiser.empty());
+        optimiser.front()->Process(graph.get());
+        optimiser.back()->Process(graph.get());
+
+        std::vector<Operation *> allOps;
+        graph->GetAllOperations(allOps);
+
+        REQUIRE(allOps.size() == 3);
+        REQUIRE(hasFoldedLut(allOps, t_mul_b->Name()));
+
+        REQUIRE(allOps[1]->Type() == OpType::LUT);
+        auto lutTensor = allOps[1]->Inputs()[TensorUsage::LUT].tensor;
+        auto lutView = allOps[1]->Inputs()[TensorUsage::LUT].tensor->View();
+        auto lutdata = lutView.RawData<int8_t>();
+        REQUIRE(lutTensor->StorageShape().Elements() == 256);
+
+        std::vector<int32_t> input{0, 1, 2, 3, -10, -128, 127};
+        for ( auto inp : input )
+        {
+            int expected = int8_t(b * a * inp);
+            REQUIRE(lutdata[inp + 128] == expected);
+        }
+    }
+
+    SECTION("MUL->MUL with zeropoints")
+    {
+        auto in = CreateTensor("IN", Shape(1, 1, 2, 2), DataType::Int8);
+        auto scalarA = CreateTensor("SCALAR_A", Shape(1, 1, 1, 1), DataType::Int8, 5);
+        auto scalarB = CreateTensor("SCALAR_B", Shape(1, 1, 1, 1), DataType::Int8, 6);
+        auto intermediate = CreateTensor("INTERMEDIATE", Shape(1, 1, 2, 2), DataType::Int8);
+        auto out = CreateTensor("OUT", Shape(1, 1, 2, 2), DataType::Int8);
+
+        auto mulA = CreateOperation(OpType::Mul, TensorUsage::IFM0, in, TensorUsage::IFM1, scalarA, TensorUsage::OFM, intermediate);
+        mulA->Input(TensorUsage::IFM0)->quantization.zeroPoints = {1};
+        mulA->Input(TensorUsage::IFM1)->quantization.zeroPoints = {2};
+        mulA->Output(TensorUsage::OFM)->quantization.zeroPoints = {3};
+
+        auto mulB = CreateOperation(OpType::Mul, TensorUsage::IFM0, intermediate, TensorUsage::IFM1, scalarB, TensorUsage::OFM, out);
+        mulB->Input(TensorUsage::IFM0)->quantization.zeroPoints = {3};
+        mulB->Input(TensorUsage::IFM1)->quantization.zeroPoints = {4};
+        mulB->Output(TensorUsage::OFM)->quantization.zeroPoints = {5};
+
+        ops = {mulA, mulB};
+        auto graph = CreateGraph(ops);
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(GraphNotation::TFLite, arch.get(), options, nullptr, graphs);
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+
+        std::vector<Operation *> allOps;
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 1);
+        REQUIRE(allOps[0]->Type() == OpType::LUT);
+
+        auto lutData = allOps[0]->Input(TensorUsage::LUT)->tensor->View().RawData<int8_t>();
+        for ( int input : {-128, -10, 0, 1, 2, 10, 127} )
+        {
+            const int intermediateValue = int8_t((input - 1) * (5 - 2) + 3);
+            const int expected = int8_t((intermediateValue - 3) * (6 - 4) + 5);
+            REQUIRE(lutData[input + 128] == expected);
+        }
+    }
+
+    SECTION("Don't fold lone op")
+    {
+        auto in = CreateTensor("IN", Shape(1, 1, 2, 2), DataType::Int8);
+        auto scalarA = CreateTensor("SCALAR_A", Shape(1, 1, 1, 1), DataType::Int8, 5);
+        auto out = CreateTensor("OUT", Shape(1, 1, 2, 2), DataType::Int8);
+
+        auto mulA = CreateOperation(OpType::Mul, TensorUsage::IFM0, in, TensorUsage::IFM1, scalarA, TensorUsage::OFM, out);
+        mulA->Input(TensorUsage::IFM0)->quantization.zeroPoints = {1};
+        mulA->Input(TensorUsage::IFM1)->quantization.zeroPoints = {2};
+        mulA->Output(TensorUsage::OFM)->quantization.zeroPoints = {3};
+
+        ops = {mulA};
+        auto graph = CreateGraph(ops);
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(GraphNotation::TFLite, arch.get(), options, nullptr, graphs);
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+
+        std::vector<Operation *> allOps;
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 1);
+        REQUIRE(allOps[0]->Type() == OpType::Mul);
+    }
+
+    SECTION("MUL->MUL with zeropoints and clamping")
+    {
+        auto in = CreateTensor("IN", Shape(1, 1, 2, 2), DataType::Int8);
+        auto scalarA = CreateTensor("SCALAR_A", Shape(1, 1, 1, 1), DataType::Int8, 5);
+        auto scalarB = CreateTensor("SCALAR_B", Shape(1, 1, 1, 1), DataType::Int8, 6);
+        auto intermediate = CreateTensor("INTERMEDIATE", Shape(1, 1, 2, 2), DataType::Int8);
+        auto out = CreateTensor("OUT", Shape(1, 1, 2, 2), DataType::Int8);
+
+        auto mulA = CreateOperation(OpType::Mul, TensorUsage::IFM0, in, TensorUsage::IFM1, scalarA, TensorUsage::OFM, intermediate);
+        mulA->Input(TensorUsage::IFM0)->quantization.zeroPoints = {1};
+        mulA->Input(TensorUsage::IFM1)->quantization.zeroPoints = {2};
+        mulA->Output(TensorUsage::OFM)->quantization.zeroPoints = {3};
+        mulA->Output(TensorUsage::OFM)->quantization.quantMin = {1};
+        mulA->Output(TensorUsage::OFM)->quantization.quantMax = {120};
+
+        auto mulB = CreateOperation(OpType::Mul, TensorUsage::IFM0, intermediate, TensorUsage::IFM1, scalarB, TensorUsage::OFM, out);
+        mulB->Input(TensorUsage::IFM0)->quantization.zeroPoints = {3};
+        mulB->Input(TensorUsage::IFM1)->quantization.zeroPoints = {4};
+        mulB->Output(TensorUsage::OFM)->quantization.zeroPoints = {5};
+        mulB->Output(TensorUsage::OFM)->quantization.quantMin = {5};
+        mulB->Output(TensorUsage::OFM)->quantization.quantMax = {10};
+
+        ops = {mulA, mulB};
+        auto graph = CreateGraph(ops);
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(GraphNotation::TFLite, arch.get(), options, nullptr, graphs);
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+
+        std::vector<Operation *> allOps;
+        graph->GetAllOperations(allOps);
+        REQUIRE(allOps.size() == 1);
+        REQUIRE(allOps[0]->Type() == OpType::LUT);
+
+        auto lutData = allOps[0]->Input(TensorUsage::LUT)->tensor->View().RawData<int8_t>();
+        for ( int input : {-128, -10, 0, 1, 2, 10, 127} )
+        {
+            const int intermediateValue = std::clamp((input - 1) * (5 - 2) + 3, 1, 120);
+            const int expected = std::clamp((intermediateValue - 3) * (6 - 4) + 5, 5, 10);
+            REQUIRE(lutData[input + 128] == expected);
+        }
+    }
+
+    SECTION("MUL->TANH")
+    {
+        /*
+        Graph with shape
+
+        IN0    IN1
+          \    /
+            ADD
+            |
+            MUL(scalar a)   MUL and TANH operations will be converted to a single LUT
+            |
+            TANH(scalar b)
+            |
+            ADD
+            |
+            OUT
+
+        */
+        auto in0 = CreateTensor("IN0", Shape(1, 1, 2, 2), DataType::Int8);
+        auto in1 = CreateTensor("IN1", Shape(1, 1, 2, 2), DataType::Int8);
+
+        int a = 3;
+        auto t_scalar_a = CreateTensor("SCALAR_A", Shape(1, 1, 1, 1), DataType::Int8, a);
+
+        auto t_add = CreateTensor("T_ADD", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM0, in0, TensorUsage::IFM1, in1, TensorUsage::OFM, t_add));
+
+        auto t_mul_a = CreateTensor("T_MUL_A", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM0, t_add, TensorUsage::IFM1, t_scalar_a, TensorUsage::OFM, t_mul_a));
+
+        auto t_tanh = CreateTensor("T_TANH", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Tanh, TensorUsage::IFM, t_mul_a, TensorUsage::OFM, t_tanh));
+        ops.back()->Output(TensorUsage::OFM)->quantization.type = QuantizationType::TFLITE;
+        ops.back()->Input(TensorUsage::IFM)->quantization.type = QuantizationType::TFLITE;
+
+        auto out = CreateTensor("OUT", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Add, TensorUsage::IFM0, t_tanh, TensorUsage::IFM1, in0, TensorUsage::OFM, out));
+        auto graph = CreateGraph(ops);
+
+        std::vector<Operation *> allOps_before;
+        graph->GetAllOperations(allOps_before);
+
+        REQUIRE(allOps_before.size() == 4);
+        REQUIRE(allOps_before[2]->Type() == OpType::Tanh);
+        REQUIRE(allOps_before[2]->Output(TensorUsage::OFM)->quantization.type == QuantizationType::TFLITE);
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(GraphNotation::TFLite, arch.get(), options, nullptr, graphs);
+        REQUIRE(!optimiser.empty());
+        optimiser.front()->Process(graph.get());
+        optimiser.back()->Process(graph.get());
+
+        std::vector<Operation *> allOps;
+        graph->GetAllOperations(allOps);
+
+        REQUIRE(allOps.size() == 3);
+        REQUIRE(hasFoldedLut(allOps, t_tanh->Name()));
+
+        REQUIRE(allOps[1]->Type() == OpType::LUT);
+        auto lutTensor = allOps[1]->Inputs()[TensorUsage::LUT].tensor;
+        auto lutView = allOps[1]->Inputs()[TensorUsage::LUT].tensor->View();
+        auto lutdata = lutView.RawData<int8_t>();
+        REQUIRE(lutTensor->StorageShape().Elements() == 256);
+
+        std::vector<int32_t> input{0, 1, 2, 3, -2, -10, -128, 127};
+        for ( auto inp : input )
+        {
+            int expected = std::round(std::tanh(int8_t(a * inp)));
+            REQUIRE(lutdata[inp + 128] == expected);
+        }
+    }
+
+    SECTION("Preserve folded parent with externally visible output")
+    {
+
+        auto in = CreateTensor("IN", Shape(1, 1, 2, 2), DataType::Int8);
+        auto scalarA = CreateTensor("SCALAR_A", Shape(1, 1, 1, 1), DataType::Int8, 3);
+        auto scalarB = CreateTensor("SCALAR_B", Shape(1, 1, 1, 1), DataType::Int8, 2);
+
+        auto parentOutput = CreateTensor("PARENT_OUTPUT", Shape(1, 1, 2, 2), DataType::Int8);
+        auto parent = CreateOperation(OpType::Mul, TensorUsage::IFM0, in, TensorUsage::IFM1, scalarA, TensorUsage::OFM, parentOutput);
+        ops.push_back(parent);
+
+        auto out = CreateTensor("OUT", Shape(1, 1, 2, 2), DataType::Int8);
+        ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM0, parentOutput, TensorUsage::IFM1, scalarB, TensorUsage::OFM, out));
+
+        auto graph = CreateGraph(ops);
+        graph->AddPersistent(parentOutput);
+        graph->AddOutput(parentOutput);
+
+        GraphOptimiserOptions options;
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(GraphNotation::TFLite, arch.get(), options, nullptr, graphs);
+        REQUIRE(!optimiser.empty());
+        optimiser.back()->Process(graph.get());
+
+        std::vector<Operation *> allOps;
+        graph->GetAllOperations(allOps);
+
+        REQUIRE(allOps.size() == 2);
+        REQUIRE(parentOutput->Writers().front() == parent);
+        REQUIRE(out->Writers().front()->Type() == OpType::LUT);
+    }
 }

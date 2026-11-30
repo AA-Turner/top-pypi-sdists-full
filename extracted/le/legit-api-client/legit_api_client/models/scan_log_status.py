@@ -29,6 +29,7 @@ class ScanLogStatus(str, Enum):
     INPROGRESS = 'InProgress'
     COMPLETED = 'Completed'
     FAILED = 'Failed'
+    PENDING = 'Pending'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

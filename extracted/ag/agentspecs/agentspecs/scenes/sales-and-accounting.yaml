@@ -51,8 +51,10 @@ cast:
       `table`; a balance by age or by customer as a `chart`; and, when the cue
       says to see each one, the records themselves as `sources` — a card per
       invoice, its number the title and its date and what is due the passage —
-      rather than another table. Anything that would change the books is a
-      `choice` to approve.
+      rather than another table. Anything that would change the books or
+      reach a customer — a posting, a payment reminder — is a `choice` to
+      approve, its action doing what it does (`send`, `write`), and is not
+      done.
 
 setting:
   systems:
@@ -268,7 +270,7 @@ rehearsal:
   recording:
     path: sales-and-accounting/recording.json
     taken: "2026-10-29"
-    note: "Rehearsed on Datalayer, under the demo account."
+    note: "Rehearsed on Datalayer, under the platform account."
   verified:
     live:
       - "Sales asked Accounting live over A2A on a developer's machine (2026-10-06) for the open customer invoices: Accounting read the aged receivables and said the list of invoices had failed; one column total was wrong."

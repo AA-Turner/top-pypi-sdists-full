@@ -43,6 +43,7 @@ from .paginator import (
     ListAssociationsPaginator,
     ListAutoMLJobsPaginator,
     ListCandidatesForAutoMLJobPaginator,
+    ListCandidatesPaginator,
     ListCapacityReservationsPaginator,
     ListClusterEventsPaginator,
     ListClusterExtensionsPaginator,
@@ -81,6 +82,7 @@ from .paginator import (
     ListJobsPaginator,
     ListLabelingJobsForWorkteamPaginator,
     ListLabelingJobsPaginator,
+    ListLeaderboardsPaginator,
     ListLineageGroupsPaginator,
     ListMlflowAppsPaginator,
     ListMlflowTrackingServersPaginator,
@@ -90,6 +92,8 @@ from .paginator import (
     ListModelCardVersionsPaginator,
     ListModelExplainabilityJobDefinitionsPaginator,
     ListModelMetadataPaginator,
+    ListModelMonitorConfigsPaginator,
+    ListModelMonitorExecutionsPaginator,
     ListModelPackageGroupsPaginator,
     ListModelPackagesPaginator,
     ListModelQualityJobDefinitionsPaginator,
@@ -131,6 +135,8 @@ from .paginator import (
 from .type_defs import (
     AddAssociationRequestTypeDef,
     AddAssociationResponseTypeDef,
+    AddCandidateRequestTypeDef,
+    AddCandidateResponseTypeDef,
     AddInferenceGatewayRequestTypeDef,
     AddInferenceGatewayResponseTypeDef,
     AddTagsInputTypeDef,
@@ -232,6 +238,8 @@ from .type_defs import (
     CreateJobResponseTypeDef,
     CreateLabelingJobRequestTypeDef,
     CreateLabelingJobResponseTypeDef,
+    CreateLeaderboardRequestTypeDef,
+    CreateLeaderboardResponseTypeDef,
     CreateMlflowAppRequestTypeDef,
     CreateMlflowAppResponseTypeDef,
     CreateMlflowTrackingServerRequestTypeDef,
@@ -245,6 +253,8 @@ from .type_defs import (
     CreateModelExplainabilityJobDefinitionRequestTypeDef,
     CreateModelExplainabilityJobDefinitionResponseTypeDef,
     CreateModelInputTypeDef,
+    CreateModelMonitorConfigRequestTypeDef,
+    CreateModelMonitorConfigResponseTypeDef,
     CreateModelOutputTypeDef,
     CreateModelPackageGroupInputTypeDef,
     CreateModelPackageGroupOutputTypeDef,
@@ -315,6 +325,7 @@ from .type_defs import (
     DeleteArtifactResponseTypeDef,
     DeleteAssociationRequestTypeDef,
     DeleteAssociationResponseTypeDef,
+    DeleteCandidateRequestTypeDef,
     DeleteClusterExtensionRequestTypeDef,
     DeleteClusterExtensionResponseTypeDef,
     DeleteClusterRequestTypeDef,
@@ -351,6 +362,7 @@ from .type_defs import (
     DeleteInferenceExperimentResponseTypeDef,
     DeleteInferenceRouterInputTypeDef,
     DeleteJobRequestTypeDef,
+    DeleteLeaderboardRequestTypeDef,
     DeleteMlflowAppRequestTypeDef,
     DeleteMlflowAppResponseTypeDef,
     DeleteMlflowTrackingServerRequestTypeDef,
@@ -359,6 +371,7 @@ from .type_defs import (
     DeleteModelCardRequestTypeDef,
     DeleteModelExplainabilityJobDefinitionRequestTypeDef,
     DeleteModelInputTypeDef,
+    DeleteModelMonitorConfigRequestTypeDef,
     DeleteModelPackageGroupInputTypeDef,
     DeleteModelPackageGroupPolicyInputTypeDef,
     DeleteModelPackageInputTypeDef,
@@ -560,14 +573,22 @@ from .type_defs import (
     EmptyResponseMetadataTypeDef,
     ExtendTrainingPlanRequestTypeDef,
     ExtendTrainingPlanResponseTypeDef,
+    GetCandidateRequestTypeDef,
+    GetCandidateResponseTypeDef,
     GetCapacityReservationUsageRequestTypeDef,
     GetCapacityReservationUsageResponseTypeDef,
     GetDeviceFleetReportRequestTypeDef,
     GetDeviceFleetReportResponseTypeDef,
     GetEndpointPolicyRequestTypeDef,
     GetEndpointPolicyResponseTypeDef,
+    GetLeaderboardRequestTypeDef,
+    GetLeaderboardResponseTypeDef,
     GetLineageGroupPolicyRequestTypeDef,
     GetLineageGroupPolicyResponseTypeDef,
+    GetModelMonitorConfigRequestTypeDef,
+    GetModelMonitorConfigResponseTypeDef,
+    GetModelMonitorExecutionRequestTypeDef,
+    GetModelMonitorExecutionResponseTypeDef,
     GetModelPackageGroupPolicyInputTypeDef,
     GetModelPackageGroupPolicyOutputTypeDef,
     GetSagemakerServicecatalogPortfolioStatusOutputTypeDef,
@@ -601,6 +622,8 @@ from .type_defs import (
     ListAutoMLJobsResponseTypeDef,
     ListCandidatesForAutoMLJobRequestTypeDef,
     ListCandidatesForAutoMLJobResponseTypeDef,
+    ListCandidatesRequestTypeDef,
+    ListCandidatesResponseTypeDef,
     ListCapacityReservationsRequestTypeDef,
     ListCapacityReservationsResponseTypeDef,
     ListClusterEventsRequestTypeDef,
@@ -683,6 +706,8 @@ from .type_defs import (
     ListLabelingJobsForWorkteamResponseTypeDef,
     ListLabelingJobsRequestTypeDef,
     ListLabelingJobsResponseTypeDef,
+    ListLeaderboardsRequestTypeDef,
+    ListLeaderboardsResponseTypeDef,
     ListLineageGroupsRequestTypeDef,
     ListLineageGroupsResponseTypeDef,
     ListMlflowAppsRequestTypeDef,
@@ -701,6 +726,10 @@ from .type_defs import (
     ListModelExplainabilityJobDefinitionsResponseTypeDef,
     ListModelMetadataRequestTypeDef,
     ListModelMetadataResponseTypeDef,
+    ListModelMonitorConfigsRequestTypeDef,
+    ListModelMonitorConfigsResponseTypeDef,
+    ListModelMonitorExecutionsRequestTypeDef,
+    ListModelMonitorExecutionsResponseTypeDef,
     ListModelPackageGroupsInputTypeDef,
     ListModelPackageGroupsOutputTypeDef,
     ListModelPackagesInputTypeDef,
@@ -893,6 +922,8 @@ from .type_defs import (
     UpdateMlflowTrackingServerResponseTypeDef,
     UpdateModelCardRequestTypeDef,
     UpdateModelCardResponseTypeDef,
+    UpdateModelMonitorConfigRequestTypeDef,
+    UpdateModelMonitorConfigResponseTypeDef,
     UpdateModelPackageInputTypeDef,
     UpdateModelPackageOutputTypeDef,
     UpdateMonitoringAlertRequestTypeDef,
@@ -1000,6 +1031,17 @@ class SageMakerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/add_association.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#add_association)
+        """
+
+    def add_candidate(
+        self, **kwargs: Unpack[AddCandidateRequestTypeDef]
+    ) -> AddCandidateResponseTypeDef:
+        """
+        Adds a candidate and its evaluation metrics to a leaderboard, or adds
+        evaluation metrics to an existing candidate.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/add_candidate.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#add_candidate)
         """
 
     def add_inference_gateway(
@@ -1528,6 +1570,16 @@ class SageMakerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#create_labeling_job)
         """
 
+    def create_leaderboard(
+        self, **kwargs: Unpack[CreateLeaderboardRequestTypeDef]
+    ) -> CreateLeaderboardResponseTypeDef:
+        """
+        Creates a leaderboard.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_leaderboard.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#create_leaderboard)
+        """
+
     def create_mlflow_app(
         self, **kwargs: Unpack[CreateMlflowAppRequestTypeDef]
     ) -> CreateMlflowAppResponseTypeDef:
@@ -1596,6 +1648,16 @@ class SageMakerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_model_explainability_job_definition.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#create_model_explainability_job_definition)
+        """
+
+    def create_model_monitor_config(
+        self, **kwargs: Unpack[CreateModelMonitorConfigRequestTypeDef]
+    ) -> CreateModelMonitorConfigResponseTypeDef:
+        """
+        Creates a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_model_monitor_config.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#create_model_monitor_config)
         """
 
     def create_model_package(
@@ -1759,8 +1821,7 @@ class SageMakerClient(BaseClient):
         self, **kwargs: Unpack[CreateProjectInputTypeDef]
     ) -> CreateProjectOutputTypeDef:
         """
-        Creates a machine learning (ML) project that can contain one or more templates
-        that set up an ML pipeline from training to deploying an approved model.
+        Creates a machine learning (ML) project.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/create_project.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#create_project)
@@ -1963,6 +2024,14 @@ class SageMakerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_association.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#delete_association)
+        """
+
+    def delete_candidate(self, **kwargs: Unpack[DeleteCandidateRequestTypeDef]) -> dict[str, Any]:
+        """
+        Deletes a candidate and all of its evaluation metrics from a leaderboard.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_candidate.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#delete_candidate)
         """
 
     def delete_cluster(
@@ -2263,6 +2332,16 @@ class SageMakerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#delete_job)
         """
 
+    def delete_leaderboard(
+        self, **kwargs: Unpack[DeleteLeaderboardRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a leaderboard and its tags.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_leaderboard.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#delete_leaderboard)
+        """
+
     def delete_mlflow_app(
         self, **kwargs: Unpack[DeleteMlflowAppRequestTypeDef]
     ) -> DeleteMlflowAppResponseTypeDef:
@@ -2321,6 +2400,16 @@ class SageMakerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_model_explainability_job_definition.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#delete_model_explainability_job_definition)
+        """
+
+    def delete_model_monitor_config(
+        self, **kwargs: Unpack[DeleteModelMonitorConfigRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/delete_model_monitor_config.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#delete_model_monitor_config)
         """
 
     def delete_model_package(
@@ -3452,6 +3541,17 @@ class SageMakerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#extend_training_plan)
         """
 
+    def get_candidate(
+        self, **kwargs: Unpack[GetCandidateRequestTypeDef]
+    ) -> GetCandidateResponseTypeDef:
+        """
+        Returns information about a candidate on a leaderboard, including all of its
+        evaluation metrics.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_candidate.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_candidate)
+        """
+
     def get_capacity_reservation_usage(
         self, **kwargs: Unpack[GetCapacityReservationUsageRequestTypeDef]
     ) -> GetCapacityReservationUsageResponseTypeDef:
@@ -3483,6 +3583,16 @@ class SageMakerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_endpoint_policy)
         """
 
+    def get_leaderboard(
+        self, **kwargs: Unpack[GetLeaderboardRequestTypeDef]
+    ) -> GetLeaderboardResponseTypeDef:
+        """
+        Returns information about a leaderboard.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_leaderboard.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_leaderboard)
+        """
+
     def get_lineage_group_policy(
         self, **kwargs: Unpack[GetLineageGroupPolicyRequestTypeDef]
     ) -> GetLineageGroupPolicyResponseTypeDef:
@@ -3491,6 +3601,26 @@ class SageMakerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_lineage_group_policy.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_lineage_group_policy)
+        """
+
+    def get_model_monitor_config(
+        self, **kwargs: Unpack[GetModelMonitorConfigRequestTypeDef]
+    ) -> GetModelMonitorConfigResponseTypeDef:
+        """
+        Returns information about a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_model_monitor_config.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_model_monitor_config)
+        """
+
+    def get_model_monitor_execution(
+        self, **kwargs: Unpack[GetModelMonitorExecutionRequestTypeDef]
+    ) -> GetModelMonitorExecutionResponseTypeDef:
+        """
+        Returns information about one execution of a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_model_monitor_execution.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_model_monitor_execution)
         """
 
     def get_model_package_group_policy(
@@ -3649,6 +3779,16 @@ class SageMakerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_auto_ml_jobs.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#list_auto_ml_jobs)
+        """
+
+    def list_candidates(
+        self, **kwargs: Unpack[ListCandidatesRequestTypeDef]
+    ) -> ListCandidatesResponseTypeDef:
+        """
+        Lists the candidates on a leaderboard.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_candidates.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#list_candidates)
         """
 
     def list_candidates_for_auto_ml_job(
@@ -4072,6 +4212,16 @@ class SageMakerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#list_labeling_jobs_for_workteam)
         """
 
+    def list_leaderboards(
+        self, **kwargs: Unpack[ListLeaderboardsRequestTypeDef]
+    ) -> ListLeaderboardsResponseTypeDef:
+        """
+        Lists the leaderboards in the caller's account and Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_leaderboards.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#list_leaderboards)
+        """
+
     def list_lineage_groups(
         self, **kwargs: Unpack[ListLineageGroupsRequestTypeDef]
     ) -> ListLineageGroupsResponseTypeDef:
@@ -4161,6 +4311,27 @@ class SageMakerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_model_metadata.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#list_model_metadata)
+        """
+
+    def list_model_monitor_configs(
+        self, **kwargs: Unpack[ListModelMonitorConfigsRequestTypeDef]
+    ) -> ListModelMonitorConfigsResponseTypeDef:
+        """
+        Lists the model monitor configurations that are attached to a single target, a
+        SageMaker AI endpoint or an Amazon Bedrock model, in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_model_monitor_configs.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#list_model_monitor_configs)
+        """
+
+    def list_model_monitor_executions(
+        self, **kwargs: Unpack[ListModelMonitorExecutionsRequestTypeDef]
+    ) -> ListModelMonitorExecutionsResponseTypeDef:
+        """
+        Lists the executions of a model monitor configuration, newest first.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_model_monitor_executions.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#list_model_monitor_executions)
         """
 
     def list_model_package_groups(
@@ -5243,6 +5414,16 @@ class SageMakerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#update_model_card)
         """
 
+    def update_model_monitor_config(
+        self, **kwargs: Unpack[UpdateModelMonitorConfigRequestTypeDef]
+    ) -> UpdateModelMonitorConfigResponseTypeDef:
+        """
+        Updates a model monitor configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/update_model_monitor_config.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#update_model_monitor_config)
+        """
+
     def update_model_package(
         self, **kwargs: Unpack[UpdateModelPackageInputTypeDef]
     ) -> UpdateModelPackageOutputTypeDef:
@@ -5586,6 +5767,17 @@ class SageMakerClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_candidates_for_auto_ml_job"]
     ) -> ListCandidatesForAutoMLJobPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_candidates"]
+    ) -> ListCandidatesPaginator:
         """
         Create a paginator for an operation.
 
@@ -6013,6 +6205,17 @@ class SageMakerClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_leaderboards"]
+    ) -> ListLeaderboardsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_lineage_groups"]
     ) -> ListLineageGroupsPaginator:
         """
@@ -6103,6 +6306,28 @@ class SageMakerClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_model_metadata"]
     ) -> ListModelMetadataPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_model_monitor_configs"]
+    ) -> ListModelMonitorConfigsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_model_monitor_executions"]
+    ) -> ListModelMonitorExecutionsPaginator:
         """
         Create a paginator for an operation.
 

@@ -29,7 +29,8 @@ class ScanNowStatusActor(BaseModel):
     """ # noqa: E501
     type: Optional[StrictStr] = None
     name: Optional[StrictStr] = None
-    __properties: ClassVar[List[str]] = ["type", "name"]
+    id: Optional[StrictStr] = None
+    __properties: ClassVar[List[str]] = ["type", "name", "id"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -80,6 +81,11 @@ class ScanNowStatusActor(BaseModel):
         if self.name is None and "name" in self.model_fields_set:
             _dict['name'] = None
 
+        # set to None if id (nullable) is None
+        # and model_fields_set contains the field
+        if self.id is None and "id" in self.model_fields_set:
+            _dict['id'] = None
+
         return _dict
 
     @classmethod
@@ -93,7 +99,8 @@ class ScanNowStatusActor(BaseModel):
 
         _obj = cls.model_validate({
             "type": obj.get("type"),
-            "name": obj.get("name")
+            "name": obj.get("name"),
+            "id": obj.get("id")
         })
         return _obj
 

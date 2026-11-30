@@ -20,7 +20,7 @@ T = TypeVar("T", bound="ReceiveForgejoWebhookBody")
 
 @_attrs_define
 class ReceiveForgejoWebhookBody:
-    """ Forgejo's own event payload — its shape isn't ours to describe, and nothing here reads it.
+    """ Forgejo's own event payload — its shape isn't ours to describe.
 
      """
 

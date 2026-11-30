@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: mypy-boto3-acm
-Version: 1.44.7
-Summary: Type annotations for boto3 ACM 1.44.7 service generated with mypy-boto3-builder 8.12.0
+Version: 1.44.14
+Summary: Type annotations for boto3 ACM 1.44.14 service generated with mypy-boto3-builder 8.12.0
 Author-email: Vlad Emelianov <vlad.emelianov.nz@gmail.com>
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/youtype/mypy_boto3_builder
@@ -42,7 +42,7 @@ Dynamic: license-file
 
 ![boto3.typed](https://github.com/youtype/mypy_boto3_builder/raw/main/logo.png)
 
-Type annotations for [boto3 ACM 1.44.7](https://pypi.org/project/boto3/)
+Type annotations for [boto3 ACM 1.44.14](https://pypi.org/project/boto3/)
 compatible with [VSCode](https://code.visualstudio.com/),
 [PyCharm](https://www.jetbrains.com/pycharm/),
 [Emacs](https://www.gnu.org/software/emacs/),
@@ -105,7 +105,7 @@ You can generate type annotations for `boto3` package locally with
 isolation.
 
 1. Run mypy-boto3-builder in your package root directory:
-   `uvx --with 'boto3==1.44.7' mypy-boto3-builder`
+   `uvx --with 'boto3==1.44.14' mypy-boto3-builder`
 2. Select `boto3-stubs` AWS SDK.
 3. Add `ACM` service.
 4. Use provided commands to install generated packages.
@@ -344,7 +344,11 @@ from mypy_boto3_acm.paginator import (
     ListAcmeExternalAccountBindingsPaginator,
     ListCertificateDomainValidationsPaginator,
     ListCertificatesPaginator,
+    ListInventoryFindingsPaginator,
+    ListInventoryRelatedResourcesPaginator,
+    ListInventoryUsagesPaginator,
     SearchCertificatesPaginator,
+    SearchInventoryPaginator,
 )
 
 client: ACMClient = Session().client("acm")
@@ -365,9 +369,19 @@ list_certificate_domain_validations_paginator: ListCertificateDomainValidationsP
     client.get_paginator("list_certificate_domain_validations")
 )
 list_certificates_paginator: ListCertificatesPaginator = client.get_paginator("list_certificates")
+list_inventory_findings_paginator: ListInventoryFindingsPaginator = client.get_paginator(
+    "list_inventory_findings"
+)
+list_inventory_related_resources_paginator: ListInventoryRelatedResourcesPaginator = (
+    client.get_paginator("list_inventory_related_resources")
+)
+list_inventory_usages_paginator: ListInventoryUsagesPaginator = client.get_paginator(
+    "list_inventory_usages"
+)
 search_certificates_paginator: SearchCertificatesPaginator = client.get_paginator(
     "search_certificates"
 )
+search_inventory_paginator: SearchInventoryPaginator = client.get_paginator("search_inventory")
 ```
 
 <a id="waiters-annotations"></a>
@@ -416,10 +430,10 @@ Full list of `ACM` Literals can be found in
 [docs](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_acm/literals/).
 
 ```python
-from mypy_boto3_acm.literals import AcmeAccountStatusType
+from mypy_boto3_acm.literals import AccountScopeModeType
 
 
-def check_value(value: AcmeAccountStatusType) -> bool: ...
+def check_value(value: AccountScopeModeType) -> bool: ...
 ```
 
 <a id="type-definitions"></a>
@@ -434,12 +448,12 @@ Full list of `ACM` TypeDefs can be found in
 
 ```python
 # TypedDict usage example
-from mypy_boto3_acm.type_defs import AcmCertificateMetadataFilterTypeDef
+from mypy_boto3_acm.type_defs import AccountScopeOutputTypeDef
 
 
-def get_value() -> AcmCertificateMetadataFilterTypeDef:
+def get_value() -> AccountScopeOutputTypeDef:
     return {
-        "Status": ...,
+        "Mode": ...,
     }
 ```
 

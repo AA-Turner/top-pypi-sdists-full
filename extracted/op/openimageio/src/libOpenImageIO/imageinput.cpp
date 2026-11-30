@@ -18,6 +18,7 @@
 #include <OpenImageIO/imageio.h>
 #include <OpenImageIO/parallel.h>
 #include <OpenImageIO/strutil.h>
+#include <OpenImageIO/thread.h>
 #include <OpenImageIO/typedesc.h>
 
 #include "imageio_pvt.h"
@@ -41,7 +42,8 @@ struct InputErrorMessages {
     ~InputErrorMessages() { alive = false; }
 };
 }  // namespace
-static thread_local InputErrorMessages input_error_messages;
+OIIO_TLS_OBJECT(input_error_messages, InputErrorMessages)
+
 static std::atomic_int64_t input_next_id(0);
 
 
@@ -136,8 +138,8 @@ ImageInput::~ImageInput()
     // been destroyed, its 'alive' flag is false and we must not touch it.
     // TODO: this only clears the entry if we are destroyed on the same thread
     // that accumulated the error; cross-thread errors still leak.
-    if (input_error_messages.alive)
-        input_error_messages.map.erase(m_impl->m_id);
+    if (input_error_messages().alive)
+        input_error_messages().map.erase(m_impl->m_id);
 }
 
 
@@ -287,11 +289,24 @@ check_span_size(ImageInput* in, string_view caller, const ImageSpec& spec,
 
 
 
+static bool
+reject_deep(ImageInput& in, string_view caller, const ImageSpec& spec)
+{
+    if (!spec.deep)
+        return false;
+    in.errorfmt("{}: deep image, use read_native_deep_image()", caller);
+    return true;
+}
+
+
+
 bool
 ImageInput::read_scanline(int y, int z, TypeDesc format, void* data,
                           stride_t xstride)
 {
     lock_guard lock(*this);
+    if (reject_deep(*this, "read_scanline", m_spec))
+        return false;
 
     // native_pixel_bytes is the size of a pixel in the FILE, including
     // the per-channel format.
@@ -420,6 +435,8 @@ ImageInput::read_scanlines(int subimage, int miplevel, int ybegin, int yend,
                  m_spec.height, m_spec.nchannels);
         return false;
     }
+    if (reject_deep(*this, "read_scanlines", spec))
+        return false;
 
     chend      = clamp(chend, chbegin + 1, spec.nchannels);
     int nchans = chend - chbegin;
@@ -535,8 +552,10 @@ ImageInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
     // Only the hardcore ones will overload read_native_scanlines with
     // their own implementation.
     lock_guard lock(*this);
+    if (!seek_subimage(subimage, miplevel))
+        return false;
     size_t ystride = m_spec.scanline_bytes(true);
-    yend           = std::min(yend, spec().y + spec().height);
+    yend           = std::min(yend, m_spec.y + m_spec.height);
     for (int y = ybegin; y < yend; ++y) {
         bool ok = read_native_scanline(subimage, miplevel, y, z, data);
         if (!ok)
@@ -648,6 +667,8 @@ ImageInput::read_tile(int x, int y, int z, TypeDesc format, void* data,
                       stride_t xstride, stride_t ystride, stride_t zstride)
 {
     lock_guard lock(*this);
+    if (reject_deep(*this, "read_tile", m_spec))
+        return false;
     if (!m_spec.tile_width || ((x - m_spec.x) % m_spec.tile_width) != 0
         || ((y - m_spec.y) % m_spec.tile_height) != 0
         || ((z - m_spec.z) % m_spec.tile_depth) != 0)
@@ -762,6 +783,8 @@ ImageInput::read_tiles(int subimage, int miplevel, int xbegin, int xend,
 {
     ImageSpec spec = spec_dimensions(subimage, miplevel);  // thread-safe
     if (spec.undefined())
+        return false;
+    if (reject_deep(*this, "read_tiles", spec))
         return false;
 
     chend = clamp(chend, chbegin + 1, spec.nchannels);
@@ -1179,6 +1202,8 @@ ImageInput::read_image(int subimage, int miplevel, int chbegin, int chend,
                  m_spec.height, m_spec.nchannels);
         return false;
     }
+    if (reject_deep(*this, "read_image", spec))
+        return false;
 
     if (chend < 0)
         chend = spec.nchannels;
@@ -1274,6 +1299,8 @@ ImageInput::read_image(int subimage, int miplevel, int chbegin, int chend,
                  m_spec.height, m_spec.nchannels);
         return false;
     }
+    if (reject_deep(*this, "read_image", spec))
+        return false;
 
     if (chend < 0 || chend > spec.nchannels)
         chend = spec.nchannels;
@@ -1508,7 +1535,7 @@ ImageInput::append_error(string_view message) const
 {
     if (message.size() && message.back() == '\n')
         message.remove_suffix(1);
-    std::string& err_str = input_error_messages.map[m_impl->m_id];
+    std::string& err_str = input_error_messages().map[m_impl->m_id];
     OIIO_DASSERT(
         err_str.size() < 1024 * 1024 * 16
         && "Accumulated error messages > 16MB. Try checking return codes!");
@@ -1524,8 +1551,8 @@ ImageInput::append_error(string_view message) const
 bool
 ImageInput::has_error() const
 {
-    auto iter = input_error_messages.map.find(m_impl->m_id);
-    if (iter == input_error_messages.map.end())
+    auto iter = input_error_messages().map.find(m_impl->m_id);
+    if (iter == input_error_messages().map.end())
         return false;
     return iter.value().size() > 0;
 }
@@ -1536,11 +1563,11 @@ std::string
 ImageInput::geterror(bool clear) const
 {
     std::string e;
-    auto iter = input_error_messages.map.find(m_impl->m_id);
-    if (iter != input_error_messages.map.end()) {
+    auto iter = input_error_messages().map.find(m_impl->m_id);
+    if (iter != input_error_messages().map.end()) {
         e = iter.value();
         if (clear)
-            input_error_messages.map.erase(iter);
+            input_error_messages().map.erase(iter);
     }
     return e;
 }

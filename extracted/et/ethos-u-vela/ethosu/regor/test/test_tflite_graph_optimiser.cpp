@@ -57,7 +57,8 @@ TEST_CASE("test_tflite_graph_optimiser - convert TFLite Quantization to Explicit
         auto graph = CreateGraph(ops, GraphNotation::TFLite);
 
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
         REQUIRE(!optimiser.empty());
         optimiser.front()->Process(graph.get());
 
@@ -101,7 +102,8 @@ TEST_CASE("test_tflite_graph_optimiser - convert TFLite Quantization to Explicit
         auto graph = CreateGraph(ops, GraphNotation::TFLite);
 
         GraphOptimiserOptions options;
-        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
         REQUIRE(!optimiser.empty());
         optimiser.front()->Process(graph.get());
 
@@ -152,7 +154,8 @@ TEST_CASE("test_tflite_graph_optimiser - rewrite depthwise-equivalent convolutio
     std::vector<std::shared_ptr<Operation>> ops = {std::move(conv)};
     auto graph = CreateGraph(ops, GraphNotation::TFLite);
     GraphOptimiserOptions options;
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
     REQUIRE(!optimiser.empty());
     optimiser.front()->Process(graph.get());
 

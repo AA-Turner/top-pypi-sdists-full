@@ -1,5 +1,5 @@
 //
-// SPDX-FileCopyrightText: Copyright 2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+// SPDX-FileCopyrightText: Copyright 2025-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 //
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -39,6 +39,18 @@ TEST_CASE("Test quantization")
         // Less or equal
         REQUIRE(c <= a);
         REQUIRE_FALSE(a <= b);
+    }
+
+    SECTION("Unit scale at shift boundaries")
+    {
+        REQUIRE(QuantizedScale(1, 0).IsUnit());
+        REQUIRE(QuantizedScale(1 << 30, 30).IsUnit());
+        REQUIRE_FALSE(QuantizedScale(1, -1).IsUnit());
+        REQUIRE_FALSE(QuantizedScale(1, 31).IsUnit());
+        REQUIRE_FALSE(QuantizedScale(1073741824, 31).IsUnit());
+        REQUIRE_FALSE(QuantizedScale(1, 32).IsUnit());
+        REQUIRE_FALSE(QuantizedScale(1, 63).IsUnit());
+        REQUIRE_FALSE(QuantizedScale(1, 64).IsUnit());
     }
 
     SECTION("Find largest scale factor in list of scales")

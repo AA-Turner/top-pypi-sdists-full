@@ -18,6 +18,17 @@ _HTML_RUNNER = False
 
 try:
     import HtmlTestRunner
+    from HtmlTestRunner.result import HtmlTestResult
+    if not hasattr(HtmlTestResult, '_count_relevant_tb_levels'):
+        # Removed from unittest in Python 3.12+; HtmlTestRunner still calls it
+        # and would otherwise crash the whole run on the first failure/error.
+        def _count_relevant_tb_levels(self, tb):
+            length = 0
+            while tb and self._is_relevant_tb_level(tb):
+                length += 1
+                tb = tb.tb_next
+            return length
+        HtmlTestResult._count_relevant_tb_levels = _count_relevant_tb_levels
     _HTML_RUNNER = True
 except ImportError as e:
     print("HtmlTestRunner Package not found .. Running with normal unit test runs")
@@ -120,9 +131,19 @@ def load_tests(loader, tests, pattern):
 
     return suite
 
+def _remove_generated_files():
+    """Delete the binary input files created by _load_sync_tests."""
+    for name in ("spook.png", "pic1.jpg"):
+        path = join("ibm_db_tests", name)
+        if os.path.exists(path):
+            os.remove(path)
+
 if __name__ == '__main__':
     sys.path.insert(0, 'asyncio_testsuite')
-    if(_HTML_RUNNER):
-        unittest.main(testRunner=HtmlTestRunner.HTMLTestRunner(report_name='result',combine_reports=True))
-    else:
-        unittest.main(verbosity=3)
+    try:
+        if(_HTML_RUNNER):
+            unittest.main(testRunner=HtmlTestRunner.HTMLTestRunner(report_name='result',combine_reports=True))
+        else:
+            unittest.main(verbosity=3)
+    finally:
+        _remove_generated_files()

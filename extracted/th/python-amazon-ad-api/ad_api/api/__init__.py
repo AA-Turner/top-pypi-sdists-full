@@ -16,6 +16,7 @@ from . import v1 as ads_api_v1
 from . import sp as sponsored_products
 from . import sb as sponsored_brands
 from . import sd as sponsored_display
+from . import st as sponsored_tv
 from .attribution import Attribution
 from .brand_metrics import BrandMetrics
 from .brand_benchmarks import BrandBenchmarks
@@ -30,6 +31,10 @@ from .recommendations import Recommendations
 from .stream import Stream
 from .exports import Exports
 from .stores import Stores
+from .brand_home import BrandHome
+from .ras_retailer_identity import RasRetailerIdentity
+from .ras_campaign_management import RasCampaignManagement
+from .ads_data_manager import AdsDataManager
 
 __all__ = [
     "v1",
@@ -67,5 +72,9 @@ __all__ = [
     "Stream",
     "Exports",
     "Stores",
+    "BrandHome",
+    "RasRetailerIdentity",
+    "RasCampaignManagement",
+    "AdsDataManager",
     "Account"
 ]

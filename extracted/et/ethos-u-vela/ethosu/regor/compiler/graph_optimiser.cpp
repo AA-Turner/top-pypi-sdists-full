@@ -47,8 +47,8 @@ namespace regor
 
 using namespace GraphOptimisation;
 
-std::vector<std::unique_ptr<GraphOptimiser>> GraphOptimiser::MakeGraphOptimiser(
-    GraphNotation notation, Architecture *arch, const GraphOptimiserOptions &options, OptimiserDatabase *db)
+std::vector<std::unique_ptr<GraphOptimiser>> GraphOptimiser::MakeGraphOptimiser(GraphNotation notation, Architecture *arch,
+    const GraphOptimiserOptions &options, OptimiserDatabase *db, std::vector<std::unique_ptr<Graph>> &graphs)
 {
     std::vector<std::unique_ptr<GraphOptimiser>> graphOptimisers;
 
@@ -58,20 +58,23 @@ std::vector<std::unique_ptr<GraphOptimiser>> GraphOptimiser::MakeGraphOptimiser(
         {
             std::unique_ptr<TfLiteSupportedOperators> supportedOps;
             arch->Call([&supportedOps](const std::string &target) { supportedOps = MakeSupportedOpsChecker(target); });
-            graphOptimisers.emplace_back(
-                std::make_unique<TFLiteGraphOptimiser>(arch->Constraints(), std::move(supportedOps), options, db));
+            graphOptimisers.emplace_back(std::make_unique<TFLiteGraphOptimiser>(
+                arch->Constraints(), std::move(supportedOps), options, db, graphs));
         }
         break;
 
         case GraphNotation::GraphAPI:
-            graphOptimisers.emplace_back(std::make_unique<TosaGraphOptimiser>(arch->Constraints(), options, db));
+            graphOptimisers.emplace_back(std::make_unique<TosaGraphOptimiser>(arch->Constraints(), options, db, graphs));
+            break;
+
+        case GraphNotation::GraphIR:
             break;
 
         default:
             LOG_ERROR("Invalid graph notation");
             assert(false);
     }
-    graphOptimisers.emplace_back(std::make_unique<GraphIrOptimiser>(arch->Constraints(), options, db));
+    graphOptimisers.emplace_back(std::make_unique<GraphIrOptimiser>(arch->Constraints(), options, db, graphs));
     return graphOptimisers;
 }
 
@@ -272,10 +275,10 @@ OptimiserDatabase::OptimiserDatabase(Database *db) : _db(db)
     _cmdTable = _db->AddTable("queue", false);
     _streamTable = _db->AddTable("cmdstream");
     _tensorsTable = _db->AddTable("tensors");
-    _db->AddColumns(_sourceTable, {"operator", "kernel_w", "kernel_h", "ofm_w", "ofm_h", "ofm_d", "ext_key"});
+    _db->AddColumns(_sourceTable, {"operator", "kernel_w", "kernel_h", "ofm_w", "ofm_h", "ofm_d", "ext_key", "ext_subgraph_key"});
     _db->AddColumns(_optTable, {"source_id", "operator", "kernel_w", "kernel_h", "ofm_w", "ofm_h", "ofm_d"});
     _db->AddColumns(_groupTable, {"group_id"});
-    _db->AddColumns(_cmdTable, {"offset", "cmdstream_id", "optimised_id", "scheduled_id"});
+    _db->AddColumns(_cmdTable, {"offset", "cmdstream_id", "optimised_id", "scheduled_id", "hw_op"});
     _db->AddColumns(_tensorsTable,
         {"data_type", "memory", "usage", "start_time", "end_time", "start_address", "end_address", "size", "format", "name"});
 }
@@ -312,7 +315,7 @@ int OptimiserDatabase::OptimisedId(UniqueId uid)
     return 0;
 }
 
-int OptimiserDatabase::SourceOp(const Operation *op, int ext_key)
+int OptimiserDatabase::SourceOp(const Operation *op, int ext_key, int ext_subgraph_key)
 {
     // Op may be a source op or originate from optimised ops in previous graph optimisation pass
     auto id = SourceId(*op);
@@ -334,6 +337,7 @@ int OptimiserDatabase::SourceOp(const Operation *op, int ext_key)
             o ? std::to_string(o.Height()) : "",
             o ? std::to_string(o.Depth()) : "",
             std::to_string(ext_key),
+            std::to_string(ext_subgraph_key),
         });
     return _sourceId;
 }
@@ -387,10 +391,11 @@ void OptimiserDatabase::AddSubOp(UniqueId primaryUid, UniqueId subOpUid)
     _db->AddRow(_groupTable, subOpUid, {std::to_string(primaryUid)});
 }
 
-void OptimiserDatabase::AddCommand(UniqueId opId, int stream, int cmdIndex, UniqueId schedId)
+void OptimiserDatabase::AddCommand(UniqueId opId, int stream, int cmdIndex, UniqueId schedId, int hwId)
 {
     auto optID = OptimisedId(opId);
-    _db->AddRow(_cmdTable, 0, {std::to_string(4 * cmdIndex), std::to_string(stream), std::to_string(optID), std::to_string(schedId)});
+    _db->AddRow(_cmdTable, 0,
+        {std::to_string(4 * cmdIndex), std::to_string(stream), std::to_string(optID), std::to_string(schedId), std::to_string(hwId)});
 }
 
 int OptimiserDatabase::AddStream()

@@ -2,7 +2,7 @@
 //
 // To reproduce:
 //   flatc version 24.12.23
-//   schema.fbs v1.0 (f1f9a7d91624ade57e005c8f0bdce2dd395363b1)
+//   schema.fbs v1.0+ (ccbe9d4a27e409843c105c91102ce06b9ffc57fd)
 //   sed -i 's/namespace tosa/namespace tosaFb/g' schema.fbs
 //   flatc --cpp --scoped-enums --reflect-names schema.fbs
 //   clang-format -i tosa_generated.h
@@ -4303,7 +4303,9 @@ struct TosaTensor FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table
         VT_DATA = 10,
         VT_VARIABLE = 12,
         VT_IS_UNRANKED = 14,
-        VT_VARIABLE_NAME = 16
+        VT_VARIABLE_NAME = 16,
+        VT_OFFSET = 18,
+        VT_SIZE = 20
     };
     const ::flatbuffers::String *name() const { return GetPointer<const ::flatbuffers::String *>(VT_NAME); }
     const ::flatbuffers::Vector<int32_t> *shape() const
@@ -4321,13 +4323,16 @@ struct TosaTensor FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table
     {
         return GetPointer<const ::flatbuffers::String *>(VT_VARIABLE_NAME);
     }
+    uint64_t offset() const { return GetField<uint64_t>(VT_OFFSET, 0); }
+    uint64_t size() const { return GetField<uint64_t>(VT_SIZE, 0); }
     bool Verify(::flatbuffers::Verifier &verifier) const
     {
         return VerifyTableStart(verifier) && VerifyOffset(verifier, VT_NAME) && verifier.VerifyString(name()) &&
                VerifyOffset(verifier, VT_SHAPE) && verifier.VerifyVector(shape()) &&
                VerifyField<uint32_t>(verifier, VT_TYPE, 4) && VerifyOffset(verifier, VT_DATA) && verifier.VerifyVector(data()) &&
                VerifyField<uint8_t>(verifier, VT_VARIABLE, 1) && VerifyField<uint8_t>(verifier, VT_IS_UNRANKED, 1) &&
-               VerifyOffset(verifier, VT_VARIABLE_NAME) && verifier.VerifyString(variable_name()) && verifier.EndTable();
+               VerifyOffset(verifier, VT_VARIABLE_NAME) && verifier.VerifyString(variable_name()) &&
+               VerifyField<uint64_t>(verifier, VT_OFFSET, 8) && VerifyField<uint64_t>(verifier, VT_SIZE, 8) && verifier.EndTable();
     }
 };
 
@@ -4361,6 +4366,8 @@ struct TosaTensorBuilder
     {
         fbb_.AddOffset(TosaTensor::VT_VARIABLE_NAME, variable_name);
     }
+    void add_offset(uint64_t offset) { fbb_.AddElement<uint64_t>(TosaTensor::VT_OFFSET, offset, 0); }
+    void add_size(uint64_t size) { fbb_.AddElement<uint64_t>(TosaTensor::VT_SIZE, size, 0); }
     explicit TosaTensorBuilder(::flatbuffers::FlatBufferBuilder &_fbb) : fbb_(_fbb) { start_ = fbb_.StartTable(); }
     ::flatbuffers::Offset<TosaTensor> Finish()
     {
@@ -4372,10 +4379,12 @@ struct TosaTensorBuilder
 
 inline ::flatbuffers::Offset<TosaTensor> CreateTosaTensor(::flatbuffers::FlatBufferBuilder &_fbb,
     ::flatbuffers::Offset<::flatbuffers::String> name = 0, ::flatbuffers::Offset<::flatbuffers::Vector<int32_t>> shape = 0,
-    tosaFb::DType type = tosaFb::DType::UNKNOWN, ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> data = 0,
-    bool variable = false, bool is_unranked = false, ::flatbuffers::Offset<::flatbuffers::String> variable_name = 0)
+    tosaFb::DType type = tosaFb::DType::UNKNOWN, ::flatbuffers::Offset<::flatbuffers::Vector<uint8_t>> data = 0, bool variable = false,
+    bool is_unranked = false, ::flatbuffers::Offset<::flatbuffers::String> variable_name = 0, uint64_t offset = 0, uint64_t size = 0)
 {
     TosaTensorBuilder builder_(_fbb);
+    builder_.add_size(size);
+    builder_.add_offset(offset);
     builder_.add_variable_name(variable_name);
     builder_.add_data(data);
     builder_.add_type(type);
@@ -4386,9 +4395,9 @@ inline ::flatbuffers::Offset<TosaTensor> CreateTosaTensor(::flatbuffers::FlatBuf
     return builder_.Finish();
 }
 
-inline ::flatbuffers::Offset<TosaTensor> CreateTosaTensorDirect(::flatbuffers::FlatBufferBuilder &_fbb,
-    const char *name = nullptr, const std::vector<int32_t> *shape = nullptr, tosaFb::DType type = tosaFb::DType::UNKNOWN,
-    const std::vector<uint8_t> *data = nullptr, bool variable = false, bool is_unranked = false, const char *variable_name = nullptr)
+inline ::flatbuffers::Offset<TosaTensor> CreateTosaTensorDirect(::flatbuffers::FlatBufferBuilder &_fbb, const char *name = nullptr,
+    const std::vector<int32_t> *shape = nullptr, tosaFb::DType type = tosaFb::DType::UNKNOWN, const std::vector<uint8_t> *data = nullptr,
+    bool variable = false, bool is_unranked = false, const char *variable_name = nullptr, uint64_t offset = 0, uint64_t size = 0)
 {
     auto name__ = name ? _fbb.CreateString(name) : 0;
     auto shape__ = shape ? _fbb.CreateVector<int32_t>(*shape) : 0;
@@ -4398,7 +4407,7 @@ inline ::flatbuffers::Offset<TosaTensor> CreateTosaTensorDirect(::flatbuffers::F
     }
     auto data__ = data ? _fbb.CreateVector<uint8_t>(*data) : 0;
     auto variable_name__ = variable_name ? _fbb.CreateString(variable_name) : 0;
-    return tosaFb::CreateTosaTensor(_fbb, name__, shape__, type, data__, variable, is_unranked, variable_name__);
+    return tosaFb::CreateTosaTensor(_fbb, name__, shape__, type, data__, variable, is_unranked, variable_name__, offset, size);
 }
 
 struct TosaShape FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table
@@ -6691,10 +6700,11 @@ inline const ::flatbuffers::TypeTable *TosaTensorTypeTable()
 {
     static const ::flatbuffers::TypeCode type_codes[] = {{::flatbuffers::ET_STRING, 0, -1},
         {::flatbuffers::ET_INT, 1, -1}, {::flatbuffers::ET_UINT, 0, 0}, {::flatbuffers::ET_UCHAR, 1, -1},
-        {::flatbuffers::ET_BOOL, 0, -1}, {::flatbuffers::ET_BOOL, 0, -1}, {::flatbuffers::ET_STRING, 0, -1}};
+        {::flatbuffers::ET_BOOL, 0, -1}, {::flatbuffers::ET_BOOL, 0, -1}, {::flatbuffers::ET_STRING, 0, -1},
+        {::flatbuffers::ET_ULONG, 0, -1}, {::flatbuffers::ET_ULONG, 0, -1}};
     static const ::flatbuffers::TypeFunction type_refs[] = {tosaFb::DTypeTypeTable};
-    static const char *const names[] = {"name", "shape", "type", "data", "variable", "is_unranked", "variable_name"};
-    static const ::flatbuffers::TypeTable tt = {::flatbuffers::ST_TABLE, 7, type_codes, type_refs, nullptr, nullptr, names};
+    static const char *const names[] = {"name", "shape", "type", "data", "variable", "is_unranked", "variable_name", "offset", "size"};
+    static const ::flatbuffers::TypeTable tt = {::flatbuffers::ST_TABLE, 9, type_codes, type_refs, nullptr, nullptr, names};
     return &tt;
 }
 

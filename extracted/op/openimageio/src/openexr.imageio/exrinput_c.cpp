@@ -1408,6 +1408,10 @@ OpenEXRCoreInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
     const ImageSpec& spec = init_part(subimage, miplevel, part_ok);
     if (!part_ok)
         return false;
+    if (spec.deep) {
+        errorfmt("deep image, use read_native_deep_scanlines()");
+        return false;
+    }
 
     chend = clamp(chend, chbegin + 1, spec.nchannels);
 
@@ -1587,6 +1591,10 @@ OpenEXRCoreInput::read_native_tile(int subimage, int miplevel, int x, int y,
     const ImageSpec& spec = init_part(subimage, miplevel, part_ok);
     if (!part_ok)
         return false;
+    if (spec.deep) {
+        errorfmt("deep image, use read_native_deep_tiles()");
+        return false;
+    }
     exr_result_t rv;
 
     int32_t tilew = spec.tile_width;
@@ -1701,6 +1709,10 @@ OpenEXRCoreInput::read_native_tiles(int subimage, int miplevel, int xbegin,
     const ImageSpec& spec = init_part(subimage, miplevel, part_ok);
     if (!part_ok)
         return false;
+    if (spec.deep) {
+        errorfmt("deep image, use read_native_deep_tiles()");
+        return false;
+    }
 
     int32_t tilew = spec.tile_width;
     int32_t tileh = spec.tile_height;
@@ -1870,12 +1882,12 @@ realloc_deepdata(exr_decode_pipeline_t* decode)
     int chans        = ud->nchans;
     size_t fullwidth = ud->fullwidth;
     size_t xoff      = ud->xoff;
-    ud->linepointers.resize(w * h * chans);
+    ud->linepointers.resize(size_t(w) * size_t(h) * size_t(chans));
     if (ud->firstisfullread) {
         ud->deepdata->set_all_samples(
             cspan<unsigned int>((const uint32_t*)decode->sample_count_table,
                                 (const uint32_t*)decode->sample_count_table
-                                    + w * h));
+                                    + size_t(w) * size_t(h)));
         ud->deepdata->get_pointers(ud->linepointers);
     } else {
         // this is super slow, read the sample counts up front and set the counts once
@@ -1885,12 +1897,12 @@ realloc_deepdata(exr_decode_pipeline_t* decode)
                 for (int x = 0; x < w; ++x)
                     ud->deepdata->set_samples(
                         (y + ud->cury) * fullwidth + xoff + x,
-                        decode->sample_count_table[y * w + x]);
+                        decode->sample_count_table[size_t(y) * w + x]);
         }
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x)
                 for (int c = 0; c < chans; ++c)
-                    ud->linepointers[(y * w + x) * chans + c]
+                    ud->linepointers[(size_t(y) * w + x) * chans + c]
                         = ud->deepdata->data_ptr((y + ud->cury) * fullwidth
                                                      + xoff + x,
                                                  c, 0);
@@ -1939,6 +1951,10 @@ OpenEXRCoreInput::read_native_deep_scanlines(int subimage, int miplevel,
     const ImageSpec& spec = init_part(subimage, miplevel, part_ok);
     if (!part_ok)
         return false;
+    if (!spec.deep) {
+        errorfmt("not a deep image, use read_native_scanlines()");
+        return false;
+    }
 
     chend = clamp(chend, chbegin + 1, spec.nchannels);
 
@@ -2109,6 +2125,10 @@ OpenEXRCoreInput::read_native_deep_tiles(int subimage, int miplevel, int xbegin,
     const ImageSpec& spec = init_part(subimage, miplevel, part_ok);
     if (!part_ok)
         return false;
+    if (!spec.deep) {
+        errorfmt("not a deep image, use read_native_tiles()");
+        return false;
+    }
     exr_result_t rv = EXR_ERR_SUCCESS;
 
     int32_t tilew = spec.tile_width;

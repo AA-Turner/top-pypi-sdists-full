@@ -414,7 +414,7 @@ EXPORTED = ExportedBase(
     state="refuse",
 )
 BASE = DeployBase(
-    family="xr1", name=NAME, label=LABEL, cli=CLI, aliases=("xr1",), listed_as=NAME,
+    family="xr1", name=NAME, label=LABEL, cli=CLI, aliases=("xr1",),
     create=Create(command=_create_xr1),
     show=Show(robot_line=xr1_robot_line, facts=_xr1_facts, lists_rtc=True),
     detect=Detect(as_itself=True, found_lines=xr1_found_lines),

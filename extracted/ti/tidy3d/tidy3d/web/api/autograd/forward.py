@@ -2,27 +2,36 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from flexcompute.em.derivatives import split_derivative_data
+
+from tidy3d.log import log
+
 if TYPE_CHECKING:
     import tidy3d as td
     from tidy3d.components.autograd import AutogradFieldMap
 
-    from .context import AutogradContext
+    from .context import AutogradContext, ForwardTaskContext
 
 
-def setup_fwd(
-    sim_fields: AutogradFieldMap,
-    sim_original: td.Simulation,
-    local_gradient: bool = False,
-) -> td.Simulation:
-    """Return a forward simulation with adjoint monitors attached."""
+def prepare_compiled_forward(task_context: ForwardTaskContext) -> td.Simulation:
+    """Compile the task's derivative run and stage its forward monitors.
 
-    # Ensure there aren't any traced geometries with custom media
-    sim_original._check_custom_medium_geometry_overlap(sim_fields)
+    The compiled monitors record what the program reads; paths owned by a user callback keep
+    the volumetric monitors their ``DerivativeInfo`` is built from.
+    """
 
-    # Always try to build the variant that includes adjoint monitors so that
-    # errors in monitor placement are caught early.
-    sim_with_adj_mon = sim_original._with_adjoint_monitors(sim_fields)
-    return sim_with_adj_mon if local_gradient else sim_original
+    from .derivatives import compile_run
+
+    sim_original = task_context.sim_original
+    sim_original._check_custom_medium_geometry_overlap(task_context.sim_fields)
+    run = compile_run(
+        sim_original,
+        task_context.sim_fields_keys,
+        task_context.custom_vjp,
+        task_context.numerical_structures,
+    )
+    task_context.context.derivative_run = run
+    return run.stage_forward(sim_original)
 
 
 def postprocess_fwd(
@@ -31,9 +40,8 @@ def postprocess_fwd(
     context: AutogradContext,
 ) -> AutogradFieldMap:
     """Postprocess the combined simulation data into an Autograd field map."""
-    num_mnts_original = len(sim_original.monitors)
-    sim_data_original, sim_data_fwd = sim_data_combined._split_original_fwd(
-        num_mnts_original=num_mnts_original
+    sim_data_original, sim_data_fwd = split_derivative_data(
+        sim_data_combined, [monitor.name for monitor in sim_original.monitors], log
     )
 
     context.simulation_data_original = sim_data_original

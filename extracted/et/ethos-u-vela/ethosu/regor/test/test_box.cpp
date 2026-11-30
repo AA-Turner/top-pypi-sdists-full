@@ -1,5 +1,5 @@
 //
-// SPDX-FileCopyrightText: Copyright 2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+// SPDX-FileCopyrightText: Copyright 2025-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 //
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -19,18 +19,6 @@
 #include "common/box.hpp"
 
 #include <catch_all.hpp>
-
-static std::ostream &operator<<(std::ostream &os, const Shape &item)
-{
-    os << item.ToString();
-    return os;
-}
-
-static std::ostream &operator<<(std::ostream &os, const Box &item)
-{
-    os << item.ToString();
-    return os;
-}
 
 TEST_CASE("Box: tests")
 {

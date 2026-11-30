@@ -82,6 +82,7 @@ from coord.review import (
     record_ceiling_continue_override_consumed,
     record_unparseable_treated_as_blocking,
     review_could_have_seen_head,
+    superseding_work_leg,
 )
 from coord.board_service import read_board, write_board
 from coord.state import record_dispatched_assignment
@@ -2864,6 +2865,40 @@ def run_for_fix_transition(
                 f"test gate active — fix.test_state={fix.test_state!r} is not "
                 "passed/skipped; review_state set to 'pending' for "
                 "dispatch_pending_reviews to pick up once the verdict lands"
+            ),
+        )]
+
+    # `fix` must still be the newest done work-like leg on this issue — the
+    # SAME question `bulk_review_eligibility_blockers` asks (via the SAME
+    # `superseding_work_leg` helper) before `dispatch_pending_reviews`
+    # dispatches anything, so this call site and the bulk pass can never
+    # disagree about which leg a review belongs to. Between `fix` finishing
+    # and this transition firing, a LATER leg on the same issue may already
+    # have completed and superseded it (e.g. a second bounce-fix round
+    # dispatched while this one's own re-review was still pending) —
+    # without this check, `dispatch_review` below would still fire for
+    # `fix`, anchoring `review_of_assignment_id` to the WRONG (superseded)
+    # leg. Defer the same way the test-gate arm above does: hand it back to
+    # 'pending' so `dispatch_pending_reviews` — whose own eligibility filter
+    # already excludes a superseded leg — picks up the actual newest leg
+    # instead.
+    _newest = superseding_work_leg(fix, board)
+    if _newest is not None:
+        log.info(
+            "auto_loop: NOT dispatching re-review for %s — superseded by "
+            "newer work leg %s on the same issue; deferring to "
+            "dispatch_pending_reviews",
+            assignment_id, _newest.assignment_id,
+        )
+        fix.review_state = "pending"
+        write_board(board)
+        return [LoopAction(
+            kind="superseded_skip",
+            assignment_id=assignment_id,
+            detail=(
+                f"superseded by newer work leg {_newest.assignment_id} on "
+                "the same issue — review_state set to 'pending' for "
+                "dispatch_pending_reviews to target the real newest leg"
             ),
         )]
 

@@ -127,7 +127,7 @@ void LiveRangeGraph::ExtractLiveRangesFromCascades(const std::vector<std::unique
             assert(opGroup != nullptr);
 
             // Get the ofm of the last operator in the group
-            auto opGroupOfm = schedOp->FinalSubOFM();
+            auto opGroupOfm = schedOp->GroupOFM();
             if ( opGroup->NeedsAllocation(opGroupOfm->tensor->uid) )
             {
                 SchedulerTensor *ifmTens = nullptr;
@@ -208,11 +208,12 @@ void LiveRangeGraph::ExtractLiveRangesFromCascades(const std::vector<std::unique
 
         // Set time index for the op and its subops
         opInfo->timeIndex = timeToSet;
-        for ( auto &subOp : schedOp->SubOps() )
-        {
-            SchedulerOpInfo *subOpInfo = schedule->Cost(subOp.get());
-            subOpInfo->timeIndex = timeToSet;
-        }
+        schedOp->ForEachOp(
+            [&](SchedulerOperation *subOp)
+            {
+                SchedulerOpInfo *subOpInfo = schedule->Cost(subOp);
+                if ( subOpInfo ) subOpInfo->timeIndex = timeToSet;
+            });
 
         // Mark usage for all relevant tensors related to this operation
         auto liveRangeTensors = schedOp->LiveRangeTensors();

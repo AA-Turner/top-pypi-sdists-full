@@ -29,25 +29,42 @@ __all__ = (
     "AlertSortFieldType",
     "AlertSortOrderType",
     "AlertStateType",
+    "AnomalySignalTypeType",
     "AssumeStatusType",
     "AuthTypeType",
+    "CaseExecutionStatusType",
+    "CaseStatusReasonType",
+    "CaseStatusType",
     "CloudWatchOmniServiceName",
     "ComparatorType",
+    "DatasetSourceTypeType",
+    "DeltaModeType",
     "DomainStatusType",
     "EdgeTypeType",
     "EncryptionStrategyType",
+    "ExperimentRunSourceType",
+    "ExperimentRunStatusReasonType",
+    "ExperimentRunStatusType",
+    "ExperimentTypeType",
     "GetContextGraphPaginatorName",
     "GetTelemetryQueryResultsPaginatorName",
     "IdentityProviderType",
     "IntegrationStatusType",
     "IntegrationTypeType",
+    "IntelligenceNotificationTargetTypeType",
     "ListAccessGrantsPaginatorName",
     "ListAccessProfilesPaginatorName",
     "ListAlertsPaginatorName",
+    "ListAnomaliesPaginatorName",
     "ListDomainAccessGrantsForOrganizationPaginatorName",
     "ListDomainsPaginatorName",
+    "ListExperimentRunsPaginatorName",
+    "ListExperimentsPaginatorName",
     "ListIntegrationsPaginatorName",
+    "ListLookupsPaginatorName",
+    "ListObservationsPaginatorName",
     "ListOmniDashboardsPaginatorName",
+    "ListOmniSlosPaginatorName",
     "ListSpacesForOrganizationPaginatorName",
     "ListSpacesPaginatorName",
     "ListTelemetryFieldsPaginatorName",
@@ -59,58 +76,128 @@ __all__ = (
     "NodeTypeType",
     "NotificationStatusType",
     "NotificationTargetTypeType",
+    "ObservationSeverityType",
+    "ObservationStatusType",
     "OrganizationCredentialTypeType",
     "OrganizationGrantPermissionType",
     "OrganizationGrantPrincipalTypeType",
     "PaginatorName",
     "PrincipalTypeType",
+    "ProducerKindType",
     "QueryLanguageType",
     "QueryStatusType",
+    "RatingScaleType",
+    "RelatedChangeTypeType",
     "ResourceServiceName",
     "RowScopeOperatorType",
+    "RuleSourceType",
+    "RunRoleType",
     "ScopeType",
+    "ScoreDirectionType",
+    "ScoringErrorCodeType",
     "SearchPrincipalsPaginatorName",
     "ServiceName",
+    "SeverityType",
     "SignalType",
     "SignalTypeType",
+    "SloBudgetUnitType",
+    "SloCalendarUnitType",
+    "SloReportErrorCodeType",
+    "SloSortFieldType",
+    "SloSortOrderType",
+    "SloStateType",
+    "SloWeekDayType",
     "SourceType",
+    "SpaceDataAccessRoleManagedPolicyType",
     "SpaceStatusType",
     "TelemetryTypeType",
     "ThresholdModeType",
+    "TraceAttributeNameType",
+    "TraceMetricNameType",
+    "TraceStatsStatusReasonType",
+    "TraceStatsStatusType",
+    "TruncatedFieldType",
+    "VerdictReasonCodeType",
+    "VerdictType",
     "ViewTypeType",
 )
 
 AccessGrantPermissionType = Literal["CUSTOM", "READ", "READ_WRITE_DELETE", "SPACE_ADMIN"]
 AccessGrantPrincipalTypeType = Literal[
-    "ACCESS_PROFILE", "AGENT", "ALERT", "IAM_ROLE", "IAM_ROOT", "IAM_USER", "IDC_GROUP", "IDC_USER"
+    "ACCESS_PROFILE",
+    "AGENT",
+    "ALERT",
+    "IAM_ROLE",
+    "IAM_ROOT",
+    "IAM_USER",
+    "IDC_GROUP",
+    "IDC_USER",
+    "SLO",
 ]
 AccessGrantTypeType = Literal["CUSTOMER_MANAGED", "SERVICE_MANAGED"]
 AccessProfileTypeType = Literal["CUSTOMER_MANAGED", "SERVICE_MANAGED"]
 AlertSortFieldType = Literal["NAME", "STATE"]
 AlertSortOrderType = Literal["ASC", "DESC"]
 AlertStateType = Literal["CRITICAL", "NODATA", "OK", "WARNING"]
+AnomalySignalTypeType = Literal["logs", "metrics", "traces"]
 AssumeStatusType = Literal["ALLOWED", "DENIED"]
 AuthTypeType = Literal["API_KEY", "NONE", "OAUTH2"]
+CaseExecutionStatusType = Literal["COMPLETED", "NOT_RUN", "TARGET_ERROR", "TIMED_OUT"]
+CaseStatusReasonType = Literal[
+    "EVALUATOR_ERROR",
+    "RUN_STOPPED",
+    "SCORING_ERROR",
+    "SCORING_THROTTLED",
+    "SPANS_MISSING",
+    "TARGET_INVOKE_ERROR",
+    "TARGET_RESPONSE_INVALID",
+    "TURN_TIME_LIMIT",
+]
+CaseStatusType = Literal[
+    "COMPLETED", "FAILED", "NOT_RUN", "NOT_SCORED", "PASSED", "TARGET_ERROR", "TIMED_OUT"
+]
 ComparatorType = Literal["GT", "GTE", "LT", "LTE"]
+DatasetSourceTypeType = Literal["AGENTCORE", "FILE", "OTHER"]
+DeltaModeType = Literal["ABSOLUTE", "RATIO"]
 DomainStatusType = Literal["ACTIVE"]
 EdgeTypeType = Literal["ACCESSES", "CALLS", "RUNS_ON"]
 EncryptionStrategyType = Literal["AWS_OWNED", "CUSTOMER_MANAGED"]
+ExperimentRunSourceType = Literal["HOSTED", "REPORTED"]
+ExperimentRunStatusReasonType = Literal[
+    "INTERNAL_ERROR", "RESULTS_WRITE_DENIED", "RESULTS_WRITE_FAILED", "RUNNER_FAILED", "STOPPED"
+]
+ExperimentRunStatusType = Literal["COMPLETED", "DID_NOT_FINISH", "RUNNING", "STOPPING"]
+ExperimentTypeType = Literal["DATASET"]
 GetContextGraphPaginatorName = Literal["get_context_graph"]
 GetTelemetryQueryResultsPaginatorName = Literal["get_telemetry_query_results"]
 IdentityProviderType = Literal["IAM", "IDC"]
 IntegrationStatusType = Literal["ACTIVE", "DELETED", "ERROR", "FAILED", "PENDING", "PENDING_OAUTH"]
 IntegrationTypeType = Literal[
-    "AWS_CONFIG_AZURE_SLREC", "AWS_CONFIG_SLREC", "AWS_INTEGRATION", "EXTERNAL_AGENT", "SLACK"
+    "AWS_CONFIG_AZURE_SLREC",
+    "AWS_CONFIG_SLREC",
+    "AWS_INTEGRATION",
+    "EXTERNAL_AGENT",
+    "GITHUB",
+    "GITHUB_ENTERPRISE",
+    "PAGERDUTY",
+    "SLACK",
 ]
+IntelligenceNotificationTargetTypeType = Literal["pagerduty", "slack", "sns"]
 ListAccessGrantsPaginatorName = Literal["list_access_grants"]
 ListAccessProfilesPaginatorName = Literal["list_access_profiles"]
 ListAlertsPaginatorName = Literal["list_alerts"]
+ListAnomaliesPaginatorName = Literal["list_anomalies"]
 ListDomainAccessGrantsForOrganizationPaginatorName = Literal[
     "list_domain_access_grants_for_organization"
 ]
 ListDomainsPaginatorName = Literal["list_domains"]
+ListExperimentRunsPaginatorName = Literal["list_experiment_runs"]
+ListExperimentsPaginatorName = Literal["list_experiments"]
 ListIntegrationsPaginatorName = Literal["list_integrations"]
+ListLookupsPaginatorName = Literal["list_lookups"]
+ListObservationsPaginatorName = Literal["list_observations"]
 ListOmniDashboardsPaginatorName = Literal["list_omni_dashboards"]
+ListOmniSlosPaginatorName = Literal["list_omni_slos"]
 ListSpacesForOrganizationPaginatorName = Literal["list_spaces_for_organization"]
 ListSpacesPaginatorName = Literal["list_spaces"]
 ListTelemetryFieldsPaginatorName = Literal["list_telemetry_fields"]
@@ -123,20 +210,41 @@ NodeCategoryType = Literal[
 ]
 NodeTypeType = Literal["REMOTE_SERVICE", "RESOURCE", "SERVICE"]
 NotificationStatusType = Literal["DISABLED", "ENABLED"]
-NotificationTargetTypeType = Literal["pagerduty", "slack", "sns"]
-OrganizationCredentialTypeType = Literal["SPACE_OPERATION"]
+NotificationTargetTypeType = Literal["investigation", "pagerduty", "slack", "sns"]
+ObservationSeverityType = Literal["HIGH", "LOW", "MEDIUM"]
+ObservationStatusType = Literal["ACTIVE", "INACTIVE"]
+OrganizationCredentialTypeType = Literal["PROVISIONING", "SPACE_OPERATION"]
 OrganizationGrantPermissionType = Literal["ADMIN"]
 OrganizationGrantPrincipalTypeType = Literal[
     "IAM_ROLE", "IAM_ROOT", "IAM_USER", "IDC_GROUP", "IDC_USER"
 ]
 PrincipalTypeType = Literal["GROUP", "USER"]
+ProducerKindType = Literal["CUSTOM", "SDK"]
 QueryLanguageType = Literal["PROMQL", "SQL"]
 QueryStatusType = Literal["Cancelled", "Complete", "Failed", "Running"]
+RatingScaleType = Literal["CATEGORICAL", "NUMERIC"]
+RelatedChangeTypeType = Literal["CONFIG_CHANGE", "DEPLOY"]
 RowScopeOperatorType = Literal["IN"]
+RuleSourceType = Literal["FILE", "INLINE"]
+RunRoleType = Literal["CONTROL", "TARGET"]
 ScopeType = Literal["ACCOUNT", "ORGANIZATION"]
+ScoreDirectionType = Literal["HIGHER_IS_BETTER", "LOWER_IS_BETTER"]
+ScoringErrorCodeType = Literal[
+    "EVALUATOR_ERROR", "SCORING_ERROR", "SCORING_THROTTLED", "SPANS_MISSING"
+]
 SearchPrincipalsPaginatorName = Literal["search_principals"]
-SignalType = Literal["CONFIG", "LOGS", "METRICS", "TRACES", "UNKNOWN"]
+SeverityType = Literal["critical", "high", "info", "low", "medium"]
+SignalType = Literal["CONFIG", "LOGS", "METRICS", "PROFILES", "TRACES", "UNKNOWN"]
 SignalTypeType = Literal["LOGS", "TRACES"]
+SloBudgetUnitType = Literal["EVENTS", "PERIODS"]
+SloCalendarUnitType = Literal["MONTH", "WEEK"]
+SloReportErrorCodeType = Literal["NOT_FOUND"]
+SloSortFieldType = Literal["NAME", "STATE"]
+SloSortOrderType = Literal["ASC", "DESC"]
+SloStateType = Literal["CRITICAL", "NODATA", "OK", "WARNING"]
+SloWeekDayType = Literal[
+    "FRIDAY", "MONDAY", "SATURDAY", "SUNDAY", "THURSDAY", "TUESDAY", "WEDNESDAY"
+]
 SourceType = Literal[
     "AWS_INTEGRATION",
     "AZURE_VNET_FLOW_LOG",
@@ -151,9 +259,38 @@ SourceType = Literal[
     "VPC_FLOW_LOG",
     "WAF_ACCESS_LOG",
 ]
+SpaceDataAccessRoleManagedPolicyType = Literal["AWS_INTEGRATION", "DEVOPS_AGENT", "MODEL_INFERENCE"]
 SpaceStatusType = Literal["ACTIVE", "MOVING", "SUSPENDED"]
 TelemetryTypeType = Literal["LOGS", "TRACES"]
 ThresholdModeType = Literal["COUNT_OF_RESULTS", "FIELD_VALUE"]
+TraceAttributeNameType = Literal["MODEL", "SYSTEM_INSTRUCTIONS", "TOOL_NAME"]
+TraceMetricNameType = Literal[
+    "FAILED", "INPUT_TOKENS", "MODEL_CALLS", "OUTPUT_TOKENS", "TOOL_CALLS", "TURN_LATENCY_MS"
+]
+TraceStatsStatusReasonType = Literal[
+    "ACCESS_DENIED", "INTERNAL_ERROR", "NO_TRACES", "QUERY_FAILED", "SCAN_LIMIT", "SPANS_NOT_FOUND"
+]
+TraceStatsStatusType = Literal["AVAILABLE", "PENDING", "UNAVAILABLE"]
+TruncatedFieldType = Literal["input", "output"]
+VerdictReasonCodeType = Literal[
+    "AVERAGE_ABOVE_MAX",
+    "AVERAGE_BELOW_MIN",
+    "BELOW_CONTROL",
+    "CONTROL_DID_NOT_FINISH",
+    "FIXED_CASES_BELOW_MIN",
+    "INTERNAL_ERROR",
+    "NOT_SCORED_RATE_ABOVE_MAX",
+    "PASSED",
+    "PASS_RATE_BELOW_MIN",
+    "REGRESSED_CASES_ABOVE_MAX",
+    "RESULTS_WRITE_DENIED",
+    "RESULTS_WRITE_FAILED",
+    "RUNNER_FAILED",
+    "SCORE_REGRESSED",
+    "STOPPED",
+    "UNPAIRED_CASE_RATE_ABOVE_MAX",
+]
+VerdictType = Literal["DID_NOT_FINISH", "FAILED", "PASSED"]
 ViewTypeType = Literal["MANAGED", "USER"]
 CloudWatchOmniServiceName = Literal["cloudwatchomni"]
 ServiceName = Literal[
@@ -177,6 +314,7 @@ ServiceName = Literal[
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -186,6 +324,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -198,6 +337,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -230,6 +370,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -273,6 +414,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -612,10 +755,16 @@ PaginatorName = Literal[
     "list_access_grants",
     "list_access_profiles",
     "list_alerts",
+    "list_anomalies",
     "list_domain_access_grants_for_organization",
     "list_domains",
+    "list_experiment_runs",
+    "list_experiments",
     "list_integrations",
+    "list_lookups",
+    "list_observations",
     "list_omni_dashboards",
+    "list_omni_slos",
     "list_spaces",
     "list_spaces_for_organization",
     "list_telemetry_fields",

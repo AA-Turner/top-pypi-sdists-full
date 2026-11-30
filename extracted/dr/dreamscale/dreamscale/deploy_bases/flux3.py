@@ -269,7 +269,7 @@ EXPORTED = ExportedBase(
     state="refuse",
 )
 BASE = DeployBase(
-    family="flux3", name=NAME, label="FLUX 3 Action", cli=CLI, listed_as=NAME,
+    family="flux3", name=NAME, label="FLUX 3 Action", cli=CLI,
     # `--preset bimanual_xarm7`: the SDK's own robot, the xArm 7 rig's joints (``_check_xarm7``).
     create=Create(command=_create_flux3, own_flags=("--preset",)),
     show=Show(robot_line=flux3_robot_line, describe_rtc=flux3_rtc, lists_rtc=True),

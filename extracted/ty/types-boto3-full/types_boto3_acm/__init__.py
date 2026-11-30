@@ -23,7 +23,11 @@ Usage::
         ListAcmeExternalAccountBindingsPaginator,
         ListCertificateDomainValidationsPaginator,
         ListCertificatesPaginator,
+        ListInventoryFindingsPaginator,
+        ListInventoryRelatedResourcesPaginator,
+        ListInventoryUsagesPaginator,
         SearchCertificatesPaginator,
+        SearchInventoryPaginator,
     )
 
     session = Session()
@@ -41,7 +45,11 @@ Usage::
     list_acme_external_account_bindings_paginator: ListAcmeExternalAccountBindingsPaginator = client.get_paginator("list_acme_external_account_bindings")
     list_certificate_domain_validations_paginator: ListCertificateDomainValidationsPaginator = client.get_paginator("list_certificate_domain_validations")
     list_certificates_paginator: ListCertificatesPaginator = client.get_paginator("list_certificates")
+    list_inventory_findings_paginator: ListInventoryFindingsPaginator = client.get_paginator("list_inventory_findings")
+    list_inventory_related_resources_paginator: ListInventoryRelatedResourcesPaginator = client.get_paginator("list_inventory_related_resources")
+    list_inventory_usages_paginator: ListInventoryUsagesPaginator = client.get_paginator("list_inventory_usages")
     search_certificates_paginator: SearchCertificatesPaginator = client.get_paginator("search_certificates")
+    search_inventory_paginator: SearchInventoryPaginator = client.get_paginator("search_inventory")
     ```
 """
 
@@ -53,7 +61,11 @@ from .paginator import (
     ListAcmeExternalAccountBindingsPaginator,
     ListCertificateDomainValidationsPaginator,
     ListCertificatesPaginator,
+    ListInventoryFindingsPaginator,
+    ListInventoryRelatedResourcesPaginator,
+    ListInventoryUsagesPaginator,
     SearchCertificatesPaginator,
+    SearchInventoryPaginator,
 )
 from .waiter import (
     AcmeDomainValidationDeletedWaiter,
@@ -80,5 +92,9 @@ __all__ = (
     "ListAcmeExternalAccountBindingsPaginator",
     "ListCertificateDomainValidationsPaginator",
     "ListCertificatesPaginator",
+    "ListInventoryFindingsPaginator",
+    "ListInventoryRelatedResourcesPaginator",
+    "ListInventoryUsagesPaginator",
     "SearchCertificatesPaginator",
+    "SearchInventoryPaginator",
 )

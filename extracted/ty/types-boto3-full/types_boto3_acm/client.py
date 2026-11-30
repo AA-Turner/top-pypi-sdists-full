@@ -33,7 +33,11 @@ from .paginator import (
     ListAcmeExternalAccountBindingsPaginator,
     ListCertificateDomainValidationsPaginator,
     ListCertificatesPaginator,
+    ListInventoryFindingsPaginator,
+    ListInventoryRelatedResourcesPaginator,
+    ListInventoryUsagesPaginator,
     SearchCertificatesPaginator,
+    SearchInventoryPaginator,
 )
 from .type_defs import (
     AddTagsToCertificateRequestTypeDef,
@@ -47,6 +51,8 @@ from .type_defs import (
     DeleteAcmeEndpointRequestTypeDef,
     DeleteAcmeExternalAccountBindingRequestTypeDef,
     DeleteCertificateRequestTypeDef,
+    DeleteMemberCertificateAuthorityInputTypeDef,
+    DeleteMemberCertificateInputTypeDef,
     DescribeAcmeAccountRequestTypeDef,
     DescribeAcmeAccountResponseTypeDef,
     DescribeAcmeDomainValidationRequestTypeDef,
@@ -65,6 +71,9 @@ from .type_defs import (
     GetAcmeExternalAccountBindingCredentialsResponseTypeDef,
     GetCertificateRequestTypeDef,
     GetCertificateResponseTypeDef,
+    GetInventoryConfigurationOutputTypeDef,
+    GetInventoryInsightsInputTypeDef,
+    GetInventoryInsightsOutputTypeDef,
     ImportCertificateRequestTypeDef,
     ImportCertificateResponseTypeDef,
     ListAcmeAccountsRequestTypeDef,
@@ -79,27 +88,44 @@ from .type_defs import (
     ListCertificateDomainValidationsResponseTypeDef,
     ListCertificatesRequestTypeDef,
     ListCertificatesResponseTypeDef,
+    ListInventoryFindingsInputTypeDef,
+    ListInventoryFindingsOutputTypeDef,
+    ListInventoryRelatedResourcesInputTypeDef,
+    ListInventoryRelatedResourcesOutputTypeDef,
+    ListInventoryUsagesInputTypeDef,
+    ListInventoryUsagesOutputTypeDef,
     ListTagsForCertificateRequestTypeDef,
     ListTagsForCertificateResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     PutAccountConfigurationRequestTypeDef,
+    PutInventoryConfigurationInputTypeDef,
+    PutInventoryConfigurationOutputTypeDef,
     RemoveTagsFromCertificateRequestTypeDef,
     RenewCertificateRequestTypeDef,
+    RenewMemberCertificateInputTypeDef,
     RequestCertificateRequestTypeDef,
     RequestCertificateResponseTypeDef,
     ResendValidationEmailRequestTypeDef,
+    RestoreMemberCertificateAuthorityInputTypeDef,
     RevokeAcmeAccountRequestTypeDef,
     RevokeAcmeExternalAccountBindingRequestTypeDef,
     RevokeCertificateRequestTypeDef,
     RevokeCertificateResponseTypeDef,
+    RevokeMemberCertificateInputTypeDef,
+    RevokeMemberCertificateOutputTypeDef,
+    RevokeMemberIssuedCertificateInputTypeDef,
     SearchCertificatesRequestTypeDef,
     SearchCertificatesResponseTypeDef,
+    SearchInventoryInputTypeDef,
+    SearchInventoryOutputTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
     UpdateAcmeDomainValidationRequestTypeDef,
     UpdateAcmeEndpointRequestTypeDef,
     UpdateCertificateOptionsRequestTypeDef,
+    UpdateMemberCertificateAuthorityInputTypeDef,
+    UpdateMemberCertificateOptionsInputTypeDef,
 )
 from .waiter import (
     AcmeDomainValidationDeletedWaiter,
@@ -256,6 +282,28 @@ class ACMClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#delete_certificate)
         """
 
+    def delete_member_certificate(
+        self, **kwargs: Unpack[DeleteMemberCertificateInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes an AWS Certificate Manager (ACM) certificate in a member account of the
+        caller's organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/delete_member_certificate.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#delete_member_certificate)
+        """
+
+    def delete_member_certificate_authority(
+        self, **kwargs: Unpack[DeleteMemberCertificateAuthorityInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a private certificate authority (CA) in a member account of the
+        caller's organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/delete_member_certificate_authority.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#delete_member_certificate_authority)
+        """
+
     def describe_acme_account(
         self, **kwargs: Unpack[DescribeAcmeAccountRequestTypeDef]
     ) -> DescribeAcmeAccountResponseTypeDef:
@@ -350,6 +398,26 @@ class ACMClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#get_certificate)
         """
 
+    def get_inventory_configuration(self) -> GetInventoryConfigurationOutputTypeDef:
+        """
+        Returns the organization's configuration for Certificate inventory for
+        organizations.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/get_inventory_configuration.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#get_inventory_configuration)
+        """
+
+    def get_inventory_insights(
+        self, **kwargs: Unpack[GetInventoryInsightsInputTypeDef]
+    ) -> GetInventoryInsightsOutputTypeDef:
+        """
+        Returns certificate counts from Certificate inventory for organizations, broken
+        down by the requested aggregates.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/get_inventory_insights.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#get_inventory_insights)
+        """
+
     def import_certificate(
         self, **kwargs: Unpack[ImportCertificateRequestTypeDef]
     ) -> ImportCertificateResponseTypeDef:
@@ -421,6 +489,39 @@ class ACMClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#list_certificates)
         """
 
+    def list_inventory_findings(
+        self, **kwargs: Unpack[ListInventoryFindingsInputTypeDef]
+    ) -> ListInventoryFindingsOutputTypeDef:
+        """
+        Lists the open findings for one certificate.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/list_inventory_findings.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#list_inventory_findings)
+        """
+
+    def list_inventory_related_resources(
+        self, **kwargs: Unpack[ListInventoryRelatedResourcesInputTypeDef]
+    ) -> ListInventoryRelatedResourcesOutputTypeDef:
+        """
+        Lists the resources that one certificate maps to: AWS Certificate Manager
+        certificates, AWS Private Certificate Authority (AWS Private CA) certificates,
+        and AWS Private CA certificate authorities.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/list_inventory_related_resources.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#list_inventory_related_resources)
+        """
+
+    def list_inventory_usages(
+        self, **kwargs: Unpack[ListInventoryUsagesInputTypeDef]
+    ) -> ListInventoryUsagesOutputTypeDef:
+        """
+        Lists the places where one certificate was observed in use, such as load
+        balancers and Amazon CloudFront distributions.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/list_inventory_usages.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#list_inventory_usages)
+        """
+
     def list_tags_for_certificate(
         self, **kwargs: Unpack[ListTagsForCertificateRequestTypeDef]
     ) -> ListTagsForCertificateResponseTypeDef:
@@ -451,6 +552,17 @@ class ACMClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#put_account_configuration)
         """
 
+    def put_inventory_configuration(
+        self, **kwargs: Unpack[PutInventoryConfigurationInputTypeDef]
+    ) -> PutInventoryConfigurationOutputTypeDef:
+        """
+        Sets the organization's configuration for Certificate inventory for
+        organizations, and returns it.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/put_inventory_configuration.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#put_inventory_configuration)
+        """
+
     def remove_tags_from_certificate(
         self, **kwargs: Unpack[RemoveTagsFromCertificateRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -473,6 +585,17 @@ class ACMClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#renew_certificate)
         """
 
+    def renew_member_certificate(
+        self, **kwargs: Unpack[RenewMemberCertificateInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Renews an AWS Certificate Manager (ACM) certificate in a member account of the
+        caller's organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/renew_member_certificate.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#renew_member_certificate)
+        """
+
     def request_certificate(
         self, **kwargs: Unpack[RequestCertificateRequestTypeDef]
     ) -> RequestCertificateResponseTypeDef:
@@ -491,6 +614,17 @@ class ACMClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/resend_validation_email.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#resend_validation_email)
+        """
+
+    def restore_member_certificate_authority(
+        self, **kwargs: Unpack[RestoreMemberCertificateAuthorityInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Restores a deleted private certificate authority (CA) in a member account of
+        the caller's organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/restore_member_certificate_authority.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#restore_member_certificate_authority)
         """
 
     def revoke_acme_account(
@@ -524,6 +658,28 @@ class ACMClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#revoke_certificate)
         """
 
+    def revoke_member_certificate(
+        self, **kwargs: Unpack[RevokeMemberCertificateInputTypeDef]
+    ) -> RevokeMemberCertificateOutputTypeDef:
+        """
+        Revokes an AWS Certificate Manager (ACM) certificate in a member account of the
+        caller's organization, and returns the ARN of the revoked certificate.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/revoke_member_certificate.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#revoke_member_certificate)
+        """
+
+    def revoke_member_issued_certificate(
+        self, **kwargs: Unpack[RevokeMemberIssuedCertificateInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Revokes a certificate that a private certificate authority (CA) in a member
+        account of the caller's organization issued.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/revoke_member_issued_certificate.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#revoke_member_issued_certificate)
+        """
+
     def search_certificates(
         self, **kwargs: Unpack[SearchCertificatesRequestTypeDef]
     ) -> SearchCertificatesResponseTypeDef:
@@ -532,6 +688,17 @@ class ACMClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/search_certificates.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#search_certificates)
+        """
+
+    def search_inventory(
+        self, **kwargs: Unpack[SearchInventoryInputTypeDef]
+    ) -> SearchInventoryOutputTypeDef:
+        """
+        Searches Certificate inventory for organizations and returns one page of
+        certificates, with the number that match.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/search_inventory.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#search_inventory)
         """
 
     def tag_resource(
@@ -582,6 +749,28 @@ class ACMClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/update_certificate_options.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#update_certificate_options)
+        """
+
+    def update_member_certificate_authority(
+        self, **kwargs: Unpack[UpdateMemberCertificateAuthorityInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates the status or the revocation configuration of a private certificate
+        authority (CA) in a member account of the caller's organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/update_member_certificate_authority.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#update_member_certificate_authority)
+        """
+
+    def update_member_certificate_options(
+        self, **kwargs: Unpack[UpdateMemberCertificateOptionsInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates the options of an AWS Certificate Manager (ACM) certificate in a member
+        account of the caller's organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/update_member_certificate_options.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#update_member_certificate_options)
         """
 
     @overload  # type: ignore[override]
@@ -652,8 +841,52 @@ class ACMClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_inventory_findings"]
+    ) -> ListInventoryFindingsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_inventory_related_resources"]
+    ) -> ListInventoryRelatedResourcesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_inventory_usages"]
+    ) -> ListInventoryUsagesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["search_certificates"]
     ) -> SearchCertificatesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/acm/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_acm/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["search_inventory"]
+    ) -> SearchInventoryPaginator:
         """
         Create a paginator for an operation.
 

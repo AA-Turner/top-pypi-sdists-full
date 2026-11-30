@@ -317,17 +317,20 @@ def test_each_session_is_resumed_where_it_lives(files: FileSessionStore) -> None
 
 
 def test_a_run_nobody_is_at_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`agents` piped: the sessions printed, no launch row, nothing started."""
     from agent_runtimes.agent import launch
-    from agent_runtimes.chat import cli
-    from agent_runtimes.commands import sessions
+    from agent_runtimes.commands import agents, sessions
 
     monkeypatch.setattr(launch, "interactive", lambda: False)
+    drawn: List[Any] = []
     monkeypatch.setattr(
         sessions,
         "run_picker",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("not drawn")),
+        lambda *args, **kwargs: drawn.append((args, kwargs)),
     )
-    assert cli._offer_paused() == (None, "")
+    started: List[Any] = []
+    agents.pick_or_start(run=started.append)
+    assert drawn == [((False, False), {})] and started == []
 
 
 def test_a_picked_session_is_resumed_before_the_first_prompt() -> None:
@@ -341,11 +344,8 @@ def test_a_picked_session_is_resumed_before_the_first_prompt() -> None:
     assert "tux.resume_at_start = resume" in source
     wiring = P(cli.__file__).read_text()
     assert "resume=resume_uid," in wiring
-    assert "elif agent_id is None and not query and not runtime:" in wiring
-    # Offered before where the agent runs is asked.
-    assert wiring.index(
-        "paused, where_picked = _offer_paused(local=local, cloud=cloud)"
-    ) < wiring.index("where = _choose_where_at_start(local=local, cloud=cloud)")
+    # `agent` alone draws no picker: the sessions are `agents`'.
+    assert "_offer_paused" not in wiring
 
 
 def test_the_application_of_a_session_is_read_to_start_it_again() -> None:
@@ -501,7 +501,7 @@ def test_a_seat_whose_run_is_not_named_is_drawn_with_why() -> None:
 
 
 def test_a_team_run_is_resumed_with_the_team_command() -> None:
-    import click
+    import typer
 
     asked: List[List[str]] = []
     assert paused.team_resume_command("exec_400b") == (
@@ -514,7 +514,7 @@ def test_a_team_run_is_resumed_with_the_team_command() -> None:
     # A refusal — a run that is open, or ended — is the command's own
     # sentence and exit code.
     def refused(arguments: List[str]) -> None:
-        raise click.exceptions.Exit(1)
+        raise typer.Exit(1)
 
     assert paused.resume_team_run("exec_400b", run=refused) == 1
     # Run in process, a command that exits answers its code.

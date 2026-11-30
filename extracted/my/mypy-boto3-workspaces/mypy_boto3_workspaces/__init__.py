@@ -19,7 +19,14 @@ Usage::
         DescribeWorkspacesConnectionStatusPaginator,
         DescribeWorkspacesPaginator,
         ListAccountLinksPaginator,
+        ListAccountModelsPaginator,
+        ListAgentEnforcedPoliciesPaginator,
+        ListAgenticConnectorsPaginator,
+        ListAgenticContextsPaginator,
+        ListAgenticPersonaConfigurationsPaginator,
         ListAvailableManagementCidrRangesPaginator,
+        ListSupportedModelsPaginator,
+        ListWorkspaceEnforcedPoliciesPaginator,
         WorkSpacesClient,
     )
 
@@ -34,7 +41,14 @@ Usage::
     describe_workspaces_connection_status_paginator: DescribeWorkspacesConnectionStatusPaginator = client.get_paginator("describe_workspaces_connection_status")
     describe_workspaces_paginator: DescribeWorkspacesPaginator = client.get_paginator("describe_workspaces")
     list_account_links_paginator: ListAccountLinksPaginator = client.get_paginator("list_account_links")
+    list_account_models_paginator: ListAccountModelsPaginator = client.get_paginator("list_account_models")
+    list_agent_enforced_policies_paginator: ListAgentEnforcedPoliciesPaginator = client.get_paginator("list_agent_enforced_policies")
+    list_agentic_connectors_paginator: ListAgenticConnectorsPaginator = client.get_paginator("list_agentic_connectors")
+    list_agentic_contexts_paginator: ListAgenticContextsPaginator = client.get_paginator("list_agentic_contexts")
+    list_agentic_persona_configurations_paginator: ListAgenticPersonaConfigurationsPaginator = client.get_paginator("list_agentic_persona_configurations")
     list_available_management_cidr_ranges_paginator: ListAvailableManagementCidrRangesPaginator = client.get_paginator("list_available_management_cidr_ranges")
+    list_supported_models_paginator: ListSupportedModelsPaginator = client.get_paginator("list_supported_models")
+    list_workspace_enforced_policies_paginator: ListWorkspaceEnforcedPoliciesPaginator = client.get_paginator("list_workspace_enforced_policies")
     ```
 """
 
@@ -48,7 +62,14 @@ from .paginator import (
     DescribeWorkspacesConnectionStatusPaginator,
     DescribeWorkspacesPaginator,
     ListAccountLinksPaginator,
+    ListAccountModelsPaginator,
+    ListAgentEnforcedPoliciesPaginator,
+    ListAgenticConnectorsPaginator,
+    ListAgenticContextsPaginator,
+    ListAgenticPersonaConfigurationsPaginator,
     ListAvailableManagementCidrRangesPaginator,
+    ListSupportedModelsPaginator,
+    ListWorkspaceEnforcedPoliciesPaginator,
 )
 
 Client = WorkSpacesClient
@@ -64,6 +85,13 @@ __all__ = (
     "DescribeWorkspacesConnectionStatusPaginator",
     "DescribeWorkspacesPaginator",
     "ListAccountLinksPaginator",
+    "ListAccountModelsPaginator",
+    "ListAgentEnforcedPoliciesPaginator",
+    "ListAgenticConnectorsPaginator",
+    "ListAgenticContextsPaginator",
+    "ListAgenticPersonaConfigurationsPaginator",
     "ListAvailableManagementCidrRangesPaginator",
+    "ListSupportedModelsPaginator",
+    "ListWorkspaceEnforcedPoliciesPaginator",
     "WorkSpacesClient",
 )

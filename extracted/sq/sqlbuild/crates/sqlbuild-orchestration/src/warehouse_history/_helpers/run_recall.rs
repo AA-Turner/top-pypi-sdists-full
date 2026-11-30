@@ -5,6 +5,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use sqlbuild_core::event_export::constants::INVOCATION_START_EVENT_TYPE as INVOCATION_STARTED_EVENT;
+use sqlbuild_core::event_export::constants::{
+    MEMBER_NEWER_VERSION_EVENT_TYPE as MEMBER_NEWER_VERSION_EVENT,
+    VERSION_SKIPPED_EVENT_TYPE as VERSION_SKIPPED_EVENT,
+};
 use sqlbuild_core::redaction::main::redact_error_text::redact_error_text;
 use sqlbuild_recall::records::constants::{
     ARTIFACT_DIGEST_PREFIX, AUDIT_COMPLETED_EVENT, AUDIT_EVIDENCE_KIND,
@@ -17,7 +21,8 @@ use crate::authorization::main::decisions::authorize_person::authorize_person;
 use crate::credentials::main::audit::append_audit::append_audit;
 use crate::credentials::models::{Action, AuditContext, DefaultRole, PermissionScope};
 use crate::runs::constants::{
-    MEMBER_RECOVERED_EVENT, MEMBER_RETRYING_EVENT, RUN_LAUNCHED_EVENT, SUPERSEDED_CHILD,
+    MEMBER_RECOVERED_EVENT, MEMBER_RETRYING_EVENT, NODE_WAITS_CLEARED_EVENT, NODE_WAITS_EVENT,
+    RETRY_NARROWED_EVENT, RETRYING_EVENT, RUN_LAUNCHED_EVENT, SUPERSEDED_CHILD,
 };
 use crate::runs::main::listings::run_invocations::run_invocations;
 use crate::runs::models::{
@@ -287,8 +292,11 @@ pub(crate) async fn run_events_in(
             |filter: &str, next: usize| {
                 format!("SELECT storage_id, event_id, invocation_id, occurred_at, event_type, severity, producer, resource_id, \
                  resource_kind, resource_name, resource_attempt_id, statement_id, error_type, error_code, duration_ms, outcome, \
-                 row_count, affected_rows, CASE WHEN event_type IN ('{MEMBER_RETRYING_EVENT}','{MEMBER_RECOVERED_EVENT}','{RUN_LAUNCHED_EVENT}') \
+                 row_count, affected_rows, CASE WHEN event_type IN ('{MEMBER_RETRYING_EVENT}','{MEMBER_RECOVERED_EVENT}','{RUN_LAUNCHED_EVENT}','{RETRYING_EVENT}','{RETRY_NARROWED_EVENT}','{VERSION_SKIPPED_EVENT}','{MEMBER_NEWER_VERSION_EVENT}') \
                  THEN payload END AS member_payload, \
+                 CASE WHEN event_type='{MEMBER_RETRYING_EVENT}' THEN (SELECT p.name FROM sqb_principals p \
+                 WHERE 'principal:' || CAST(p.principal_id AS TEXT)=payload->'member'->>'requested_by') END AS requester_name, \
+                 CASE WHEN event_type IN ('{NODE_WAITS_EVENT}','{NODE_WAITS_CLEARED_EVENT}') THEN payload END AS waits_payload, \
                  CASE WHEN event_type='{AUDIT_COMPLETED_EVENT}' THEN payload->>'audit_name' END AS check_name, \
                  CASE WHEN event_type='{AUDIT_COMPLETED_EVENT}' THEN payload->>'binding_key' END AS check_binding_key, \
                  CASE WHEN event_type='{AUDIT_COMPLETED_EVENT}' THEN payload->>'result_id' END AS check_result_id, \
@@ -307,6 +315,10 @@ pub(crate) async fn run_events_in(
         ),
         |row: &mut Row| {
             let payload = row.remove("member_payload").unwrap_or(Value::Null);
+            let requester = row.remove("requester_name").unwrap_or(Value::Null);
+            if let Some(waits) = event_payload(&row.remove("waits_payload").unwrap_or(Value::Null))? {
+                row.insert("node_waits".into(), waits["waits"].clone());
+            }
             let launched = row.get("event_type").and_then(Value::as_str) == Some(RUN_LAUNCHED_EVENT);
             let started: Option<String> = start_message(row);
             for (column, _) in START_FIELDS {
@@ -323,7 +335,9 @@ pub(crate) async fn run_events_in(
             let message = if launched {
                 launch_message(&payload)?
             } else {
-                started.or(not_run_reason).or(member_message(&payload)?)
+                started
+                    .or(not_run_reason)
+                    .or(member_message(&payload, requester.as_str())?)
             };
             if let Some(message) = message {
                 row.insert("message".into(), Value::String(message));
@@ -449,9 +463,67 @@ fn shown(value: &Value) -> Option<String> {
     }
 }
 
-/// The scheduler's summary of a member retry or recovery on its group run, from its own payload.
-fn member_message(payload: &Value) -> Result<Option<String>, ControlError> {
-    Ok(event_payload(payload)?.as_ref().and_then(member_summary))
+/// The scheduler's summary of a retry on its run, or of a member retry or recovery on its group run, from its own payload.
+fn member_message(
+    payload: &Value,
+    requester: Option<&str>,
+) -> Result<Option<String>, ControlError> {
+    Ok(event_payload(payload)?.as_ref().and_then(|payload| {
+        member_summary(payload, requester)
+            .or_else(|| retry_summary(payload))
+            .or_else(|| version_summary(payload))
+    }))
+}
+
+/// The summary a group member's version payload names: a version it passed over and why, or the newer version it started on.
+fn version_summary(payload: &Value) -> Option<String> {
+    let version = payload.get("version")?;
+    let job_key = version.get("job_key")?.as_str()?;
+    if let Some(skipped) = version.get("skipped") {
+        let generation = skipped.get("generation")?.as_i64()?;
+        let message = skipped.get("message")?.as_str()?;
+        return Some(format!(
+            "{job_key} skipped version {generation}, which {message}"
+        ));
+    }
+    let generation = version.get("generation")?.as_i64()?;
+    let group = version.get("group_generation")?.as_i64()?;
+    Some(format!(
+        "{job_key} starts on version {generation}, newer than the group's version {group}"
+    ))
+}
+
+/// The summary a run's retry payload names: the nodes that failed and when they build again, or the nodes a person's rerun took over.
+fn retry_summary(payload: &Value) -> Option<String> {
+    let names = |value: &Value| -> Option<String> {
+        let nodes: Vec<&str> = value.as_array()?.iter().filter_map(Value::as_str).collect();
+        match nodes.as_slice() {
+            [] => None,
+            [one] => Some((*one).to_owned()),
+            [first, second] => Some(format!("{first} and {second}")),
+            [first, rest @ ..] => Some(format!("{first} and {} more", rest.len())),
+        }
+    };
+    if let Some(rerun) = payload.get("rerun_run_id").and_then(Value::as_str) {
+        let nodes = names(payload.get("nodes")?)?;
+        return Some(format!("Rerun {rerun} builds {nodes} instead"));
+    }
+    let retry = payload.get("retry")?;
+    let failed = names(retry.get("failed")?)?;
+    let attempt = retry.get("attempt")?.as_u64()?;
+    let attempts = retry.get("attempts")?.as_u64()?;
+    let delay = retry
+        .get("delay_seconds")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let when = if delay == 0 {
+        "now".to_owned()
+    } else {
+        format!("in {}", delay_text(delay))
+    };
+    Some(format!(
+        "{failed} failed, retrying {when} (attempt {attempt} of {attempts})"
+    ))
 }
 
 /// What a launch started: the container it names, or a worker running as a local process.
@@ -481,11 +553,22 @@ fn event_payload(payload: &Value) -> Result<Option<Value>, ControlError> {
     })
 }
 
-/// The summary a member retry or recovery payload names, when it names a member.
-fn member_summary(payload: &Value) -> Option<String> {
+/// The summary a member retry or recovery payload names, when it names a member; a person's retry names them by `requester`, their current name, else by their actor.
+fn member_summary(payload: &Value, requester: Option<&str>) -> Option<String> {
     let member = payload.get("member")?;
     let job_key = member.get("job_key")?.as_str()?;
     let attempt = member.get("attempt")?.as_u64()?;
+    if let Some(actor) = member.get("requested_by").and_then(Value::as_str) {
+        let person = requester.unwrap_or(actor);
+        if let Some(upstream) = member.get("resumes_after").and_then(Value::as_str) {
+            return Some(format!(
+                "{job_key} resumes after {upstream}'s retry, requested by {person} (attempt {attempt})"
+            ));
+        }
+        return Some(format!(
+            "{job_key} retry requested by {person} (attempt {attempt})"
+        ));
+    }
     let Some(attempts) = member.get("attempts").and_then(Value::as_u64) else {
         return Some(format!("{job_key} succeeded on attempt {attempt}"));
     };

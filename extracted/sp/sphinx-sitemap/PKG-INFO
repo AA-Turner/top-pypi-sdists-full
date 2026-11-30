@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sphinx-sitemap
-Version: 2.9.0
+Version: 2.9.1
 Summary: Sitemap generator for Sphinx
 Author-email: Jared Dillard <jared.dillard@gmail.com>
 Maintainer-email: Jared Dillard <jared.dillard@gmail.com>
@@ -10,9 +10,9 @@ Project-URL: download, https://pypi.org/project/sphinx-sitemap/
 Project-URL: source, https://github.com/jdillard/sphinx-sitemap
 Project-URL: changelog, https://github.com/jdillard/sphinx-sitemap/blob/master/CHANGELOG.rst
 Classifier: Framework :: Sphinx :: Extension
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
 Classifier: Topic :: Documentation :: Sphinx
 Description-Content-Type: text/x-rst
 License-File: LICENSE

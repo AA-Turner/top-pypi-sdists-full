@@ -307,7 +307,8 @@ constexpr inline bool IsDataLayout(OpType opType)
     // These opTypes are avoided during rescale-fusing as they are typically not originally associated with
     // quantization.
     return IsConcatenation(opType) || IsReshape(opType) || opType == OpType::Pad || opType == OpType::Reverse ||
-           opType == OpType::Slice || opType == OpType::Tile || opType == OpType::Transpose || opType == OpType::MemoryCopy;
+           opType == OpType::Slice || opType == OpType::Tile || opType == OpType::Transpose ||
+           opType == OpType::MemoryCopy || opType == OpType::Gather || opType == OpType::Scatter;
 }
 
 constexpr inline bool IsControlFlow(OpType opType)

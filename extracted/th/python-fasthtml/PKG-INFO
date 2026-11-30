@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-fasthtml
-Version: 0.15.0
+Version: 0.15.1
 Summary: The fastest way to create an HTML app
 Author-email: Jeremy Howard and contributors <github@jhoward.fastmail.fm>
 License-Expression: Apache-2.0
@@ -26,7 +26,6 @@ Requires-Dist: websockets>=14
 Requires-Dist: python-multipart
 Requires-Dist: beautifulsoup4
 Provides-Extra: dev
-Requires-Dist: ipython; extra == "dev"
 Requires-Dist: lxml; extra == "dev"
 Requires-Dist: monsterui; extra == "dev"
 Requires-Dist: PyJWT; extra == "dev"

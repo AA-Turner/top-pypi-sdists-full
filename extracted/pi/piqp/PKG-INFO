@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: piqp
-Version: 0.8.0
+Version: 0.8.1
 Summary: A Proximal Interior Point Quadratic Programming solver
 Author-Email: Roland Schwan <roland.schwan@epfl.ch>
 License: BSD 2-Clause License

@@ -33,6 +33,7 @@ static std::shared_ptr<SchedulerTensor> CreateTensor(const std::string &name, Me
 {
     auto schedTensor = CreateSchedulerTensor(name, Shape(10, 10, 10), DataType::Int8);
     schedTensor->memArea = memArea;
+    schedTensor->needsLinearFormat = true;
     return schedTensor;
 }
 
@@ -55,8 +56,9 @@ static std::unique_ptr<SchedulerOperation> CreateSchedulerOperation(std::unique_
         query.ofm.shape = ofm->storageShape;
         query.ofm.transpose = TransposeType::None;
         query.ofm.reverse = ReverseType::None;
-        auto opGroup = arch->CreateOpGroup(query);
-        assert(opGroup);
+        auto opGroup = arch->CreateOpGroup();
+        auto result = opGroup->Add(query);
+        assert(result == ArchitectureOpGroup::Result::Added);
         schedOp->SetOpGroup(std::move(opGroup));
     }
     else
@@ -167,8 +169,8 @@ TEST_CASE("test_fast_storage_allocator")
         ops.push_back(CreateSchedulerOperation(arch, OpType::AvgPool, true, TensorUsage::IFM, tens2, TensorUsage::OFM, tens3));
 
         auto schedule = CreateSchedule(arch, ops);
-        FastStorageAllocator allocator;
-        allocator.AllocateFeatureMaps(ops, schedule.get(), fast, 32 * 1024, true);
+        FastStorageAllocator allocator(fast, 32 * 1024);
+        allocator.AllocateFeatureMaps(ops, schedule.get(), true);
 
         REQUIRE(tens1->memArea != fast);  // Because no producers
         REQUIRE(tens2->memArea == fast);
@@ -185,8 +187,8 @@ TEST_CASE("test_fast_storage_allocator")
         ops.push_back(CreateSchedulerOperation(arch, OpType::AvgPool, true, TensorUsage::IFM, tens4, TensorUsage::OFM, tens6));
 
         auto schedule = CreateSchedule(arch, ops);
-        FastStorageAllocator allocator;
-        allocator.AllocateFeatureMaps(ops, schedule.get(), fast, 32 * 1024, true);
+        FastStorageAllocator allocator(fast, 32 * 1024);
+        allocator.AllocateFeatureMaps(ops, schedule.get(), true);
 
         REQUIRE(tens1->memArea != fast);  // Because no producers
         REQUIRE(tens2->memArea != fast);  // Because CPU readers
@@ -206,8 +208,8 @@ TEST_CASE("test_fast_storage_allocator")
         ops.push_back(CreateSchedulerOperation(arch, OpType::AvgPool, true, TensorUsage::IFM, tens4, TensorUsage::OFM, tens6));
 
         auto schedule = CreateSchedule(arch, ops);
-        FastStorageAllocator allocator;
-        allocator.AllocateFeatureMaps(ops, schedule.get(), fast, 32 * 1024, true);
+        FastStorageAllocator allocator(fast, 32 * 1024);
+        allocator.AllocateFeatureMaps(ops, schedule.get(), true);
 
         REQUIRE(tens1->memArea != fast);  // Because no producers
         REQUIRE(tens2->memArea != fast);  // Because consumed by control flow operation

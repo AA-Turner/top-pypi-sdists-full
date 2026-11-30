@@ -73,6 +73,7 @@ enum BasePointerIndex
     Mem2Mem = 3,            // base address slot for memory to memory transfer
     InputTensor = 3,        // base address index for the input tensors
     OutputTensor = 4,       // base address index for the output tensors
+    PersistentTensor = 5,   // base address index for the persistent tensors
 };
 
 enum class AccessDirection

@@ -39,11 +39,11 @@ COMMAND = "dreamscale run so101"
 
 
 class DeploymentObservation:
-    """An SO-101 observation for a deployment that names its own cameras (FLUX 3 Action): the
-    side and wrist frames under the deployment's keys, the six joints as its state. Anything
-    else reads the SO-101 observation it wraps."""
+    """An SO-101 observation for a deployment that names its own cameras (FLUX 3 Action,
+    Praxis-1, GR00T N1.7): the side (and optional wrist) frames under the deployment's keys,
+    the six joints as its state. Anything else reads the SO-101 observation it wraps."""
 
-    def __init__(self, observation: Any, keys: tuple[str, str]) -> None:
+    def __init__(self, observation: Any, keys: tuple[str, ...]) -> None:
         self.observation, self.keys = observation, keys
 
     def __getattr__(self, name: str) -> Any:
@@ -57,9 +57,18 @@ class DeploymentObservation:
     def to_wire(self, *, session_id: str, observation_id: int, instruction: str):
         from dreamscale import robot
 
-        side, wrist = self.keys
+        cameras = {self.keys[0]: self.observation.side_frame}
+        if len(self.keys) == 2:
+            if self.observation.wrist_frame is None:
+                raise errors.DreamscaleError(errors.ErrorInfo(
+                    code="invalid_deployment",
+                    problem="this deployment needs both side and wrist cameras",
+                    cause="no wrist camera is configured on this SO-101 rig",
+                    fix="configure a wrist camera with `dreamscale robots so101 setup`",
+                ))
+            cameras[self.keys[1]] = self.observation.wrist_frame
         return robot.observation(
-            cameras={side: self.observation.side_frame, wrist: self.observation.wrist_frame},
+            cameras=cameras,
             state=self.observation.joint_positions,
             actions_remaining=self.observation.actions_remaining,
         ).to_wire(session_id=session_id, observation_id=observation_id, instruction=instruction)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import time
@@ -259,8 +260,10 @@ class UploadQueueMixin:
 
     def gc_blobs(self, *, staging_grace_seconds: float = 86_400.0) -> int:
         """Drop blobs no live or dead op references. Liveness is computed, not counted:
-        crash-safe by construction. The reference scan runs INSIDE the append lock (codex: a stale
-        reference set computed before the lock could delete a blob published while gc waited).
+        crash-safe by construction. The references are decided INSIDE the append lock (codex: a
+        stale set computed before the lock could delete a blob published while gc waited), but the
+        full parse runs before it: under the lock only op files new since, unreadable then, or
+        carrying an upload are read (a 500k-op parse held every `log()` ~20 s, PR #6098).
         Crash-orphaned ``.staging-*`` files older than the grace window are swept too, so an
         interrupted enqueue cannot leak a multi-GB snapshot forever."""
         children_removed = sum(
@@ -270,17 +273,28 @@ class UploadQueueMixin:
         if not self.blobs_dir.exists():
             return children_removed
         removed = 0
+        # held/: a write set aside after its run stalled keeps its bytes (outbox/held, R9).
+        folders = (self.ops_dir, self.failed_dir, self.dir / "held")
+        # An op file never gains an upload (its kind is fixed): one without an upload now needs no
+        # second read under the lock.
+        plain = {folder: _find_names_without_upload(folder) for folder in folders}
         with file_lock(self.append_lock):
             referenced: set[str] = set()
-            # held/: a write set aside after its run stalled keeps its bytes (outbox/held, R9).
-            for _, op in self.pending() + self.failed() + self._read_dir(self.dir / "held"):
-                upload = op.get("upload") or {}
-                if upload.get("staged"):
-                    # BOTH possible names stay referenced: mid-drain, an op whose digest was just
-                    # persisted may still hold its bytes under the incoming staging name (red team).
-                    referenced.add(f"incoming-{op['op_id']}")
-                    if upload.get("blob"):
-                        referenced.add(upload["blob"])
+            for folder in folders:
+                for name in _list_op_names(folder):
+                    if name in plain[folder]:
+                        continue
+                    try:
+                        op = json.loads((folder / name).read_text())
+                    except (OSError, ValueError):  # gone since the listing, or torn
+                        continue
+                    upload = (op.get("upload") or {}) if isinstance(op, dict) else {}
+                    if upload.get("staged"):
+                        # BOTH possible names stay referenced: mid-drain, an op whose digest was just
+                        # persisted may still hold its bytes under the incoming staging name (red team).
+                        referenced.add(f"incoming-{op['op_id']}")
+                        if upload.get("blob"):
+                            referenced.add(upload["blob"])
             # An interrupted append can publish the intent before the op file. Preserve that
             # immutable snapshot until a terminal receipt exists.
             if self.receipt_enabled:
@@ -314,4 +328,25 @@ class UploadQueueMixin:
                     path.unlink(missing_ok=True)
                     removed += 1
         return removed + children_removed
+
+
+def _list_op_names(folder: Path) -> list[str]:
+    """The op file names in ``folder`` (none when it is missing), unparsed."""
+    try:
+        return [name for name in os.listdir(folder) if name.endswith(".json")]
+    except FileNotFoundError:
+        return []
+
+
+def _find_names_without_upload(folder: Path) -> set[str]:
+    """Op files in ``folder`` that parse and carry no ``upload``: outside the append lock."""
+    names: set[str] = set()
+    for name in _list_op_names(folder):
+        try:
+            op = json.loads((folder / name).read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(op, dict) and "upload" not in op:
+            names.add(name)
+    return names
 from probe.sdk.delivery.journal.append import _refuse_after_removal  # noqa: E402 -- pieces need each other; the front door loads this one first

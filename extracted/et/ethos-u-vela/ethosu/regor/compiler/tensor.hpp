@@ -47,6 +47,7 @@ private:
     UniqueId _uid;
     class Shape _storageShape;
     std::shared_ptr<class Buffer> _buffer;
+    bool _hasInitialData = false;
     const void *_passthrough = nullptr;  // Original flatbuffer description of this tensor (if it was loaded from one)
 
     std::vector<std::shared_ptr<Operation>> _readers;
@@ -71,6 +72,9 @@ public:
     void SetStorageShape(const Shape &shape) { _storageShape = shape; }
     void SetBuffer(const std::shared_ptr<Buffer> &buffer) { _buffer = buffer; }
     const class Buffer *Buffer() const { return _buffer.get(); }
+    // The buffer holds the initial contents of a persistent tensor, so the tensor is not constant
+    void SetHasInitialData(bool hasInitialData) { _hasInitialData = hasInitialData; }
+    bool HasInitialData() const { return _hasInitialData; }
 
     BufferView View() const;
     bool IsConstant() const;

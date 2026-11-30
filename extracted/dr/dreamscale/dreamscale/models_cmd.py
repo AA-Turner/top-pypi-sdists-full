@@ -50,6 +50,8 @@ PROVIDER_NAMES = {"ec2": "aws"}
 # The words of a target's variant that name the hardware it runs on (modal-h100, aws-l4,
 # modal-b200x2, g7e): a row shows what serves the model, never its GPU.
 _HARDWARE = re.compile(r"(?:gb|[abhlt])\d{1,3}[gs]?(?:x\d+)?|[gp]\d+[a-z]{0,2}|rtx\w*", re.I)
+# The word a public route id puts in place of those (modal-h100-rtc reads modal-rtc-601948).
+_ROUTE_DIGEST = re.compile(r"[0-9a-f]{6}")
 
 
 def _runs_on(model: dict) -> str:
@@ -90,8 +92,10 @@ def _int_value(info: dict[str, Any], key: str, default: int = 0) -> int:
 
 def _route(variant: str) -> str:
     """A target's variant without its hardware or its provider (which its row names):
-    ``modal-h100-rtc`` reads ``rtc``, ``modal-h100`` and ``aws-l4`` read ``default``."""
-    words = [word for word in variant.split("-") if not _HARDWARE.fullmatch(word)]
+    ``modal-h100-rtc`` and its public route id ``modal-rtc-601948`` read ``rtc``,
+    ``modal-h100`` and ``aws-l4`` read ``default``."""
+    words = [word for word in variant.split("-")
+             if not (_HARDWARE.fullmatch(word) or _ROUTE_DIGEST.fullmatch(word))]
     if words and words[0] in {"modal", "aws", "ec2"}:
         words = words[1:]
     return "-".join(words) or "default"

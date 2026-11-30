@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import concurrent
+import contextvars
 import hashlib
 import os
 import shutil
@@ -30,22 +31,22 @@ from pydantic import (
 from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeElapsedColumn
 
 from tidy3d._runtime import WASM_BUILD
-from tidy3d.components.base import TYPE_TO_CLASS_MAP, Tidy3dBaseModel, cached_property
+from tidy3d.components.base import Tidy3dBaseModel, cached_property
+from tidy3d.components.medium.protected import warn_protected_surrogate
 from tidy3d.components.mode.mode_solver import ModeSolver
-from tidy3d.components.types import TYPE_TAG_STR
-from tidy3d.components.types.base import discriminated_union
 from tidy3d.components.types.workflow import WorkflowOperationType
-from tidy3d.components.workflow import Workflow, resolve_workflow
+from tidy3d.components.workflow import Workflow
 from tidy3d.config import config
 from tidy3d.exceptions import DataError, ValidationError
 from tidy3d.exceptions import WebError as Tidy3dWebError
-from tidy3d.log import get_logging_console, log
-from tidy3d.web.api import task_api
+from tidy3d.log import console_symbol, get_logging_console, log
+from tidy3d.web.api import local_backend, task_api
 from tidy3d.web.api.container_types import BatchInput, BatchTaskTree
 from tidy3d.web.api.container_utils import (
     flatten_task_container,
     reconstruct_task_container,
 )
+from tidy3d.web.api.run_options import resolve_pay_type
 from tidy3d.web.api.states import (
     COMPLETED_PERCENT,
     COMPLETED_STATES,
@@ -66,12 +67,23 @@ from tidy3d.web.api.workflow_dependencies import (
     supports_implicit_parent_task_reuse,
     unsupported_parent_task_dependency_message,
 )
+from tidy3d.web.api.workflow_model import (
+    WorkflowOperationInput,
+    is_workflow_model_class,
+    is_workflow_operation,
+    resolve_product_workflow,
+    serialized_model_class,
+)
 from tidy3d.web.cache import _store_mode_solver_in_cache
 from tidy3d.web.core.constants import TaskId, TaskName
 from tidy3d.web.core.exceptions import WebError as CoreWebError
 from tidy3d.web.core.task_core import Folder
 from tidy3d.web.core.task_info import BatchDetail
 from tidy3d.web.core.types import PayType
+from tidy3d.web.execution_cost_limit import (
+    execution_flexcredit_limit_enabled,
+    reserve_execution_flexcredit_costs,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterator
@@ -110,10 +122,24 @@ def _validate_batch_mapping_key(key: object) -> None:
         )
 
 
+class _ContextThreadPoolExecutor(ThreadPoolExecutor):
+    """Thread pool running each submitted call in a copy of the submitter's context.
+
+    Worker threads start with an empty context, so request-local state such as the
+    active client identity (which selects the product protocol of every request)
+    would otherwise not reach the jobs a batch uploads, starts, and downloads.
+    """
+
+    def submit(
+        self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any
+    ) -> concurrent.futures.Future[Any]:
+        return super().submit(contextvars.copy_context().run, fn, *args, **kwargs)
+
+
 def _is_flat_batch_simulation_mapping(simulations: object) -> bool:
     """Return ``True`` for the historical flat ``dict[str, WorkflowOperationType]`` batch shape."""
     return isinstance(simulations, Mapping) and all(
-        isinstance(task_name, str) and isinstance(simulation, WorkflowOperationType)
+        isinstance(task_name, str) and is_workflow_operation(simulation)
         for task_name, simulation in simulations.items()
     )
 
@@ -121,7 +147,7 @@ def _is_flat_batch_simulation_mapping(simulations: object) -> bool:
 def _is_flat_batch_simulation_sequence(simulations: object) -> bool:
     """Return ``True`` for the historical top-level sequence-of-workflows batch shape."""
     return isinstance(simulations, tuple) and all(
-        isinstance(simulation, WorkflowOperationType) for simulation in simulations
+        is_workflow_operation(simulation) for simulation in simulations
     )
 
 
@@ -150,16 +176,11 @@ def _legacy_sequence_task_mapping(
 
 def _is_serialized_workflow_leaf(value: object) -> bool:
     """Return ``True`` only for serialized workflow-model leaves."""
-    if not isinstance(value, Mapping):
+    workflow_cls = serialized_model_class(value)
+    if workflow_cls is None:
         return False
-
-    type_name = value.get("type")
-    if not isinstance(type_name, str):
-        return False
-
-    workflow_cls = TYPE_TO_CLASS_MAP.get(type_name)
-    return isinstance(workflow_cls, type) and any(
-        issubclass(workflow_cls, candidate) for candidate in _workflow_leaf_classes()
+    return issubclass(workflow_cls, _workflow_leaf_classes()) or is_workflow_model_class(
+        workflow_cls
     )
 
 
@@ -176,7 +197,7 @@ def _workflow_leaf_classes() -> tuple[type, ...]:
     return _flatten(WorkflowOperationType)
 
 
-_WORKFLOW_ADAPTER = TypeAdapter(discriminated_union(WorkflowOperationType))
+_WORKFLOW_ADAPTER = TypeAdapter(WorkflowOperationInput)
 
 
 class WebContainer(Tidy3dBaseModel, ABC):
@@ -190,18 +211,10 @@ class WebContainer(Tidy3dBaseModel, ABC):
         """Make sure local output directory exists and create it if not."""
 
     @staticmethod
-    def _check_folder(
-        folder_name: str,
-        projects_endpoint: str = "tidy3d/projects",
-        project_endpoint: str = "tidy3d/project",
-    ) -> None:
-        """Make sure ``folder_name`` exists on the web UI and create it if not."""
-        Folder.get(
-            folder_name,
-            create=True,
-            projects_endpoint=projects_endpoint,
-            project_endpoint=project_endpoint,
-        )
+    def _check_folder(folder_name: str) -> None:
+        """Ensure the folder exists in the configured workspace."""
+        local_backend.reject_server_request(f"creating folder '{folder_name}'")
+        Folder.get(folder_name, create=True)
 
 
 class _JobStateLock:
@@ -250,7 +263,7 @@ class JobState(Tidy3dBaseModel):
         description="Task ids restored from local cache per step name.",
     )
     current_step_index: int = Field(
-        0,
+        default=0,
         title="Current Step Index",
         description="Index of the next step to execute.",
     )
@@ -320,32 +333,31 @@ class Job(WebContainer):
         * `Inverse taper edge coupler <../../notebooks/EdgeCoupler.html>`_
     """
 
-    simulation: WorkflowOperationType = Field(
+    simulation: WorkflowOperationInput = Field(
         title="simulation",
         description="Simulation to run as a 'task'.",
-        discriminator=TYPE_TAG_STR,
     )
 
     workflow: Workflow | None = Field(
-        None,
+        default=None,
         title="Workflow",
         description="Internal workflow definition. If unset, resolved from simulation type.",
     )
 
     task_name: TaskName | None = Field(
-        None,
+        default=None,
         title="Task Name",
         description="Unique name of the task. Will be auto-generated if not provided.",
     )
 
     folder_name: str = Field(
-        "default",
+        default="default",
         title="Folder Name",
         description="Name of folder to store task on web UI.",
     )
 
     callback_url: str | None = Field(
-        None,
+        default=None,
         title="Callback URL",
         description="Http PUT url to receive simulation finish event. "
         "The body content is a json file with fields "
@@ -353,32 +365,40 @@ class Job(WebContainer):
     )
 
     solver_version: str | None = Field(
-        None,
+        default=None,
         title="Solver Version",
         description="Deprecated direct option for internal use only. Internal workflows should set "
         "``td.config.run.solver_version`` instead; external users should leave unset.",
     )
 
     verbose: bool = Field(
-        True,
+        default=True,
         title="Verbose",
         description="Whether to print info messages and progressbars.",
     )
 
     simulation_type: BatchCategoryType | None = Field(
-        None,
+        default=None,
         title="Simulation Type",
         description="Internal simulation type label; external users should leave unset.",
     )
 
     parent_tasks: tuple[TaskId, ...] | None = Field(
-        None,
+        default=None,
         title="Parent Tasks",
-        description="Tuple of parent task ids, used internally only.",
+        description="Tuple of parent task IDs. For an ordinary FDTD job, exactly one compatible "
+        "cache-producing task enables structural preprocessing reuse. Other dependency uses are "
+        "internal.",
+    )
+
+    store_preprocess_cache: bool = Field(
+        default=False,
+        title="Store Preprocess Cache",
+        description="Store structural preprocessing for reuse by compatible FDTD child tasks.",
     )
 
     task_id_cached: TaskId | None = Field(
-        None,
+        default=None,
         title="Task ID (Cached)",
         description="Optional field to specify ``task_id``. Only used as a workaround internally "
         "so that ``task_id`` is written when ``Job.to_file()`` and then the proper task is loaded "
@@ -387,26 +407,26 @@ class Job(WebContainer):
     )
 
     state_cached: JobState | None = Field(
-        None,
+        default=None,
         title="State (Cached)",
         description="Cached runtime workflow state used for job serialization.",
     )
 
     reduce_simulation: Literal["auto", True, False] = Field(
-        "auto",
+        default="auto",
         title="Reduce Simulation",
         description="Whether to reduce structures in the simulation to the simulation domain only. Note: currently only implemented for the mode solver.",
     )
 
     pay_type: PayType | None = Field(
-        None,
+        default=None,
         title="Payment Type",
         description="Deprecated direct option for internal use only. Internal workflows should set "
         "``td.config.run.pay_type`` instead; external users should leave unset.",
     )
 
     lazy: bool = Field(
-        False,
+        default=False,
         title="Lazy",
         description="Whether to load the actual data (lazy=False) or return a proxy that loads the data when accessed (lazy=True).",
     )
@@ -420,6 +440,7 @@ class Job(WebContainer):
             "verbose",
             "simulation_type",
             "parent_tasks",
+            "store_preprocess_cache",
             "solver_version",
             "reduce_simulation",
         )
@@ -436,9 +457,45 @@ class Job(WebContainer):
 
     def model_post_init(self, __context: Any) -> None:
         """Resolve workflow and initialize runtime state."""
-        self._resolved_workflow = resolve_workflow(self.simulation, self.workflow)
+        self._resolved_workflow = resolve_product_workflow(self.simulation, self.workflow)
         self._validate_supported_workflow_dependencies()
+        self._validate_preprocess_cache_request()
         self._state = self._initialize_state()
+
+    def _validate_preprocess_cache_request(self) -> None:
+        """Validate the public producer/consumer request with locations on the job model."""
+        if self.store_preprocess_cache and self.is_multi_step:
+            self._raise_validation_error_at_loc(
+                "'store_preprocess_cache=True' is supported only for single-step FDTD jobs.",
+                "store_preprocess_cache",
+            )
+
+        operation = self.steps[0].operation
+        try:
+            mode = task_api._preprocess_cache_mode(
+                operation,
+                simulation_type=self.simulation_type,
+                parent_tasks=self.parent_tasks,
+                store_preprocess_cache=self.store_preprocess_cache,
+            )
+        except DataError as error:
+            location = "store_preprocess_cache" if self.store_preprocess_cache else "parent_tasks"
+            self._raise_validation_error_at_loc(str(error), location)
+
+        if mode == "off":
+            return
+        error = operation._preprocess_cache_ineligibility()
+        if error is not None:
+            message, location = error
+            self._raise_validation_error_at_loc(message, "simulation", *location)
+
+    def _local_operation(self) -> WorkflowOperationType:
+        """The operation a local run executes: the resolved workflow's only step."""
+        if self.is_multi_step:
+            local_backend.reject_server_request(
+                f"running the {len(self.steps)}-step workflow of '{self.task_name}'"
+            )
+        return self.steps[0].operation
 
     @property
     def steps(self) -> tuple[Step, ...]:
@@ -614,7 +671,7 @@ class Job(WebContainer):
 
     def _refresh_uploaded_step_status(self, step: Step, task_id: TaskId) -> str:
         """Refresh persisted state for an uploaded step and return its server status."""
-        status = task_api.get_info(task_id=task_id, verbose=False).status
+        status = task_api._get_task_info(task_id=task_id, verbose=False).status
         with self._state_lock:
             if status in COMPLETED_STATES:
                 self._runtime_state.step_statuses[step.name] = self._completed_step_status(
@@ -847,10 +904,13 @@ class Job(WebContainer):
         if workflow is not None and type(workflow) is not Workflow:
             workflow = Workflow(steps=workflow.steps)
         with self._state_lock:
+            # The values are already validated; validating them again would rebuild product
+            # models as the Tidy3D classes that share their type tags.
             return self.updated_copy(
                 workflow=workflow,
                 task_id_cached=self._serializable_task_id(),
                 state_cached=self._runtime_state.model_copy(deep=True),
+                validate=False,
             )
 
     def to_file(self, fname: PathLike) -> None:
@@ -870,6 +930,16 @@ class Job(WebContainer):
 
     def _restore_step_if_cached(self, step: Step, *, force: bool = False) -> bool:
         """Restore step data from local cache when available."""
+        if (
+            task_api._preprocess_cache_mode(
+                step.operation,
+                simulation_type=self.simulation_type,
+                parent_tasks=self.parent_tasks,
+                store_preprocess_cache=self.store_preprocess_cache,
+            )
+            != "off"
+        ):
+            return False
         if not step.cacheable:
             return False
         if self._step_is_complete(step.name):
@@ -915,7 +985,7 @@ class Job(WebContainer):
     def _cached_parent_task_is_available(task_id: TaskId) -> bool:
         """Whether a cached parent task id can still feed downstream submissions."""
         try:
-            status = task_api.get_info(task_id=task_id, verbose=False).status
+            status = task_api._get_task_info(task_id=task_id, verbose=False).status
         except (Tidy3dWebError, CoreWebError):
             return False
         except ValueError as err:
@@ -1043,7 +1113,7 @@ class Job(WebContainer):
         progress_callback: Callable[[float], None] | None = None,
         verbose: bool | None = None,
         verbose_estimate_cost: bool | None = None,
-        _sidecar_artifacts: Mapping[str, Tidy3dBaseModel] | None = None,
+        _sidecar_artifacts: Mapping[str, Tidy3dBaseModel | Path] | None = None,
     ) -> TaskId:
         """Upload workflow step if needed and return its task id."""
         with self._state_lock:
@@ -1060,6 +1130,7 @@ class Job(WebContainer):
             "progress_callback": progress_callback,
             "simulation_type": self.simulation_type,
             "parent_tasks": list(parent_task_ids) if parent_task_ids else None,
+            "store_preprocess_cache": self.store_preprocess_cache,
             "solver_version": self.solver_version,
             "reduce_simulation": self.reduce_simulation,
             "verbose_estimate_cost": verbose_estimate_cost,
@@ -1087,7 +1158,7 @@ class Job(WebContainer):
         step: Step,
         *,
         progress_callback_upload: Callable[[float], None] | None = None,
-        verbose_estimate_cost: bool | None = None,
+        verbose: bool | None = None,
         worker_group: str | None = None,
         priority: int | None = None,
         vgpu_allocation: int | None = None,
@@ -1095,6 +1166,7 @@ class Job(WebContainer):
         checkpoint_callback: Callable[[], None] | None = None,
     ) -> None:
         """Run one workflow step to completion without downloading or loading its results."""
+        verbose = self.verbose if verbose is None else verbose
         if self._step_is_complete(step.name):
             return
         self._raise_if_step_blocks_downstream(
@@ -1114,9 +1186,7 @@ class Job(WebContainer):
             step,
             parent_task_ids=parent_task_ids,
             progress_callback=progress_callback_upload,
-            verbose_estimate_cost=(
-                self.verbose if verbose_estimate_cost is None else verbose_estimate_cost
-            ),
+            verbose_estimate_cost=verbose,
         )
         if checkpoint_callback is not None:
             checkpoint_callback()
@@ -1146,13 +1216,15 @@ class Job(WebContainer):
             if worker_group is not None:
                 start_kwargs["worker_group"] = worker_group
             task_api.start(**start_kwargs)
+            if verbose:
+                task_api._log_remote_cache_hit(task_id)
             with self._state_lock:
                 self._runtime_state.step_statuses[step.name] = "running"
         monitor_kwargs = {"task_id": task_id, "verbose": self.verbose}
         if worker_group is not None:
             monitor_kwargs["worker_group"] = worker_group
         task_api.monitor(**monitor_kwargs)
-        status = task_api.get_info(task_id=task_id, verbose=False).status
+        status = task_api._get_task_info(task_id=task_id, verbose=False).status
         with self._state_lock:
             if status in COMPLETED_STATES:
                 self._runtime_state.step_statuses[step.name] = self._completed_step_status(
@@ -1225,7 +1297,7 @@ class Job(WebContainer):
         *,
         progress_callback_upload: Callable[[float], None] | None = None,
         progress_callback_download: Callable[[float], None] | None = None,
-        verbose_estimate_cost: bool | None = None,
+        verbose: bool | None = None,
         worker_group: str | None = None,
         priority: int | None = None,
         vgpu_allocation: int | None = None,
@@ -1270,7 +1342,7 @@ class Job(WebContainer):
             self._complete_step(
                 step,
                 progress_callback_upload=progress_callback_upload,
-                verbose_estimate_cost=verbose_estimate_cost,
+                verbose=verbose,
                 worker_group=worker_group,
                 priority=priority,
                 vgpu_allocation=vgpu_allocation,
@@ -1391,7 +1463,7 @@ class Job(WebContainer):
             Priority of the simulation in the Virtual GPU (vGPU) queue (1 = lowest, 10 = highest).
             It affects only simulations from vGPU licenses and does not impact simulations using FlexCredits.
         vgpu_allocation : int = None
-            Number of virtual GPUs to allocate for the simulation (1, 2, 4, or 8).
+            Number of virtual GPUs to allocate for the simulation, from 1 to the license maximum.
             Only applies to vGPU license users. If not specified, the system
             automatically determines the optimal GPU count.
         ignore_memory_limit : Optional[bool] = None
@@ -1405,6 +1477,12 @@ class Job(WebContainer):
         """
         if path is not None:
             self._check_path_dir(path=path)
+
+        if local_backend.is_local():
+            path = Path(path) if path is not None else self._default_output_path()
+            local_backend.run_local(self._local_operation(), path, task_name=self.task_name)
+            # with no task id this loads the file the way the server path loads cached data
+            return task_api.load(task_id=None, path=path, verbose=False, lazy=self.lazy)
 
         if self.is_multi_step:
             self._refresh_cache_only_completed_steps()
@@ -1463,6 +1541,16 @@ class Job(WebContainer):
         """Checks if results are cached and (if yes) restores them into our shared stash file."""
         if self.is_multi_step:
             return False
+        if (
+            task_api._preprocess_cache_mode(
+                self.steps[0].operation,
+                simulation_type=self.simulation_type,
+                parent_tasks=self.parent_tasks,
+                store_preprocess_cache=self.store_preprocess_cache,
+            )
+            != "off"
+        ):
+            return False
         if not self.steps[0].cacheable:
             return False
 
@@ -1500,7 +1588,10 @@ class Job(WebContainer):
         """The task ID for this ``Job``. Uploads the ``Job`` if it hasn't already been uploaded."""
         if self.is_multi_step:
             raise DataError(
-                "Multi-step jobs do not expose a single task_id. Use 'job.task_ids' instead."
+                "Multi-step jobs do not expose a single task_id. For cost, call "
+                "'job.estimate_cost()' or 'job.real_cost()' directly rather than passing a "
+                "task id to 'web.estimate_cost()'/'web.real_cost()'. Use 'job.task_ids' to "
+                "get the per-step ids."
             )
 
         step = self.steps[0]
@@ -1532,7 +1623,7 @@ class Job(WebContainer):
         self,
         progress_callback: Callable[[float], None] | None = None,
         verbose_estimate_cost: bool | None = None,
-        _sidecar_artifacts: Mapping[str, Tidy3dBaseModel] | None = None,
+        _sidecar_artifacts: Mapping[str, Tidy3dBaseModel | Path] | None = None,
     ) -> TaskId:
         """Upload this job and return the task ID for handling."""
         step = self.steps[0]
@@ -1551,7 +1642,7 @@ class Job(WebContainer):
         self,
         progress_callback: Callable[[float], None] | None = None,
         verbose_estimate_cost: bool | None = None,
-        _sidecar_artifacts: Mapping[str, Tidy3dBaseModel] | None = None,
+        _sidecar_artifacts: Mapping[str, Tidy3dBaseModel | Path] | None = None,
     ) -> None:
         """Upload this job and cache the resulting task ID."""
         if self.is_multi_step:
@@ -1576,6 +1667,10 @@ class Job(WebContainer):
     def upload(self, progress_callback: Callable[[float], None] | None = None) -> None:
         """Upload this ``Job`` if not already got cached results."""
         self._upload_and_cache(progress_callback=progress_callback)
+
+    def _get_task_info(self) -> TaskInfo | BatchDetail:
+        """Read this single-step job's details without enriching project metadata."""
+        return task_api._get_task_info(task_id=self.task_id, verbose=self.verbose)
 
     def get_info(self) -> TaskInfo:
         """Return information about a :class:`Job`.
@@ -1618,7 +1713,7 @@ class Job(WebContainer):
             if task_id is None:
                 return self._runtime_state.step_statuses.get(step.name, "pending")
 
-            status = task_api.get_info(task_id=task_id, verbose=False).status
+            status = task_api._get_task_info(task_id=task_id, verbose=False).status
             if status in COMPLETED_STATES:
                 with self._state_lock:
                     self._runtime_state.step_statuses[step.name] = self._completed_step_status(
@@ -1639,7 +1734,7 @@ class Job(WebContainer):
             return "success"
         if self.steps[0].name in self._cache_only_restore_miss_steps:
             return self._runtime_state.step_statuses.get(self.steps[0].name, "pending")
-        return self.get_info().status
+        return self._get_task_info().status
 
     def start(
         self,
@@ -1658,7 +1753,7 @@ class Job(WebContainer):
             Priority of the simulation in the Virtual GPU (vGPU) queue (1 = lowest, 10 = highest).
             It affects only simulations from vGPU licenses and does not impact simulations using FlexCredits.
         vgpu_allocation : int = None
-            Number of virtual GPUs to allocate for the simulation (1, 2, 4, or 8).
+            Number of virtual GPUs to allocate for the simulation, from 1 to the license maximum.
             Only applies to vGPU license users. If not specified, the system
             automatically determines the optimal GPU count.
         ignore_memory_limit : Optional[bool] = None
@@ -1685,6 +1780,8 @@ class Job(WebContainer):
             if worker_group is not None:
                 start_kwargs["worker_group"] = worker_group
             task_api.start(**start_kwargs)
+            if self.verbose:
+                task_api._log_remote_cache_hit(self.task_id)
 
     def get_run_info(self) -> RunInfo:
         """Return information about the running :class:`Job`.
@@ -1911,6 +2008,8 @@ class Job(WebContainer):
                     self._raise_if_step_failed(step, status)
                     self._raise_if_step_blocks_downstream(step, status)
 
+                if verbose:
+                    warn_protected_surrogate(step.operation, "Hosted cost estimates")
                 estimate = task_api.estimate_cost_info(
                     task_id,
                     verbose=verbose,
@@ -1935,6 +2034,8 @@ class Job(WebContainer):
 
         if self.load_if_cached:
             return task_api.FlexCreditEstimate(maximum=0.0)
+        if verbose:
+            warn_protected_surrogate(self.simulation, "Hosted cost estimates")
         return task_api.estimate_cost_info(
             self.task_id,
             verbose=verbose,
@@ -2045,30 +2146,30 @@ class BatchData(Tidy3dBaseModel, Mapping):
     )
 
     verbose: bool = Field(
-        True,
+        default=True,
         title="Verbose",
         description="Whether to print info messages and progressbars.",
     )
     cached_tasks: dict[TaskName, bool] | None = Field(
-        None,
+        default=None,
         title="Cached Tasks",
         description="Whether the data of a task came from the cache.",
     )
 
     lazy: bool = Field(
-        False,
+        default=False,
         title="Lazy",
         description="Whether to load the actual data (lazy=False) or return a proxy that loads the data when accessed (lazy=True).",
     )
 
     is_downloaded: bool | None = Field(
-        False,
+        default=False,
         title="Is Downloaded",
         description="Whether the simulation data was downloaded before.",
     )
 
     task_tree: BatchTaskTree | None = Field(
-        None,
+        default=None,
         title="Task Tree",
         description="Optional nested mapping from container positions to flat batch task names.",
     )
@@ -2320,26 +2421,26 @@ class Batch(WebContainer):
     )
 
     folder_name: str = Field(
-        "default",
+        default="default",
         title="Folder Name",
         description="Name of folder to store member of each batch on web UI.",
     )
 
     verbose: bool = Field(
-        True,
+        default=True,
         title="Verbose",
         description="Whether to print info messages and progressbars.",
     )
 
     solver_version: str | None = Field(
-        None,
+        default=None,
         title="Solver Version",
         description="Deprecated direct option for internal use only. Internal workflows should set "
         "``td.config.run.solver_version`` instead; external users should leave unset.",
     )
 
     callback_url: str | None = Field(
-        None,
+        default=None,
         title="Callback URL",
         description="Http PUT url to receive simulation finish event. "
         "The body content is a json file with fields "
@@ -2347,15 +2448,17 @@ class Batch(WebContainer):
     )
 
     simulation_type: BatchCategoryType | None = Field(
-        None,
+        default=None,
         title="Simulation Type",
         description="Internal simulation type label; external users should leave unset.",
     )
 
     parent_tasks: dict[str, tuple[TaskId, ...]] | None = Field(
-        None,
+        default=None,
         title="Parent Tasks",
-        description="Collection of parent task ids for each job in batch, used internally only.",
+        description="Parent task IDs keyed by batch task name. For ordinary FDTD jobs, each "
+        "value may contain one compatible cache-producing task ID. Other dependency uses are "
+        "internal.",
     )
 
     num_workers: PositiveInt | None = Field(
@@ -2369,20 +2472,20 @@ class Batch(WebContainer):
     )
 
     reduce_simulation: Literal["auto", True, False] = Field(
-        "auto",
+        default="auto",
         title="Reduce Simulation",
         description="Whether to reduce structures in the simulation to the simulation domain only. Note: currently only implemented for the mode solver.",
     )
 
     pay_type: PayType | None = Field(
-        None,
+        default=None,
         title="Payment Type",
         description="Deprecated direct option for internal use only. Internal workflows should set "
         "``td.config.run.pay_type`` instead; external users should leave unset.",
     )
 
     jobs_cached: dict[TaskName, Job] | None = Field(
-        None,
+        default=None,
         title="Jobs (Cached)",
         description="Optional field to specify ``jobs``. Only used as a workaround internally "
         "so that ``jobs`` is written when ``Batch.to_file()`` and then the proper task is loaded "
@@ -2391,13 +2494,13 @@ class Batch(WebContainer):
     )
 
     task_tree: BatchTaskTree | None = Field(
-        None,
+        default=None,
         title="Task Tree",
         description="Internal nested mapping from container positions to flat batch task names.",
     )
 
     lazy: bool = Field(
-        False,
+        default=False,
         title="Lazy",
         description="Whether to load the actual data (lazy=False) or return a proxy that loads the data when accessed (lazy=True).",
     )
@@ -2435,7 +2538,7 @@ class Batch(WebContainer):
         """Validate container structure while normalizing sequences to tuples."""
 
         def _recur(value: object) -> object:
-            if isinstance(value, WorkflowOperationType):
+            if is_workflow_operation(value):
                 return value
             if _is_serialized_workflow_leaf(value):
                 return _WORKFLOW_ADAPTER.validate_python(value)
@@ -2464,7 +2567,7 @@ class Batch(WebContainer):
             return flat_simulations, tuple(flat_simulations)
         return flatten_task_container(
             self.simulations,
-            is_leaf=lambda value: isinstance(value, WorkflowOperationType),
+            is_leaf=is_workflow_operation,
             validate_dict_key=_validate_batch_mapping_key,
         )
 
@@ -2484,6 +2587,35 @@ class Batch(WebContainer):
         return not (
             _is_flat_batch_simulation_mapping(self.simulations)
             or _is_flat_batch_simulation_sequence(self.simulations)
+        )
+
+    @property
+    def _result_task_tree(self) -> BatchTaskTree | None:
+        """Task tree that ``BatchData`` uses to expose the submitted container shape."""
+        if self.task_tree is not None:
+            return self.task_tree
+        return self._simulation_task_tree if self._has_nested_simulation_container else None
+
+    def _run_local(self, path_dir: PathLike) -> BatchData:
+        """Run the simulations one after another on this machine; see ``local_backend``."""
+        simulations = {name: job._local_operation() for name, job in self.jobs.items()}
+        # refuse simulations that would fail, and runner settings, before anything runs
+        for simulation in simulations.values():
+            local_backend.check(simulation)
+        self._check_path_dir(path_dir)
+        task_paths = {}
+        for task_name, simulation in simulations.items():
+            # unique names, like server task ids, so earlier BatchData keep their own files
+            path = str(self._job_data_path(f"local-{uuid.uuid4().hex}", path_dir))
+            local_backend.run_local(simulation, path, task_name=task_name)
+            task_paths[task_name] = path
+        return BatchData(
+            task_paths=task_paths,
+            task_ids=dict.fromkeys(task_paths),
+            verbose=self.verbose,
+            lazy=self.lazy,
+            is_downloaded=True,
+            task_tree=self._result_task_tree,
         )
 
     def _workflow_batch_runner(self) -> UniformMultiStepBatchRunner:
@@ -2539,7 +2671,7 @@ class Batch(WebContainer):
             Downloads the final data even if the file exists, overwriting it. Only
             applies when the completed workflow step is the final step.
         vgpu_allocation : int = None
-            Number of virtual GPUs to allocate for the simulations (1, 2, 4, or 8).
+            Number of virtual GPUs to allocate for the simulations, from 1 to the license maximum.
             Only applies to vGPU license users. If not specified, the system
             automatically determines the optimal GPU count.
         ignore_memory_limit : Optional[bool] = None
@@ -2591,7 +2723,7 @@ class Batch(WebContainer):
             Downloads the data even if path exists (overwriting the existing). Applies when
             downloading cached results or when `download_on_success=True`.
         vgpu_allocation : int = None
-            Number of virtual GPUs to allocate for the simulation (1, 2, 4, or 8).
+            Number of virtual GPUs to allocate for the simulation, from 1 to the license maximum.
             Only applies to vGPU license users. If not specified, the system
             automatically determines the optimal GPU count.
         ignore_memory_limit : Optional[bool] = None
@@ -2624,6 +2756,9 @@ class Batch(WebContainer):
 
         Nested mapping containers must use string keys.
         """
+        if local_backend.is_local():
+            return self._run_local(path_dir)
+
         multi_step_jobs = {
             task_name: job for task_name, job in self.jobs.items() if job.is_multi_step
         }
@@ -2712,7 +2847,7 @@ class Batch(WebContainer):
                 try:
                     job._run_to_file(
                         path=temp_job_path,
-                        verbose_estimate_cost=self.verbose,
+                        verbose=self.verbose,
                         priority=priority,
                         vgpu_allocation=vgpu_allocation,
                         ignore_memory_limit=ignore_memory_limit,
@@ -2722,7 +2857,7 @@ class Batch(WebContainer):
                 except Exception as exc:  # pragma: no cover - exercised via callers
                     return task_name, job, temp_job_path, exc
 
-            with ThreadPoolExecutor(max_workers=self.num_workers) as executor:
+            with _ContextThreadPoolExecutor(max_workers=self.num_workers) as executor:
                 futures = {
                     executor.submit(_run_job, task_name, job): task_name
                     for task_name, job in multi_step_jobs.items()
@@ -2798,6 +2933,12 @@ class Batch(WebContainer):
 
         simulations = self._flat_simulations
 
+        if self.parent_tasks:
+            unknown_task_names = self.parent_tasks.keys() - simulations.keys()
+            if unknown_task_names:
+                names = ", ".join(sorted(unknown_task_names))
+                raise DataError(f"'parent_tasks' contains unknown task names: {names}.")
+
         # the type of job to upload (to generalize to subclasses)
         JobType = self._job_type
         self_dict = self.model_dump()
@@ -2842,11 +2983,20 @@ class Batch(WebContainer):
             jobs = {}
             for key, job in jobs_cached.items():
                 jobs[key] = job._copy_for_serialization()
-            self = self.updated_copy(jobs_cached=jobs)
+            self = self.updated_copy(jobs_cached=jobs, validate=False)
         self = self.updated_copy(
-            task_tree=self._simulation_task_tree if self._has_nested_simulation_container else None
+            task_tree=self._simulation_task_tree if self._has_nested_simulation_container else None,
+            validate=False,
         )
         super(Batch, self).to_file(fname=fname)  # noqa: UP008  # pyrefly: ignore[invalid-argument]
+
+    def _rebuild_loaded_model_serializers(self) -> None:
+        """Build serializers for concrete models restored through polymorphic fields."""
+        model_types = {type(simulation) for simulation in self._flat_simulations.values()}
+        if self.jobs_cached is not None:
+            model_types.update(type(job) for job in self.jobs_cached.values())
+        for model_type in model_types:
+            model_type.model_rebuild()
 
     @classmethod
     def from_file(
@@ -2865,15 +3015,20 @@ class Batch(WebContainer):
         :meth:`Batch.load`.
         """
         if not lazy:
-            return super().from_file(
+            loaded_batch = super().from_file(
                 fname=fname,
                 group_path=group_path,
                 lazy=lazy,
-                on_load=on_load,
+                on_load=None,
                 **parse_obj_kwargs,
             )
+            loaded_batch._rebuild_loaded_model_serializers()
+            if on_load is not None:
+                on_load(loaded_batch)
+            return loaded_batch
 
         def _set_batch_lazy_and_run_callback(loaded_obj: Any) -> None:
+            loaded_obj._rebuild_loaded_model_serializers()
             # Batch models are frozen; set laziness via object.__setattr__ on materialization.
             object.__setattr__(loaded_obj, "lazy", True)
             if on_load is not None:
@@ -3127,7 +3282,8 @@ class Batch(WebContainer):
     def _upload_jobs(
         self,
         jobs_to_upload: list[Job | WorkflowStepJobAdapter] | None = None,
-        _sidecar_artifacts_by_task: Mapping[TaskName, Mapping[str, Tidy3dBaseModel]] | None = None,
+        _sidecar_artifacts_by_task: Mapping[TaskName, Mapping[str, Tidy3dBaseModel | Path]]
+        | None = None,
     ) -> None:
         """Upload already-filtered single-step jobs using the historical batch pipeline."""
         if jobs_to_upload is None:
@@ -3136,7 +3292,7 @@ class Batch(WebContainer):
                 log_cached_jobs=True,
             )
 
-        with ThreadPoolExecutor(max_workers=UPLOAD_START_NUM_WORKERS) as executor:
+        with _ContextThreadPoolExecutor(max_workers=UPLOAD_START_NUM_WORKERS) as executor:
             upload_futures: dict[concurrent.futures.Future[Any], Job | WorkflowStepJobAdapter] = {}
             for job in jobs_to_upload:
                 _sidecar_artifacts = (
@@ -3240,7 +3396,7 @@ class Batch(WebContainer):
             Priority of the simulation in the Virtual GPU (vGPU) queue (1 = lowest, 10 = highest).
             It affects only simulations from vGPU licenses and does not impact simulations using FlexCredits.
         vgpu_allocation : int = None
-            Number of virtual GPUs to allocate for the simulation (1, 2, 4, or 8).
+            Number of virtual GPUs to allocate for the simulation, from 1 to the license maximum.
             Only applies to vGPU license users. If not specified, the system
             automatically determines the optimal GPU count.
         ignore_memory_limit : Optional[bool] = None
@@ -3277,15 +3433,29 @@ class Batch(WebContainer):
         ignore_memory_limit: bool | None = None,
     ) -> None:
         """Start already-filtered single-step jobs using the historical batch pipeline."""
-        with ThreadPoolExecutor(max_workers=UPLOAD_START_NUM_WORKERS) as executor:
-            start_futures: dict[concurrent.futures.Future[Any], Job | WorkflowStepJobAdapter] = {}
-            for job in jobs_to_start:
-                fut = executor.submit(
-                    job.start,
+        if execution_flexcredit_limit_enabled():
+            reserve_execution_flexcredit_costs(
+                {
+                    job.task_id: self._estimate_cost_info_for_job(job).maximum
+                    for job in jobs_to_start
+                    if resolve_pay_type(job.pay_type) != PayType.VGPU
+                }
+            )
+        with _ContextThreadPoolExecutor(max_workers=UPLOAD_START_NUM_WORKERS) as executor:
+
+            def start_job(job: Job | WorkflowStepJobAdapter) -> None:
+                job.start(
                     priority=priority,
                     vgpu_allocation=vgpu_allocation,
                     ignore_memory_limit=ignore_memory_limit,
                 )
+                # Batch jobs are normally quiet; verbose Jobs already logged their hit.
+                if self.verbose and not getattr(job, "verbose", False):
+                    task_api._log_remote_cache_hit(job.task_id)
+
+            start_futures: dict[concurrent.futures.Future[Any], Job | WorkflowStepJobAdapter] = {}
+            for job in jobs_to_start:
+                fut = executor.submit(start_job, job)
                 start_futures[fut] = job
 
             for fut in concurrent.futures.as_completed(start_futures):
@@ -3381,7 +3551,7 @@ class Batch(WebContainer):
 
         if download_on_success:
             self._check_path_dir(path=path_dir)
-            download_executor = ThreadPoolExecutor(max_workers=self.num_workers)
+            download_executor = _ContextThreadPoolExecutor(max_workers=self.num_workers)
 
         def _remember_terminal_status(task_name: TaskName, job: Job, status: str) -> None:
             if status not in END_STATES:
@@ -3408,7 +3578,7 @@ class Batch(WebContainer):
                 _remember_terminal_status(task_name, job, cached_status)
                 return cached_status
 
-            status = job.get_info().status
+            status = job._get_task_info().status
             status_by_task[task_name] = status
             _remember_terminal_status(task_name, job, status)
             return status
@@ -3459,6 +3629,8 @@ class Batch(WebContainer):
                 return False
             return _get_status(task_name, job) not in END_STATES
 
+        status_arrow = console_symbol("→", "->")
+
         def pbar_description(
             task_name: str, status: str, max_name_length: int, status_width: int
         ) -> str:
@@ -3467,15 +3639,15 @@ class Batch(WebContainer):
             task_part = f"{task_name:<{max_name_length}}"
 
             if status in ERROR_STATES:
-                status_part = f"→ [red]{status:<{status_width}}"
+                status_part = f"{status_arrow} [red]{status:<{status_width}}"
             elif status in COMPLETED_STATES:
-                status_part = f"→ [green]{status:<{status_width}}"
+                status_part = f"{status_arrow} [green]{status:<{status_width}}"
             elif status in (PRE_ERROR_STATES | DRAFT_STATES | QUEUED_STATES):
-                status_part = f"→ [yellow]{status:<{status_width}}"
+                status_part = f"{status_arrow} [yellow]{status:<{status_width}}"
             elif status in RUNNING_STATES:
-                status_part = f"→ [blue]{status:<{status_width}}"
+                status_part = f"{status_arrow} [blue]{status:<{status_width}}"
             else:
-                status_part = f"→ {status:<{status_width}}"
+                status_part = f"{status_arrow} {status:<{status_width}}"
             return f"{task_part} {status_part}"
 
         max_task_name = max(len(task_name) for task_name in jobs.keys())
@@ -3517,7 +3689,7 @@ class Batch(WebContainer):
                             completed = COMPLETED_PERCENT
                             _remember_terminal_status(task_name, job, status)
                         else:
-                            info = job.get_info()
+                            info = job._get_task_info()
                             status = info.status
                             status_by_task[task_name] = status
                             _remember_terminal_status(task_name, job, status)
@@ -3548,7 +3720,7 @@ class Batch(WebContainer):
                         if cached_status in END_STATES:
                             schedule_download(task_name, job, status=cached_status)
                             continue
-                        info = job.get_info()
+                        info = job._get_task_info()
                         status = info.status
                         status_by_task[task_name] = status
                         _remember_terminal_status(task_name, job, status)
@@ -3597,7 +3769,7 @@ class Batch(WebContainer):
                             display_status = "success"
                             pct = COMPLETED_PERCENT
                         else:
-                            info = job.get_info()
+                            info = job._get_task_info()
                             status = info.status
                             if isinstance(info, BatchDetail):
                                 display_status, _, pct = task_api._batch_detail_progress(info)
@@ -3676,7 +3848,7 @@ class Batch(WebContainer):
                 return operation, getattr(step, "cacheable", True)
 
         simulation = getattr(job, "simulation", None)
-        if isinstance(simulation, WorkflowOperationType):
+        if is_workflow_operation(simulation):
             return simulation, True
         return None, True
 
@@ -3921,7 +4093,7 @@ class Batch(WebContainer):
         if not fns:
             return
 
-        with ThreadPoolExecutor(max_workers=self.num_workers) as executor:
+        with _ContextThreadPoolExecutor(max_workers=self.num_workers) as executor:
             futures = [executor.submit(fn) for fn in fns]
 
             if self.verbose:
@@ -4141,13 +4313,7 @@ class Batch(WebContainer):
             cached_tasks=loaded_from_cache,
             lazy=self.lazy,
             is_downloaded=True,
-            task_tree=(
-                self.task_tree
-                if self.task_tree is not None
-                else self._simulation_task_tree
-                if self._has_nested_simulation_container
-                else None
-            ),
+            task_tree=self._result_task_tree,
         )
         data._unavailable_tasks = unavailable_tasks
         cache_simulations = {}
@@ -4240,7 +4406,12 @@ class Batch(WebContainer):
 
         if verbose:
             console = get_logging_console()
-            if batch_cost is not None and batch_cost > 0:
+            if batch_cost == 0 and all(job.load_if_cached for job in jobs.values()):
+                console.log(
+                    f"No Flexcredit cost for {cost_subject} as all simulations were restored "
+                    "from local cache."
+                )
+            elif batch_cost is not None:
                 if batch_typical_cost is not None:
                     console.log(
                         f"Estimated typical FlexCredit cost: {batch_typical_cost:1.3f} "
@@ -4257,11 +4428,6 @@ class Batch(WebContainer):
                         )
                 else:
                     console.log(f"Maximum FlexCredit cost: {batch_cost:1.3f} for {cost_subject}.")
-            elif batch_cost == 0 and all(job.load_if_cached for job in jobs.values()):
-                console.log(
-                    f"No Flexcredit cost for {cost_subject} as all simulations were restored "
-                    "from local cache."
-                )
             else:
                 console.log("Could not get estimated batch cost!")
 
@@ -4311,6 +4477,8 @@ class Batch(WebContainer):
             the shared next workflow step across the batch. If every workflow
             step is complete, returns ``0.0``.
         """
+        if verbose:
+            warn_protected_surrogate(self, "Hosted batch cost estimates")
         if any(job.is_multi_step for job in self.jobs.values()):
             uniform_multi_step_jobs = self._uniform_multi_step_jobs()
             if uniform_multi_step_jobs is not None and len(uniform_multi_step_jobs) == len(

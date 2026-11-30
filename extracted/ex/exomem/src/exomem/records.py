@@ -137,7 +137,7 @@ class ArtifactDelivery(TypedDict):
     platform_proof: NotRequired[ArtifactDeliveryProof]
 
 
-_HOLD_FAILURES = (OSError, ValueError, TypeError, vault.BatchWriteError)
+_HOLD_FAILURES = (OSError, ValueError, TypeError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -649,6 +649,10 @@ def append_record(
     )
     sweep = _capture_sweep_carrier(root, after_manifest, key=key)
     committed = {"due_state": advisory, **committed} if advisory else committed
+    recurrence = _recurrence_carrier(
+        root, after_manifest, path=committed_path, key=key, values=values
+    )
+    committed = {**committed, "recurrence": recurrence} if recurrence else committed
     committed = _with_row_sensitivity(root, after_manifest, values, committed, rel_path=committed_path)
     return {"capture_sweep": sweep, **committed} if sweep else committed
 
@@ -2284,6 +2288,10 @@ def update_record(
     )
     sweep = _capture_sweep_carrier(root, after_manifest, key=item_key)
     committed = {"due_state": advisory, **committed} if advisory else committed
+    recurrence = _recurrence_carrier(
+        root, after_manifest, path=committed_path, key=item_key, values=values
+    )
+    committed = {**committed, "recurrence": recurrence} if recurrence else committed
     return {"capture_sweep": sweep, **committed} if sweep else committed
 
 
@@ -5574,6 +5582,10 @@ def _holding_enabled(manifest: collections.CollectionManifest, hold: bool) -> bo
     return hold and manifest.semantic_profile == "records"
 
 
+class _DefiniteCandidateRejection(collections.CollectionError):
+    """Validation refused the record and any requested held copy reached a known outcome."""
+
+
 def _hold_refusal(
     root: Path,
     manifest: collections.CollectionManifest,
@@ -5588,8 +5600,10 @@ def _hold_refusal(
     target_item_key: str | None = None,
 ) -> collections.CollectionError:
     """Attach a held reference to a candidate-content refusal, or a warning."""
-    if not _holding_enabled(manifest, hold) or error.code not in _CANDIDATE_CONTENT_CODES:
+    if error.code not in _CANDIDATE_CONTENT_CODES:
         return error
+    if not _holding_enabled(manifest, hold):
+        return _DefiniteCandidateRejection(error.code, error.reason, error.details)
     details = dict(error.details)
     try:
         held = hold_candidate(
@@ -5603,6 +5617,8 @@ def _hold_refusal(
             held_id=held_id,
             target_item_key=target_item_key,
         )
+    except vault.BatchWriteError:
+        raise
     except _HOLD_FAILURES as failure:
         log.warning("held candidate was not written: %s", type(failure).__name__)
         details["warnings"] = [_HOLD_FAILED_WARNING]
@@ -5610,7 +5626,7 @@ def _hold_refusal(
     details["held"] = held
     details["fate"] = HELD_FATE
     details["retry_with"] = resume_with(attempted_action, held["held_id"], details.get("issues") or ())
-    return collections.CollectionError(error.code, error.reason, details)
+    return _DefiniteCandidateRejection(error.code, error.reason, details)
 
 
 def resume_with(action: str, held_id: str, issues: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -6338,6 +6354,32 @@ def _due_state_carrier(
         return {**block, "_vault": str(root)}
     except Exception:  # noqa: BLE001 -- a due-state count never breaks a commit
         log.debug("structured due-state projection failed (non-fatal)", exc_info=True)
+        return None
+
+
+def _recurrence_carrier(
+    root: Path,
+    manifest: collections.CollectionManifest,
+    *,
+    path: str,
+    key: str,
+    values: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """The recurrence advisory this structured write may carry, on the same seam.
+
+    Runs after `_due_state_carrier`, which has already applied the write's
+    projection delta, so the advisory reads maintained state and no collection.
+    At most one advisory, after the write's own outcome; a failure here costs
+    the caller the advisory and never the receipt.
+    """
+    try:
+        from . import due_state
+
+        return due_state.recurrence_advisory(
+            root, manifest, path=path, key=key, values=values
+        )
+    except Exception:  # noqa: BLE001 -- a recurrence advisory never breaks a commit
+        log.debug("structured recurrence advisory failed (non-fatal)", exc_info=True)
         return None
 
 

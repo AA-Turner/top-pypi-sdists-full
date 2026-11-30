@@ -63,13 +63,6 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
 
         return response_401
 
-    if response.status_code == 409:
-        response_409 = Error.from_dict(response.json())
-
-
-
-        return response_409
-
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -96,16 +89,29 @@ def sync_detailed(
      Begins the authorization code flow with PKCE (RFC 9700) against the
     given Forgejo instance and returns the instance's consent page URL.
     The browser goes there; Forgejo sends it back to
-    `GET /api/v1/connections/forgejo/callback`. Fails with 409 when an
-    instance is already connected: the instance is locked until
-    `DELETE /api/v1/connections/forgejo`, and `PUT /api/v1/settings`
-    refuses to change `forgejoUrl` meanwhile. Replaces pasting a Forgejo
-    token. The owner creates a public OAuth client on their own instance
+    `GET /api/v1/connections/forgejo/callback`. With an account already
+    connected, this signs in over that link, with no disconnect first. The
+    existing link stays as it is until the callback has stored the new one,
+    so an attempt that is denied, abandoned or fails changes nothing here.
+    Forgejo is another matter: by default it retires a client's refresh
+    token when it issues that client a new one, so an attempt that fails
+    after the consent was approved can leave the old link working only
+    until its access token expires. Sign in again then.
+    An attempt may name another instance, and the link moves there when it
+    finishes, deleting the Forgejo choices made per repository (armed
+    auto-merges and queued actions included). Saving another `forgejoUrl`
+    does the same. `PUT /api/v1/settings` still refuses to change `forgejoUrl`
+    while an account is connected. Replaces pasting a Forgejo token. The
+    owner creates a public OAuth client on their own instance
     and names its Client ID in `clientId`: no secret, PKCE only, scopes
     asked for explicitly (`SetupForgejo.scopes`). A server that has
     `FORGEJO_OAUTH_CLIENT_ID` and `FORGEJO_OAUTH_CLIENT_SECRET` set uses
     that client when `clientId` is omitted; see
-    `SettingsResponse.forgejoOAuthConfigured`.
+    `SettingsResponse.forgejoOAuthConfigured`. When the connected link was
+    made with a `clientId` and `instanceUrl` is that link's instance,
+    omitting `clientId` reuses the stored one. It is never reused for
+    another instance. `returnTo` says which page the callback sends the
+    browser back to (`SignInReturnTo`).
 
     Args:
         body (StartForgejoConnectionRequest):
@@ -141,16 +147,29 @@ def sync(
      Begins the authorization code flow with PKCE (RFC 9700) against the
     given Forgejo instance and returns the instance's consent page URL.
     The browser goes there; Forgejo sends it back to
-    `GET /api/v1/connections/forgejo/callback`. Fails with 409 when an
-    instance is already connected: the instance is locked until
-    `DELETE /api/v1/connections/forgejo`, and `PUT /api/v1/settings`
-    refuses to change `forgejoUrl` meanwhile. Replaces pasting a Forgejo
-    token. The owner creates a public OAuth client on their own instance
+    `GET /api/v1/connections/forgejo/callback`. With an account already
+    connected, this signs in over that link, with no disconnect first. The
+    existing link stays as it is until the callback has stored the new one,
+    so an attempt that is denied, abandoned or fails changes nothing here.
+    Forgejo is another matter: by default it retires a client's refresh
+    token when it issues that client a new one, so an attempt that fails
+    after the consent was approved can leave the old link working only
+    until its access token expires. Sign in again then.
+    An attempt may name another instance, and the link moves there when it
+    finishes, deleting the Forgejo choices made per repository (armed
+    auto-merges and queued actions included). Saving another `forgejoUrl`
+    does the same. `PUT /api/v1/settings` still refuses to change `forgejoUrl`
+    while an account is connected. Replaces pasting a Forgejo token. The
+    owner creates a public OAuth client on their own instance
     and names its Client ID in `clientId`: no secret, PKCE only, scopes
     asked for explicitly (`SetupForgejo.scopes`). A server that has
     `FORGEJO_OAUTH_CLIENT_ID` and `FORGEJO_OAUTH_CLIENT_SECRET` set uses
     that client when `clientId` is omitted; see
-    `SettingsResponse.forgejoOAuthConfigured`.
+    `SettingsResponse.forgejoOAuthConfigured`. When the connected link was
+    made with a `clientId` and `instanceUrl` is that link's instance,
+    omitting `clientId` reuses the stored one. It is never reused for
+    another instance. `returnTo` says which page the callback sends the
+    browser back to (`SignInReturnTo`).
 
     Args:
         body (StartForgejoConnectionRequest):
@@ -181,16 +200,29 @@ async def asyncio_detailed(
      Begins the authorization code flow with PKCE (RFC 9700) against the
     given Forgejo instance and returns the instance's consent page URL.
     The browser goes there; Forgejo sends it back to
-    `GET /api/v1/connections/forgejo/callback`. Fails with 409 when an
-    instance is already connected: the instance is locked until
-    `DELETE /api/v1/connections/forgejo`, and `PUT /api/v1/settings`
-    refuses to change `forgejoUrl` meanwhile. Replaces pasting a Forgejo
-    token. The owner creates a public OAuth client on their own instance
+    `GET /api/v1/connections/forgejo/callback`. With an account already
+    connected, this signs in over that link, with no disconnect first. The
+    existing link stays as it is until the callback has stored the new one,
+    so an attempt that is denied, abandoned or fails changes nothing here.
+    Forgejo is another matter: by default it retires a client's refresh
+    token when it issues that client a new one, so an attempt that fails
+    after the consent was approved can leave the old link working only
+    until its access token expires. Sign in again then.
+    An attempt may name another instance, and the link moves there when it
+    finishes, deleting the Forgejo choices made per repository (armed
+    auto-merges and queued actions included). Saving another `forgejoUrl`
+    does the same. `PUT /api/v1/settings` still refuses to change `forgejoUrl`
+    while an account is connected. Replaces pasting a Forgejo token. The
+    owner creates a public OAuth client on their own instance
     and names its Client ID in `clientId`: no secret, PKCE only, scopes
     asked for explicitly (`SetupForgejo.scopes`). A server that has
     `FORGEJO_OAUTH_CLIENT_ID` and `FORGEJO_OAUTH_CLIENT_SECRET` set uses
     that client when `clientId` is omitted; see
-    `SettingsResponse.forgejoOAuthConfigured`.
+    `SettingsResponse.forgejoOAuthConfigured`. When the connected link was
+    made with a `clientId` and `instanceUrl` is that link's instance,
+    omitting `clientId` reuses the stored one. It is never reused for
+    another instance. `returnTo` says which page the callback sends the
+    browser back to (`SignInReturnTo`).
 
     Args:
         body (StartForgejoConnectionRequest):
@@ -226,16 +258,29 @@ async def asyncio(
      Begins the authorization code flow with PKCE (RFC 9700) against the
     given Forgejo instance and returns the instance's consent page URL.
     The browser goes there; Forgejo sends it back to
-    `GET /api/v1/connections/forgejo/callback`. Fails with 409 when an
-    instance is already connected: the instance is locked until
-    `DELETE /api/v1/connections/forgejo`, and `PUT /api/v1/settings`
-    refuses to change `forgejoUrl` meanwhile. Replaces pasting a Forgejo
-    token. The owner creates a public OAuth client on their own instance
+    `GET /api/v1/connections/forgejo/callback`. With an account already
+    connected, this signs in over that link, with no disconnect first. The
+    existing link stays as it is until the callback has stored the new one,
+    so an attempt that is denied, abandoned or fails changes nothing here.
+    Forgejo is another matter: by default it retires a client's refresh
+    token when it issues that client a new one, so an attempt that fails
+    after the consent was approved can leave the old link working only
+    until its access token expires. Sign in again then.
+    An attempt may name another instance, and the link moves there when it
+    finishes, deleting the Forgejo choices made per repository (armed
+    auto-merges and queued actions included). Saving another `forgejoUrl`
+    does the same. `PUT /api/v1/settings` still refuses to change `forgejoUrl`
+    while an account is connected. Replaces pasting a Forgejo token. The
+    owner creates a public OAuth client on their own instance
     and names its Client ID in `clientId`: no secret, PKCE only, scopes
     asked for explicitly (`SetupForgejo.scopes`). A server that has
     `FORGEJO_OAUTH_CLIENT_ID` and `FORGEJO_OAUTH_CLIENT_SECRET` set uses
     that client when `clientId` is omitted; see
-    `SettingsResponse.forgejoOAuthConfigured`.
+    `SettingsResponse.forgejoOAuthConfigured`. When the connected link was
+    made with a `clientId` and `instanceUrl` is that link's instance,
+    omitting `clientId` reuses the stored one. It is never reused for
+    another instance. `returnTo` says which page the callback sends the
+    browser back to (`SignInReturnTo`).
 
     Args:
         body (StartForgejoConnectionRequest):

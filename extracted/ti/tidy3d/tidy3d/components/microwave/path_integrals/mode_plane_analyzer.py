@@ -7,20 +7,23 @@ from math import isclose
 from typing import TYPE_CHECKING
 
 import shapely
+from flexcompute.em.numerical.raw import microwave as microwave_numerics
 from pydantic import Field
 from shapely.geometry import LineString, Polygon
 
 from tidy3d.components.base import cached_property
 from tidy3d.components.geometry.base import Box, Geometry
 from tidy3d.components.geometry.utils import (
+    flatten_shapely_geometries,
+    merging_geometries_on_plane,
+)
+from tidy3d.components.grid.corner_finder import N_SHAPELY_QUAD_SEGS, SHAPELY_CLEANUP
+from tidy3d.components.grid.snapping import (
     SnapBehavior,
     SnapLocation,
     SnappingSpec,
-    flatten_shapely_geometries,
-    merging_geometries_on_plane,
     snap_box_to_grid,
 )
-from tidy3d.components.grid.corner_finder import N_SHAPELY_QUAD_SEGS, SHAPELY_CLEANUP
 from tidy3d.components.medium import LossyMetalMedium
 from tidy3d.components.validators import assert_plane
 from tidy3d.constants import fp_eps
@@ -44,7 +47,7 @@ class ModePlaneAnalyzer(Box):
     _plane_validator = assert_plane()
 
     field_data_colocated: bool = Field(
-        False,
+        default=False,
         title="Field Data Colocated",
         description="Whether field data is colocated with grid points. When 'True', bounding boxes "
         "are placed with additional margin to avoid interpolated field values near conductor surfaces.",
@@ -57,7 +60,7 @@ class ModePlaneAnalyzer(Box):
         location = [SnapLocation.Center] * 3
         behavior[self._normal_axis] = SnapBehavior.Off
         # To avoid interpolated H field near metal surface
-        margin = (2, 2, 2) if self.field_data_colocated else (0, 0, 0)
+        margin = microwave_numerics.snap_margin_for_field_colocation(self.field_data_colocated)
         return SnappingSpec(location=location, behavior=behavior, margin=margin)
 
     def _get_mode_symmetry(
@@ -279,7 +282,7 @@ class ModePlaneAnalyzer(Box):
         bounding_boxes = []
         for shape in filtered_conductor_shapely:
             box = bounding_box_from_shapely(shape)
-            boxes = self._apply_symmetries(symmetry, sim_box.center, box)
+            boxes = self._apply_symmetries(mode_symmetry_3d, sim_box.center, box)
             for box in boxes:
                 box_snapped = snap_box_to_grid(grid, box, snap_spec)
                 bounding_boxes.append(box_snapped)

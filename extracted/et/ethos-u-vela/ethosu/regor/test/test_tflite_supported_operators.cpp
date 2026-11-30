@@ -542,12 +542,22 @@ TEST_CASE("Supported operators EthosU55")
 
     SECTION("ConstraintReverse")
     {
-        auto op = CreateOperation(OpType::ReverseV2, Shape(1, 8, 8, 1), DataType::Int8, Shape(1, 8, 8, 1), DataType::Int8);
-        // create params
-        auto params = CreateTensor("axis", Shape(1, 1, 1, 1), DataType::Int32, 1);
-        op->ConnectInput(TensorUsage::Params, params);
-        REQUIRE(supportedOps->Check(op.get()) == false);
-        op->Disconnect();
+        const static std::pair<std::vector<int32_t>, bool> testCases[5] = {
+            {{1}, true},     // H
+            {{2}, true},     // W
+            {{0}, false},    // N
+            {{3}, false},    // C
+            {{1, 2}, true},  // H and W
+        };
+
+        for ( const auto &[axes, expected] : testCases )
+        {
+            auto op = CreateOperation(OpType::ReverseV2, Shape(1, 8, 8, 1), DataType::Int8, Shape(1, 8, 8, 1), DataType::Int8);
+            auto params = CreateTensor("axis", Shape(int(axes.size())), DataType::Int32, std::vector<int32_t>(axes));
+            op->ConnectInput(TensorUsage::Params, params);
+            REQUIRE(supportedOps->Check(op.get()) == expected);
+            op->Disconnect();
+        }
     }
 
     SECTION("Constraint32BitOps")

@@ -24,6 +24,7 @@ from .filter_criteria_collection import FilterCriteriaCollection
 from .ai_component_collection import AiComponentCollection
 from .form_field_collection import FormFieldCollection
 from .media_asset_collection import MediaAssetCollection
+from .button_action_collection import ButtonActionCollection
 
 __all__ = [
     'ProductCollection',
@@ -44,5 +45,6 @@ __all__ = [
     'AiComponentCollection',
     'FormFieldCollection',
     'MediaAssetCollection',
+    'ButtonActionCollection',
 ]
 

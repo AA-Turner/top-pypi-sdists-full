@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import itertools
 import operator
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import tomlkit
+from dep_logic.tags import Implementation, PlatformError
 
 from pdm._types import NotSet, NotSetType, RepositoryConfig
 from pdm.compat import CompatibleSequence, tomllib
@@ -262,7 +264,7 @@ class Project:
     @cached_property
     def project_config(self) -> Config:
         """Read-and-writable configuration dict for project settings"""
-        config = Config(self.root / "pdm.toml")
+        config = Config(self.root / "pdm.toml", is_project=True)
         # TODO: for backward compatibility, remove this in the future
         if self.root.joinpath(".pdm.toml").exists():
             legacy_config = Config(self.root / ".pdm.toml").self_data
@@ -942,7 +944,8 @@ class Project:
         from pdm.models.caches import CandidateInfoCache, EmptyCandidateInfoCache
 
         python_hash = hashlib.sha1(str(self.environment.python_requires).encode()).hexdigest()
-        file_name = f"package_meta_{python_hash}.json"
+        # v2 retains dependency extra markers on cached requirements.
+        file_name = f"package_meta_v2_{python_hash}.json"
         return (
             CandidateInfoCache(self.cache("metadata") / file_name)
             if self.core.state.enable_cache
@@ -962,7 +965,7 @@ class Project:
         respect_version_file: bool = True,
     ) -> Iterable[PythonInfo]:
         """Iterate over all interpreters that matches the given specifier.
-        And optionally install the interpreter if not found.
+        And optionally install the interpreter if not found and `python.auto_install` is enabled.
         """
         from packaging.version import InvalidVersion
 
@@ -986,7 +989,7 @@ class Project:
             if filter_func is None or filter_func(interpreter):
                 found = True
                 yield interpreter
-        if found or self.is_global:
+        if found or self.is_global or not self.config["python.auto_install"]:
             return
 
         if not python_spec:  # handle both empty string and None
@@ -1148,7 +1151,34 @@ class Project:
 
     @property
     def lock_targets(self) -> list[EnvSpec]:
-        return [self.environment.allow_all_spec]
+        """Return the target environments for locking."""
+        targets_config = self.pyproject.settings.get("lock", {}).get("targets")
+        if not targets_config:
+            return [self.environment.allow_all_spec]
+
+        targets: list[EnvSpec] = []
+        seen: set[EnvSpec] = set()
+        for i, target in enumerate(targets_config):
+            try:
+                replace_dict: dict[str, Any] = {}
+                if requires_python := target.get("requires-python"):
+                    replace_dict["requires_python"] = PySpecSet(requires_python)
+                if platform := target.get("platform"):
+                    replace_dict["platform"] = platform
+                if implementation := target.get("implementation"):
+                    replace_dict["implementation"] = implementation
+                env_spec = self.environment.allow_all_spec.replace(**replace_dict)
+                if target.get("gil-disabled") and env_spec.implementation is not None:
+                    env_spec = dataclasses.replace(
+                        env_spec,
+                        implementation=Implementation.parse(env_spec.implementation.name, gil_disabled=True),
+                    )
+            except (PlatformError, ValueError) as e:
+                raise PdmUsageError(f"Invalid lock target at index {i} in pyproject.toml: {e}") from e
+            if env_spec not in seen:
+                seen.add(env_spec)
+                targets.append(env_spec)
+        return targets
 
     def get_resolver(self, allow_uv: bool = True) -> type[Resolver]:
         """Get the resolver class to use for the project."""

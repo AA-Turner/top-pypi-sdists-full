@@ -2,9 +2,9 @@
 """
 Asynchronous desktop notification API
 """
+
 from __future__ import annotations
 
-import asyncio
 import logging
 import platform
 import warnings
@@ -43,9 +43,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-
-
-default_event_loop_policy = asyncio.DefaultEventLoopPolicy()
 
 
 def get_backend_class() -> Type[DesktopNotifierBackend]:
@@ -299,6 +296,9 @@ class DesktopNotifier:
 
         If the notification itself already specifies an on_clicked handler, it will be
         used instead of the class-level handler.
+
+        ..note:: On Linux, notifications servers might signal events of other
+          applications as well and will lead to executing this callback.
         """
         return self._backend.on_clicked
 
@@ -315,6 +315,9 @@ class DesktopNotifier:
 
         If the notification itself already specifies an on_dismissed handler, it will be
         used instead of the class-level handler.
+
+        ..note:: On Linux, notifications servers might signal events of other
+          applications as well and will lead to executing this callback.
         """
         return self._backend.on_dismissed
 
@@ -332,6 +335,9 @@ class DesktopNotifier:
 
         If the notification button itself already specifies an on_pressed handler, it
         will be used instead of the class-level handler.
+
+        ..note:: On Linux, notifications servers might signal events of other
+          applications as well and will lead to executing this callback.
         """
         return self._backend.on_button_pressed
 
@@ -348,6 +354,9 @@ class DesktopNotifier:
 
         If the notification's reply field itself already specifies an on_replied
         handler, it will be used instead of the class-level handler.
+
+        ..note:: On Linux, notifications servers might signal events of other
+          applications as well and will lead to executing this callback.
         """
         return self._backend.on_replied
 

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ....foundation.durable.durable import AppendLockBusy
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...secret_gate import check_upload
 from .. import sink as _sink
@@ -188,7 +189,8 @@ class QueuedSink:
         direct_ok: bool = False,
     ) -> bool:
         """Journal one op; returns whether it landed and never raises for a failure of ours (a full or
-        read-only disk, `flock` ENOSYS): the gap is recorded and counted on `dropped_writes`.
+        read-only disk, `flock` ENOSYS, an append lock busy too long): counted on `dropped_writes`, and recorded
+        as a capture gap unless the append lock was busy.
         KeyboardInterrupt/SystemExit propagate. ``direct_ok``: try a direct send before dropping for
         want of space (plan 1.5). ``prepared``: the body was normalized and checked already."""
         client = self._client
@@ -221,7 +223,9 @@ class QueuedSink:
             try:
                 # Once per drop: a refusal at the cap was already recorded by the journal
                 # (review of #2014: each drop rewrote the producer file twice).
-                if not getattr(enqueue_error, "gap_recorded", False):
+                # A busy append lock is not sent around (a holder may be publishing this run's
+                # write) nor recorded as a gap: recording takes the same busy lock.
+                if not getattr(enqueue_error, "gap_recorded", False) and not isinstance(enqueue_error, AppendLockBusy):
                     client.journal.note_capture_gap(str(enqueue_error))
             except Exception:  # noqa: BLE001 -- the journal is the thing that broke
                 pass
@@ -294,7 +298,7 @@ class QueuedSink:
     ) -> bool:
         """Below the outbox's free-space floor, send ``body`` now rather than drop it (plan 1.5); True when
         it landed. Only while the run has nothing queued (the first write of a series and step wins),
-        bounded in time, never for an offline queue. ``out_of_space``: the append itself hit ENOSPC."""
+        bounded in time, never for an offline or paused queue. ``out_of_space``: the append itself hit ENOSPC."""
         client = self._client
         if getattr(client, "_drains_by_hand", False) or is_queue_only():
             return False
@@ -305,6 +309,12 @@ class QueuedSink:
                     return False
             except Exception:  # noqa: BLE001 -- the journal decides on its own below
                 return False
+        try:
+            if journal.paused:
+                # `probe outbox pause` holds delivery: a send around the queue would not.
+                return False
+        except Exception:  # noqa: BLE001 -- cannot tell: queue it
+            return False
         from ..journal.run_ops import RunOps
 
         run_ref = routes.run_ref_of(path)

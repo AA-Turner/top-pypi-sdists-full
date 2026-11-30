@@ -1,9 +1,11 @@
-"""A fake OpenAI Responses API endpoint, so an agent whose CLI speaks it (Codex) runs with no model key: ``POST
-.../responses`` is answered by a responder as server-sent events, a message or a function call then the response's
-completion with ``USAGE``, and every request is recorded."""
+"""A fake OpenAI Responses API endpoint, so an agent whose CLI speaks it (Codex, Grok Build, Muse Code) runs with no model
+key: ``POST .../responses`` is answered by a responder as server-sent events, a message or a function call then the
+response's completion with ``USAGE``, a ``GET`` of one of its ``pages`` with that page's JSON, and every request is
+recorded."""
 
 import json
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -56,6 +58,7 @@ def tool_output(body: dict) -> str | None:
 class FakeResponses:
     host: str = "127.0.0.1"
     respond: Responder = field(default_factory=lambda: answer("ok"))
+    pages: dict[str, dict] = field(default_factory=dict)
     seen: list[Seen] = field(default_factory=list)
     _server: ThreadingHTTPServer | None = None
 
@@ -77,7 +80,11 @@ class FakeResponses:
                 pass
 
             def do_GET(self) -> None:
-                self._send(404, {"error": {"message": f"no route {self.path}"}})
+                page = fake.pages.get(self.path.split("?")[0])
+                if page is None:
+                    self._send(404, {"error": {"message": f"no route {self.path}"}})
+                else:
+                    self._send(200, page)
 
             def do_POST(self) -> None:
                 length = int(self.headers.get("content-length") or 0)
@@ -117,13 +124,37 @@ class FakeResponses:
 
 
 def _events(reply: Text | ToolCall) -> list[dict]:
+    """The stream the Responses API sends for one reply, every event numbered and the response whole at its start and
+    completion: a CLI that reads the stream strictly, as Grok Build does, refuses one without those."""
     response_id = f"resp_{uuid.uuid4().hex[:12]}"
+    response = {"id": response_id, "object": "response", "created_at": int(time.time()), "model": "fake",
+                "status": "in_progress", "output": [], "usage": None, "error": None, "incomplete_details": None}
     if isinstance(reply, Text):
-        item = {"type": "message", "role": "assistant", "id": f"msg_{uuid.uuid4().hex[:12]}",
-                "content": [{"type": "output_text", "text": reply.text}]}
+        item_id = f"msg_{uuid.uuid4().hex[:12]}"
+        part = {"type": "output_text", "text": reply.text, "annotations": [], "logprobs": []}
+        item = {"type": "message", "role": "assistant", "id": item_id, "status": "completed", "content": [part]}
+        where = {"item_id": item_id, "output_index": 0, "content_index": 0}
+        middle = [{"type": "response.output_item.added", "output_index": 0,
+                   "item": {**item, "status": "in_progress", "content": []}},
+                  {"type": "response.content_part.added", **where, "part": {**part, "text": ""}},
+                  {"type": "response.output_text.delta", **where, "delta": reply.text},
+                  {"type": "response.output_text.done", **where, "text": reply.text, "logprobs": []},
+                  {"type": "response.content_part.done", **where, "part": part}]
     else:
-        item = {"type": "function_call", "id": f"fc_{uuid.uuid4().hex[:12]}", "call_id": f"call_{uuid.uuid4().hex[:12]}",
-                "name": reply.name, "arguments": json.dumps(reply.arguments)}
-    return [{"type": "response.created", "response": {"id": response_id}},
-            {"type": "response.output_item.done", "output_index": 0, "item": item},
-            {"type": "response.completed", "response": {"id": response_id, "usage": USAGE}}]
+        item_id = f"fc_{uuid.uuid4().hex[:12]}"
+        arguments = json.dumps(reply.arguments)
+        item = {"type": "function_call", "id": item_id, "call_id": f"call_{uuid.uuid4().hex[:12]}", "name": reply.name,
+                "arguments": arguments, "status": "completed"}
+        middle = [{"type": "response.output_item.added", "output_index": 0,
+                   "item": {**item, "arguments": "", "status": "in_progress"}},
+                  {"type": "response.function_call_arguments.delta", "item_id": item_id, "output_index": 0,
+                   "delta": arguments},
+                  {"type": "response.function_call_arguments.done", "item_id": item_id, "output_index": 0,
+                   "arguments": arguments}]
+    events = [{"type": "response.created", "response": response},
+              {"type": "response.in_progress", "response": response},
+              *middle,
+              {"type": "response.output_item.done", "output_index": 0, "item": item},
+              {"type": "response.completed", "response": {**response, "status": "completed", "output": [item],
+                                                          "usage": USAGE}}]
+    return [{**event, "sequence_number": number} for number, event in enumerate(events)]

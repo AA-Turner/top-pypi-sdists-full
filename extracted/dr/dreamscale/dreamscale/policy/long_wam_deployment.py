@@ -20,11 +20,7 @@ from dreamscale_core.long_wam_deploy import HISTORY_OFFSETS, IMAGE_SIZE
 from dreamscale_transport.images import WireImage
 
 from dreamscale.deploy_bases.long_wam import UNITS
-from dreamscale.policy.preset_deployment import (
-    PresetCamera,
-    PresetSessionDeployment,
-    preset_runtime_contract,
-)
+from dreamscale.deploy_bases.preset import PresetSessionDeployment, preset_runtime_contract
 
 # Each camera stretched to 224x224 (upstream's processor resizes without cropping).
 WIRE_IMAGE = WireImage(IMAGE_SIZE, IMAGE_SIZE, mode="stretch", resample="bilinear", quality=90)
@@ -44,22 +40,7 @@ class LongWamSessionDeployment(PresetSessionDeployment):
         (1-32), rate (MIN_HZ-MAX_HZ: 10-30 Hz), units and grippers, RTC off."""
         if not isinstance(data, dict) or data.get("preset") != C.CUSTOM:
             return super().from_json(data)
-        if data.get("base_model") != cls.units.name:
-            raise ValueError(f"the server returned no {cls.units.label} deployment contract")
-        try:
-            result = cls(
-                **{key: data[key] for key in (
-                    "id", "preset", "state_dim", "action_dim", "action_horizon",
-                    "executed_actions", "action_hz", "action_space", "rtc_method",
-                )},
-                cameras=tuple(PresetCamera.from_json(camera) for camera in data["cameras"]),
-                joint_unit=data.get("joint_unit"),
-                gripper_unit=data.get("gripper_unit"),
-                gripper_indices=tuple(data.get("gripper_indices") or ()),
-                rtc_max_delay=data.get("rtc_max_delay"),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError(f"incomplete {cls.units.label} deployment contract") from error
+        result = cls.unchecked(data)
         views = [camera.feature for camera in result.cameras]
         hz = result.action_hz
         if (
@@ -71,11 +52,11 @@ class LongWamSessionDeployment(PresetSessionDeployment):
             or not _whole(result.executed_actions, 1, C.ACTION_HORIZON)
             or isinstance(hz, bool) or not isinstance(hz, int | float) or not math.isfinite(hz)
             or not C.MIN_HZ <= hz <= C.MAX_HZ
-            or result.action_space not in C.HOLD
+            or not isinstance(result.action_space, str) or result.action_space not in C.HOLD
             or (result.joints and result.joint_unit != C.JOINT_UNIT)
             or result.gripper_unit not in (None, C.GRIPPER_UNIT)
-            or len(set(result.gripper_indices)) != len(result.gripper_indices)
             or not all(_whole(i, 0, result.action_dim - 1) for i in result.gripper_indices)
+            or len(set(result.gripper_indices)) != len(result.gripper_indices)
             or result.rtc_method != "off" or result.rtc_max_delay is not None
         ):
             raise ValueError(f"the server's {cls.units.label} deployment isn't a custom robot "

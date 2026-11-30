@@ -277,6 +277,99 @@ TEST_CASE("Test activation fusing")
     }
 }
 
+TEST_CASE("Ethos-U85 fuses LUT but not clipping onto a truncating operation")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    for ( auto activationType : {OpType::Relu, OpType::LUT} )
+    {
+        for ( bool truncates : {false, true} )
+        {
+            auto ifm = CreateTensor("IFM", Shape(10, 10, 10), DataType::Int8);
+            auto intermediate = CreateTensor("INTERMEDIATE", Shape(10, 10, 10), DataType::Int8);
+            auto ofm = CreateTensor("OFM", Shape(10, 10, 10), DataType::Int8);
+            auto abs = CreateOperation(OpType::Abs, TensorUsage::IFM, ifm, TensorUsage::OFM, intermediate);
+            if ( truncates ) abs->Output(TensorUsage::OFM)->quantization.SetTruncation();
+            std::shared_ptr<Operation> activation;
+            if ( activationType == OpType::LUT )
+            {
+                auto table = CreateTensor("TABLE", Shape(256), DataType::Int8, 0);
+                activation = CreateOperation(OpType::LUT, TensorUsage::IFM, intermediate, TensorUsage::LUT, table, TensorUsage::OFM, ofm);
+            }
+            else
+            {
+                activation = CreateOperation(activationType, TensorUsage::IFM, intermediate, TensorUsage::OFM, ofm);
+            }
+            std::vector<std::shared_ptr<Operation>> ops = {abs, activation};
+            auto graph = CreateGraph(ops);
+
+            const std::unordered_map<UniqueId, UniqueId> emptyTensorEquivalenceIdMap;
+            SchedulerPacking packing(arch.get(), false, emptyTensorEquivalenceIdMap);
+            auto schedOps = packing.Process(graph.get());
+
+            bool fuses = activationType == OpType::LUT || !truncates;
+            REQUIRE(schedOps.size() == (fuses ? 1 : 2));
+            REQUIRE(schedOps[0]->SubOps().size() == (fuses ? 1 : 0));
+            if ( fuses ) REQUIRE(schedOps[0]->SubOps()[0]->Type() == activationType);
+            REQUIRE(schedOps[0]->OFM()->quantization.IsTruncation() == truncates);
+        }
+    }
+}
+
+TEST_CASE("Validate clipping is blocked after truncation and transpose or reverse fusion on Ethos-U85")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    for ( auto reorderType : {OpType::Transpose, OpType::Reverse} )
+    {
+        for ( auto activationType : {OpType::Relu, OpType::LUT} )
+        {
+            for ( bool truncates : {false, true} )
+            {
+                CAPTURE(reorderType, activationType, truncates);
+                const Shape reorderedShape = reorderType == OpType::Transpose ? Shape(1, 4, 8, 4) : Shape(1, 4, 4, 8);
+                auto ifm = CreateTensor("IFM", Shape(1, 4, 4, 8), DataType::Int8);
+                auto intermediate = CreateTensor("INTERMEDIATE", Shape(1, 4, 4, 8), DataType::Int8);
+                auto reordered = CreateTensor("REORDERED", reorderedShape, DataType::Int8);
+                auto ofm = CreateTensor("OFM", reorderedShape, DataType::Int8);
+                auto primary = CreateOperation(OpType::MaxPool, TensorUsage::IFM, ifm, TensorUsage::OFM, intermediate);
+                if ( truncates ) primary->Output(TensorUsage::OFM)->quantization.SetTruncation();
+                auto reorder = CreateOperation(reorderType, TensorUsage::IFM, intermediate, TensorUsage::OFM, reordered);
+                if ( reorderType == OpType::Transpose )
+                {
+                    reorder->Attribute<transpose_attr_t>()->perm = Shape(0, 1, 3, 2);
+                }
+                else
+                {
+                    reorder->Output(TensorUsage::OFM)->reverse = ReverseType::W;
+                }
+                std::shared_ptr<Operation> activation;
+                if ( activationType == OpType::LUT )
+                {
+                    auto table = CreateTensor("TABLE", Shape(256), DataType::Int8, 0);
+                    activation = CreateOperation(OpType::LUT, TensorUsage::IFM, reordered, TensorUsage::LUT, table, TensorUsage::OFM, ofm);
+                }
+                else
+                {
+                    activation = CreateOperation(activationType, TensorUsage::IFM, reordered, TensorUsage::OFM, ofm);
+                }
+
+                std::vector<std::shared_ptr<Operation>> ops = {primary, reorder, activation};
+                auto graph = CreateGraph(ops);
+                const std::unordered_map<UniqueId, UniqueId> emptyTensorEquivalenceIdMap;
+                SchedulerPacking packing(arch.get(), false, emptyTensorEquivalenceIdMap);
+                auto schedOps = packing.Process(graph.get());
+
+                bool fuses = activationType == OpType::LUT || !truncates;
+                CAPTURE(schedOps[0]->SubOps().size());
+                REQUIRE(schedOps.size() == (fuses ? 1 : 2));
+                REQUIRE(schedOps[0]->SubOps().size() == (fuses ? 2 : 1));
+                REQUIRE(schedOps[0]->SubOps()[0]->Type() == reorderType);
+                if ( fuses ) REQUIRE(schedOps[0]->SubOps()[1]->Type() == activationType);
+                REQUIRE(schedOps[0]->OFM()->quantization.IsTruncation() == truncates);
+            }
+        }
+    }
+}
+
 TEST_CASE("Pack operation with resource data type")
 {
     // Create arch

@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from ... import errors
+from ..ops.ignored_points import warn_ignored_points
 from ..sink import HeldClient, SinkKind
 from .policy import SendPolicy
 
@@ -67,9 +68,11 @@ class Sender:
             if not resp.content:
                 return None
             try:
-                return resp.json()
+                answer = resp.json()
             except ValueError:
                 return None
+            warn_ignored_points(method, path, answer)
+            return answer
         except errors.RosError as exc:
             if policy.should_raise(exc):
                 raise

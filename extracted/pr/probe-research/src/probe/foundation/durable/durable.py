@@ -6,6 +6,7 @@ Stdlib-only: importing it must never pull in ``httpx``. Why: DESIGN.md (durable.
 from __future__ import annotations
 
 import ctypes
+import errno
 import json
 import os
 import random
@@ -238,20 +239,54 @@ def through_symlink(path: str | Path) -> Path:
 
 
 @contextmanager
-def file_lock(path: str | Path) -> Iterator[None]:
+def file_lock(path: str | Path, *, timeout: float | None = None) -> Iterator[None]:
     """Serialize a narrow cross-process critical section via an advisory ``flock``.
 
     A sidecar file; a missing parent is created at the umask, NOT 0o700 (make a private
     one first). NEVER hold it across network I/O: a hung holder blocks every writer.
+
+    ``timeout``: raise `AppendLockBusy` after that many seconds instead of waiting forever. It
+    polls a non-blocking lock: on NFS the kernel retries a blocked ``flock`` with a backoff of up
+    to 30 s, so a lock freed in milliseconds cost a waiter that long. It bounds contention only:
+    the ``open`` before it still blocks on a hard-mounted NFS server that stopped answering.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+", encoding="utf-8") as handle:
-        oscompat.flock(handle.fileno(), oscompat.LOCK_EX)
+        if timeout is None:
+            oscompat.flock(handle.fileno(), oscompat.LOCK_EX)
+        else:
+            _poll_lock(handle.fileno(), path, timeout)
         try:
             yield
         finally:
             oscompat.flock(handle.fileno(), oscompat.LOCK_UN)
+
+
+class AppendLockBusy(TimeoutError):
+    """A bounded `file_lock` gave up: another holder kept it past ``timeout`` seconds. Its own
+    class because Python maps every ETIMEDOUT (a soft NFS mount's write, say) to TimeoutError."""
+
+    def __init__(self, path: Path, timeout: float, message: str | None = None):
+        super().__init__(errno.ETIMEDOUT, message or f"{path} stayed locked for {timeout:g} s")
+        self.path = path
+        self.timeout = timeout
+
+
+def _poll_lock(fd: int, path: Path, timeout: float) -> None:
+    """Take an exclusive ``flock`` on ``fd`` within ``timeout`` seconds, or raise `AppendLockBusy`."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    pause = 0.001
+    while True:
+        try:
+            oscompat.flock(fd, oscompat.LOCK_EX | oscompat.LOCK_NB)
+            return
+        except BlockingIOError:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise AppendLockBusy(path, timeout) from None
+            time.sleep(min(pause, left))
+            pause = min(pause * 2, 0.05)
 
 
 def read_json(path: str | Path, *, error: type[Exception] = ValueError) -> dict[str, Any]:
@@ -323,6 +358,7 @@ def snapshot_file(src: str | Path, dst: str | Path, *, mode: int = 0o600) -> Non
 
 
 __all__ = [
+    "AppendLockBusy",
     "RETRY_AFTER_SPREAD",
     "RETRY_BACKOFF",
     "backoff_delays",

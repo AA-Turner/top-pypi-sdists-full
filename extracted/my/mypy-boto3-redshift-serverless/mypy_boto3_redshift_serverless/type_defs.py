@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Union
 
 from .literals import (
+    IdentityFederationModeType,
     LakehouseIdcRegistrationType,
     LakehouseRegistrationType,
     LogDestinationTypeType,
@@ -119,6 +120,10 @@ __all__ = (
     "GetUsageLimitResponseTypeDef",
     "GetWorkgroupRequestTypeDef",
     "GetWorkgroupResponseTypeDef",
+    "IdentityConfigurationOutputTypeDef",
+    "IdentityConfigurationTypeDef",
+    "IdentityConfigurationUnionTypeDef",
+    "IdentityFederationSettingTypeDef",
     "ListCustomDomainAssociationsRequestPaginateTypeDef",
     "ListCustomDomainAssociationsRequestTypeDef",
     "ListCustomDomainAssociationsResponseTypeDef",
@@ -192,6 +197,8 @@ __all__ = (
     "ServerlessTrackTypeDef",
     "SnapshotCopyConfigurationTypeDef",
     "SnapshotTypeDef",
+    "SystemRolesFederationSettingOutputTypeDef",
+    "SystemRolesFederationSettingTypeDef",
     "TableRestoreStatusTypeDef",
     "TagResourceRequestTypeDef",
     "TagTypeDef",
@@ -252,42 +259,42 @@ class ResponseMetadataTypeDef(TypedDict):
 
 
 class SnapshotTypeDef(TypedDict):
-    accountsWithProvisionedRestoreAccess: NotRequired[list[str]]
-    accountsWithRestoreAccess: NotRequired[list[str]]
-    actualIncrementalBackupSizeInMegaBytes: NotRequired[float]
-    adminPasswordSecretArn: NotRequired[str]
-    adminPasswordSecretKmsKeyId: NotRequired[str]
+    namespaceName: NotRequired[str]
+    namespaceArn: NotRequired[str]
+    snapshotName: NotRequired[str]
+    snapshotCreateTime: NotRequired[datetime]
     adminUsername: NotRequired[str]
+    status: NotRequired[SnapshotStatusType]
+    kmsKeyId: NotRequired[str]
+    ownerAccount: NotRequired[str]
+    totalBackupSizeInMegaBytes: NotRequired[float]
+    actualIncrementalBackupSizeInMegaBytes: NotRequired[float]
     backupProgressInMegaBytes: NotRequired[float]
     currentBackupRateInMegaBytesPerSecond: NotRequired[float]
-    elapsedTimeInSeconds: NotRequired[int]
     estimatedSecondsToCompletion: NotRequired[int]
-    kmsKeyId: NotRequired[str]
-    namespaceArn: NotRequired[str]
-    namespaceName: NotRequired[str]
-    ownerAccount: NotRequired[str]
-    snapshotArn: NotRequired[str]
-    snapshotCreateTime: NotRequired[datetime]
-    snapshotName: NotRequired[str]
-    snapshotRemainingDays: NotRequired[int]
+    elapsedTimeInSeconds: NotRequired[int]
     snapshotRetentionPeriod: NotRequired[int]
+    snapshotRemainingDays: NotRequired[int]
     snapshotRetentionStartTime: NotRequired[datetime]
-    status: NotRequired[SnapshotStatusType]
-    totalBackupSizeInMegaBytes: NotRequired[float]
+    snapshotArn: NotRequired[str]
+    accountsWithRestoreAccess: NotRequired[list[str]]
+    accountsWithProvisionedRestoreAccess: NotRequired[list[str]]
+    adminPasswordSecretArn: NotRequired[str]
+    adminPasswordSecretKmsKeyId: NotRequired[str]
 
 
 class CreateCustomDomainAssociationRequestTypeDef(TypedDict):
-    customDomainCertificateArn: str
-    customDomainName: str
     workgroupName: str
+    customDomainName: str
+    customDomainCertificateArn: str
 
 
 class CreateEndpointAccessRequestTypeDef(TypedDict):
     endpointName: str
     subnetIds: Sequence[str]
     workgroupName: str
-    ownerAccount: NotRequired[str]
     vpcSecurityGroupIds: NotRequired[Sequence[str]]
+    ownerAccount: NotRequired[str]
 
 
 class CreateReservationRequestTypeDef(TypedDict):
@@ -300,47 +307,47 @@ TimestampTypeDef = Union[datetime, str]
 
 
 class CreateSnapshotCopyConfigurationRequestTypeDef(TypedDict):
-    destinationRegion: str
     namespaceName: str
-    destinationKmsKeyId: NotRequired[str]
+    destinationRegion: str
     snapshotRetentionPeriod: NotRequired[int]
+    destinationKmsKeyId: NotRequired[str]
 
 
 class SnapshotCopyConfigurationTypeDef(TypedDict):
-    destinationKmsKeyId: NotRequired[str]
-    destinationRegion: NotRequired[str]
-    namespaceName: NotRequired[str]
-    snapshotCopyConfigurationArn: NotRequired[str]
     snapshotCopyConfigurationId: NotRequired[str]
+    snapshotCopyConfigurationArn: NotRequired[str]
+    namespaceName: NotRequired[str]
+    destinationRegion: NotRequired[str]
     snapshotRetentionPeriod: NotRequired[int]
+    destinationKmsKeyId: NotRequired[str]
 
 
 class CreateUsageLimitRequestTypeDef(TypedDict):
-    amount: int
     resourceArn: str
     usageType: UsageLimitUsageTypeType
-    breachAction: NotRequired[UsageLimitBreachActionType]
+    amount: int
     period: NotRequired[UsageLimitPeriodType]
+    breachAction: NotRequired[UsageLimitBreachActionType]
 
 
 class UsageLimitTypeDef(TypedDict):
-    amount: NotRequired[int]
-    breachAction: NotRequired[UsageLimitBreachActionType]
-    period: NotRequired[UsageLimitPeriodType]
-    resourceArn: NotRequired[str]
-    usageLimitArn: NotRequired[str]
     usageLimitId: NotRequired[str]
+    usageLimitArn: NotRequired[str]
+    resourceArn: NotRequired[str]
     usageType: NotRequired[UsageLimitUsageTypeType]
+    amount: NotRequired[int]
+    period: NotRequired[UsageLimitPeriodType]
+    breachAction: NotRequired[UsageLimitBreachActionType]
 
 
 class PerformanceTargetTypeDef(TypedDict):
-    level: NotRequired[int]
     status: NotRequired[PerformanceTargetStatusType]
+    level: NotRequired[int]
 
 
 class DeleteCustomDomainAssociationRequestTypeDef(TypedDict):
-    customDomainName: str
     workgroupName: str
+    customDomainName: str
 
 
 class DeleteEndpointAccessRequestTypeDef(TypedDict):
@@ -378,15 +385,15 @@ class DeleteWorkgroupRequestTypeDef(TypedDict):
 
 
 class VpcSecurityGroupMembershipTypeDef(TypedDict):
-    status: NotRequired[str]
     vpcSecurityGroupId: NotRequired[str]
+    status: NotRequired[str]
 
 
 class GetCredentialsRequestTypeDef(TypedDict):
-    customDomainName: NotRequired[str]
     dbName: NotRequired[str]
     durationSeconds: NotRequired[int]
     workgroupName: NotRequired[str]
+    customDomainName: NotRequired[str]
 
 
 class GetCustomDomainAssociationRequestTypeDef(TypedDict):
@@ -411,12 +418,12 @@ class GetRecoveryPointRequestTypeDef(TypedDict):
 
 
 class RecoveryPointTypeDef(TypedDict):
-    namespaceArn: NotRequired[str]
-    namespaceName: NotRequired[str]
-    recoveryPointCreateTime: NotRequired[datetime]
     recoveryPointId: NotRequired[str]
+    recoveryPointCreateTime: NotRequired[datetime]
     totalSizeInMegaBytes: NotRequired[float]
+    namespaceName: NotRequired[str]
     workgroupName: NotRequired[str]
+    namespaceArn: NotRequired[str]
 
 
 class GetReservationOfferingRequestTypeDef(TypedDict):
@@ -424,12 +431,12 @@ class GetReservationOfferingRequestTypeDef(TypedDict):
 
 
 class ReservationOfferingTypeDef(TypedDict):
-    currencyCode: NotRequired[str]
-    duration: NotRequired[int]
-    hourlyCharge: NotRequired[float]
     offeringId: NotRequired[str]
-    offeringType: NotRequired[OfferingTypeType]
+    duration: NotRequired[int]
     upfrontCharge: NotRequired[float]
+    hourlyCharge: NotRequired[float]
+    currencyCode: NotRequired[str]
+    offeringType: NotRequired[OfferingTypeType]
 
 
 class GetReservationRequestTypeDef(TypedDict):
@@ -441,8 +448,8 @@ class GetResourcePolicyRequestTypeDef(TypedDict):
 
 
 class ResourcePolicyTypeDef(TypedDict):
-    policy: NotRequired[str]
     resourceArn: NotRequired[str]
+    policy: NotRequired[str]
 
 
 class GetScheduledActionRequestTypeDef(TypedDict):
@@ -450,9 +457,9 @@ class GetScheduledActionRequestTypeDef(TypedDict):
 
 
 class GetSnapshotRequestTypeDef(TypedDict):
+    snapshotName: NotRequired[str]
     ownerAccount: NotRequired[str]
     snapshotArn: NotRequired[str]
-    snapshotName: NotRequired[str]
 
 
 class GetTableRestoreStatusRequestTypeDef(TypedDict):
@@ -460,22 +467,22 @@ class GetTableRestoreStatusRequestTypeDef(TypedDict):
 
 
 class TableRestoreStatusTypeDef(TypedDict):
+    tableRestoreRequestId: NotRequired[str]
+    status: NotRequired[str]
     message: NotRequired[str]
-    namespaceName: NotRequired[str]
-    newTableName: NotRequired[str]
-    progressInMegaBytes: NotRequired[int]
-    recoveryPointId: NotRequired[str]
     requestTime: NotRequired[datetime]
+    namespaceName: NotRequired[str]
+    workgroupName: NotRequired[str]
     snapshotName: NotRequired[str]
+    progressInMegaBytes: NotRequired[int]
+    totalDataInMegaBytes: NotRequired[int]
     sourceDatabaseName: NotRequired[str]
     sourceSchemaName: NotRequired[str]
     sourceTableName: NotRequired[str]
-    status: NotRequired[str]
-    tableRestoreRequestId: NotRequired[str]
     targetDatabaseName: NotRequired[str]
     targetSchemaName: NotRequired[str]
-    totalDataInMegaBytes: NotRequired[int]
-    workgroupName: NotRequired[str]
+    newTableName: NotRequired[str]
+    recoveryPointId: NotRequired[str]
 
 
 class GetTrackRequestTypeDef(TypedDict):
@@ -490,6 +497,21 @@ class GetWorkgroupRequestTypeDef(TypedDict):
     workgroupName: str
 
 
+class IdentityFederationSettingTypeDef(TypedDict):
+    mode: NotRequired[IdentityFederationModeType]
+    inherited: NotRequired[bool]
+
+
+class SystemRolesFederationSettingOutputTypeDef(TypedDict):
+    roles: NotRequired[list[str]]
+    inherited: NotRequired[bool]
+
+
+class SystemRolesFederationSettingTypeDef(TypedDict):
+    roles: NotRequired[Sequence[str]]
+    inherited: NotRequired[bool]
+
+
 class PaginatorConfigTypeDef(TypedDict):
     MaxItems: NotRequired[int]
     PageSize: NotRequired[int]
@@ -497,53 +519,53 @@ class PaginatorConfigTypeDef(TypedDict):
 
 
 class ListCustomDomainAssociationsRequestTypeDef(TypedDict):
-    customDomainCertificateArn: NotRequired[str]
-    customDomainName: NotRequired[str]
-    maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
+    customDomainName: NotRequired[str]
+    customDomainCertificateArn: NotRequired[str]
 
 
 class ListEndpointAccessRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
     nextToken: NotRequired[str]
-    ownerAccount: NotRequired[str]
-    vpcId: NotRequired[str]
+    maxResults: NotRequired[int]
     workgroupName: NotRequired[str]
+    vpcId: NotRequired[str]
+    ownerAccount: NotRequired[str]
 
 
 class ListManagedWorkgroupsRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
-    nextToken: NotRequired[str]
     sourceArn: NotRequired[str]
+    nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
 
 
 class ManagedWorkgroupListItemTypeDef(TypedDict):
-    creationDate: NotRequired[datetime]
-    managedWorkgroupId: NotRequired[str]
     managedWorkgroupName: NotRequired[str]
+    managedWorkgroupId: NotRequired[str]
     sourceArn: NotRequired[str]
     status: NotRequired[ManagedWorkgroupStatusType]
+    creationDate: NotRequired[datetime]
 
 
 class ListNamespacesRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
 
 
 class ListReservationOfferingsRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
 
 
 class ListReservationsRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
 
 
 class ListScheduledActionsRequestTypeDef(TypedDict):
+    nextToken: NotRequired[str]
     maxResults: NotRequired[int]
     namespaceName: NotRequired[str]
-    nextToken: NotRequired[str]
 
 
 class ScheduledActionAssociationTypeDef(TypedDict):
@@ -552,15 +574,15 @@ class ScheduledActionAssociationTypeDef(TypedDict):
 
 
 class ListSnapshotCopyConfigurationsRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
     namespaceName: NotRequired[str]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
 
 
 class ListTableRestoreStatusRequestTypeDef(TypedDict):
+    nextToken: NotRequired[str]
     maxResults: NotRequired[int]
     namespaceName: NotRequired[str]
-    nextToken: NotRequired[str]
     workgroupName: NotRequired[str]
 
 
@@ -569,47 +591,47 @@ class ListTagsForResourceRequestTypeDef(TypedDict):
 
 
 class ListTracksRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
 
 
 class ListUsageLimitsRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
-    nextToken: NotRequired[str]
     resourceArn: NotRequired[str]
     usageType: NotRequired[UsageLimitUsageTypeType]
+    nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
 
 
 class ListWorkgroupsRequestTypeDef(TypedDict):
-    maxResults: NotRequired[int]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
     ownerAccount: NotRequired[str]
 
 
 class S3TablePublishStatusTypeDef(TypedDict):
+    s3Tables: NotRequired[list[str]]
+    s3TableNamespace: NotRequired[str]
+    s3TableGranularity: NotRequired[S3TableGranularityType]
     enabledAll: NotRequired[bool]
     lastIngestionTimes: NotRequired[dict[str, str]]
-    s3TableGranularity: NotRequired[S3TableGranularityType]
-    s3TableNamespace: NotRequired[str]
-    s3Tables: NotRequired[list[str]]
 
 
 class NetworkInterfaceTypeDef(TypedDict):
+    networkInterfaceId: NotRequired[str]
+    subnetId: NotRequired[str]
+    privateIpAddress: NotRequired[str]
     availabilityZone: NotRequired[str]
     ipv6Address: NotRequired[str]
-    networkInterfaceId: NotRequired[str]
-    privateIpAddress: NotRequired[str]
-    subnetId: NotRequired[str]
 
 
 class PutResourcePolicyRequestTypeDef(TypedDict):
-    policy: str
     resourceArn: str
+    policy: str
 
 
 class RestoreFromRecoveryPointRequestTypeDef(TypedDict):
-    namespaceName: str
     recoveryPointId: str
+    namespaceName: str
     workgroupName: str
     maintainIntegration: NotRequired[bool]
 
@@ -617,38 +639,38 @@ class RestoreFromRecoveryPointRequestTypeDef(TypedDict):
 class RestoreFromSnapshotRequestTypeDef(TypedDict):
     namespaceName: str
     workgroupName: str
+    snapshotName: NotRequired[str]
+    snapshotArn: NotRequired[str]
+    ownerAccount: NotRequired[str]
+    manageAdminPassword: NotRequired[bool]
     adminPasswordSecretKmsKeyId: NotRequired[str]
     maintainIntegration: NotRequired[bool]
-    manageAdminPassword: NotRequired[bool]
-    ownerAccount: NotRequired[str]
-    snapshotArn: NotRequired[str]
-    snapshotName: NotRequired[str]
 
 
 class RestoreTableFromRecoveryPointRequestTypeDef(TypedDict):
     namespaceName: str
-    newTableName: str
+    workgroupName: str
     recoveryPointId: str
     sourceDatabaseName: str
     sourceTableName: str
-    workgroupName: str
-    activateCaseSensitiveIdentifier: NotRequired[bool]
+    newTableName: str
     sourceSchemaName: NotRequired[str]
     targetDatabaseName: NotRequired[str]
     targetSchemaName: NotRequired[str]
+    activateCaseSensitiveIdentifier: NotRequired[bool]
 
 
 class RestoreTableFromSnapshotRequestTypeDef(TypedDict):
     namespaceName: str
-    newTableName: str
+    workgroupName: str
     snapshotName: str
     sourceDatabaseName: str
     sourceTableName: str
-    workgroupName: str
-    activateCaseSensitiveIdentifier: NotRequired[bool]
+    newTableName: str
     sourceSchemaName: NotRequired[str]
     targetDatabaseName: NotRequired[str]
     targetSchemaName: NotRequired[str]
+    activateCaseSensitiveIdentifier: NotRequired[bool]
 
 
 class ScheduleOutputTypeDef(TypedDict):
@@ -667,9 +689,9 @@ class UntagResourceRequestTypeDef(TypedDict):
 
 
 class UpdateCustomDomainAssociationRequestTypeDef(TypedDict):
-    customDomainCertificateArn: str
-    customDomainName: str
     workgroupName: str
+    customDomainName: str
+    customDomainCertificateArn: str
 
 
 class UpdateEndpointAccessRequestTypeDef(TypedDict):
@@ -679,28 +701,11 @@ class UpdateEndpointAccessRequestTypeDef(TypedDict):
 
 class UpdateLakehouseConfigurationRequestTypeDef(TypedDict):
     namespaceName: str
-    catalogName: NotRequired[str]
-    dryRun: NotRequired[bool]
-    lakehouseIdcApplicationArn: NotRequired[str]
-    lakehouseIdcRegistration: NotRequired[LakehouseIdcRegistrationType]
     lakehouseRegistration: NotRequired[LakehouseRegistrationType]
-
-
-class UpdateNamespaceRequestTypeDef(TypedDict):
-    namespaceName: str
-    adminPasswordSecretKmsKeyId: NotRequired[str]
-    adminUserPassword: NotRequired[str]
-    adminUsername: NotRequired[str]
-    defaultIamRoleArn: NotRequired[str]
-    iamRoles: NotRequired[Sequence[str]]
-    kmsKeyId: NotRequired[str]
-    logDestinationType: NotRequired[LogDestinationTypeType]
-    logExports: NotRequired[Sequence[LogExportType]]
-    manageAdminPassword: NotRequired[bool]
-    s3TableAction: NotRequired[S3TableActionType]
-    s3TableGranularity: NotRequired[S3TableGranularityType]
-    s3TableKmsKeyId: NotRequired[str]
-    s3TableNames: NotRequired[Sequence[str]]
+    catalogName: NotRequired[str]
+    lakehouseIdcRegistration: NotRequired[LakehouseIdcRegistrationType]
+    lakehouseIdcApplicationArn: NotRequired[str]
+    dryRun: NotRequired[bool]
 
 
 class UpdateSnapshotCopyConfigurationRequestTypeDef(TypedDict):
@@ -723,21 +728,6 @@ class ConvertRecoveryPointToSnapshotRequestTypeDef(TypedDict):
     recoveryPointId: str
     snapshotName: str
     retentionPeriod: NotRequired[int]
-    tags: NotRequired[Sequence[TagTypeDef]]
-
-
-class CreateNamespaceRequestTypeDef(TypedDict):
-    namespaceName: str
-    adminPasswordSecretKmsKeyId: NotRequired[str]
-    adminUserPassword: NotRequired[str]
-    adminUsername: NotRequired[str]
-    dbName: NotRequired[str]
-    defaultIamRoleArn: NotRequired[str]
-    iamRoles: NotRequired[Sequence[str]]
-    kmsKeyId: NotRequired[str]
-    logExports: NotRequired[Sequence[LogExportType]]
-    manageAdminPassword: NotRequired[bool]
-    redshiftIdcApplicationArn: NotRequired[str]
     tags: NotRequired[Sequence[TagTypeDef]]
 
 
@@ -768,32 +758,32 @@ class TagResourceRequestTypeDef(TypedDict):
 
 
 class CreateCustomDomainAssociationResponseTypeDef(TypedDict):
-    customDomainCertificateArn: str
-    customDomainCertificateExpiryTime: datetime
     customDomainName: str
     workgroupName: str
+    customDomainCertificateArn: str
+    customDomainCertificateExpiryTime: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
 class GetCredentialsResponseTypeDef(TypedDict):
-    dbPassword: str
     dbUser: str
+    dbPassword: str
     expiration: datetime
     nextRefreshTime: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
 class GetCustomDomainAssociationResponseTypeDef(TypedDict):
-    customDomainCertificateArn: str
-    customDomainCertificateExpiryTime: datetime
     customDomainName: str
     workgroupName: str
+    customDomainCertificateArn: str
+    customDomainCertificateExpiryTime: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
 class GetIdentityCenterAuthTokenResponseTypeDef(TypedDict):
-    expirationTime: datetime
     token: str
+    expirationTime: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -809,18 +799,18 @@ class ListTagsForResourceResponseTypeDef(TypedDict):
 
 
 class UpdateCustomDomainAssociationResponseTypeDef(TypedDict):
-    customDomainCertificateArn: str
-    customDomainCertificateExpiryTime: datetime
     customDomainName: str
     workgroupName: str
+    customDomainCertificateArn: str
+    customDomainCertificateExpiryTime: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
 
 class UpdateLakehouseConfigurationResponseTypeDef(TypedDict):
-    catalogArn: str
+    namespaceName: str
     lakehouseIdcApplicationArn: str
     lakehouseRegistrationStatus: str
-    namespaceName: str
+    catalogArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -856,22 +846,22 @@ class UpdateSnapshotResponseTypeDef(TypedDict):
 
 
 class ListRecoveryPointsRequestTypeDef(TypedDict):
-    endTime: NotRequired[TimestampTypeDef]
-    maxResults: NotRequired[int]
-    namespaceArn: NotRequired[str]
-    namespaceName: NotRequired[str]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
     startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
+    namespaceName: NotRequired[str]
+    namespaceArn: NotRequired[str]
 
 
 class ListSnapshotsRequestTypeDef(TypedDict):
-    endTime: NotRequired[TimestampTypeDef]
-    maxResults: NotRequired[int]
-    namespaceArn: NotRequired[str]
-    namespaceName: NotRequired[str]
     nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
+    namespaceName: NotRequired[str]
+    namespaceArn: NotRequired[str]
     ownerAccount: NotRequired[str]
     startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
 
 
 class ScheduleTypeDef(TypedDict):
@@ -927,37 +917,37 @@ class UpdateUsageLimitResponseTypeDef(TypedDict):
 
 
 class CreateWorkgroupRequestTypeDef(TypedDict):
-    namespaceName: str
     workgroupName: str
+    namespaceName: str
     baseCapacity: NotRequired[int]
-    configParameters: NotRequired[Sequence[ConfigParameterTypeDef]]
     enhancedVpcRouting: NotRequired[bool]
-    extraComputeForAutomaticOptimization: NotRequired[bool]
-    ipAddressType: NotRequired[str]
-    maxCapacity: NotRequired[int]
-    port: NotRequired[int]
-    pricePerformanceTarget: NotRequired[PerformanceTargetTypeDef]
-    publiclyAccessible: NotRequired[bool]
+    configParameters: NotRequired[Sequence[ConfigParameterTypeDef]]
     securityGroupIds: NotRequired[Sequence[str]]
     subnetIds: NotRequired[Sequence[str]]
+    publiclyAccessible: NotRequired[bool]
     tags: NotRequired[Sequence[TagTypeDef]]
+    port: NotRequired[int]
+    maxCapacity: NotRequired[int]
+    pricePerformanceTarget: NotRequired[PerformanceTargetTypeDef]
+    ipAddressType: NotRequired[str]
     trackName: NotRequired[str]
+    extraComputeForAutomaticOptimization: NotRequired[bool]
 
 
 class UpdateWorkgroupRequestTypeDef(TypedDict):
     workgroupName: str
     baseCapacity: NotRequired[int]
-    configParameters: NotRequired[Sequence[ConfigParameterTypeDef]]
     enhancedVpcRouting: NotRequired[bool]
-    extraComputeForAutomaticOptimization: NotRequired[bool]
-    ipAddressType: NotRequired[str]
-    maxCapacity: NotRequired[int]
-    port: NotRequired[int]
-    pricePerformanceTarget: NotRequired[PerformanceTargetTypeDef]
+    configParameters: NotRequired[Sequence[ConfigParameterTypeDef]]
     publiclyAccessible: NotRequired[bool]
-    securityGroupIds: NotRequired[Sequence[str]]
     subnetIds: NotRequired[Sequence[str]]
+    securityGroupIds: NotRequired[Sequence[str]]
+    port: NotRequired[int]
+    maxCapacity: NotRequired[int]
+    ipAddressType: NotRequired[str]
+    pricePerformanceTarget: NotRequired[PerformanceTargetTypeDef]
     trackName: NotRequired[str]
+    extraComputeForAutomaticOptimization: NotRequired[bool]
 
 
 class GetRecoveryPointResponseTypeDef(TypedDict):
@@ -983,12 +973,12 @@ class ListReservationOfferingsResponseTypeDef(TypedDict):
 
 
 class ReservationTypeDef(TypedDict):
-    capacity: NotRequired[int]
-    endDate: NotRequired[datetime]
-    offering: NotRequired[ReservationOfferingTypeDef]
-    reservationArn: NotRequired[str]
     reservationId: NotRequired[str]
+    reservationArn: NotRequired[str]
     startDate: NotRequired[datetime]
+    endDate: NotRequired[datetime]
+    capacity: NotRequired[int]
+    offering: NotRequired[ReservationOfferingTypeDef]
     status: NotRequired[str]
 
 
@@ -1023,16 +1013,26 @@ class RestoreTableFromSnapshotResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class IdentityConfigurationOutputTypeDef(TypedDict):
+    identityFederation: NotRequired[IdentityFederationSettingTypeDef]
+    systemRolesFederation: NotRequired[SystemRolesFederationSettingOutputTypeDef]
+
+
+class IdentityConfigurationTypeDef(TypedDict):
+    identityFederation: NotRequired[IdentityFederationSettingTypeDef]
+    systemRolesFederation: NotRequired[SystemRolesFederationSettingTypeDef]
+
+
 class ListCustomDomainAssociationsRequestPaginateTypeDef(TypedDict):
-    customDomainCertificateArn: NotRequired[str]
     customDomainName: NotRequired[str]
+    customDomainCertificateArn: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
 class ListEndpointAccessRequestPaginateTypeDef(TypedDict):
-    ownerAccount: NotRequired[str]
-    vpcId: NotRequired[str]
     workgroupName: NotRequired[str]
+    vpcId: NotRequired[str]
+    ownerAccount: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1046,10 +1046,10 @@ class ListNamespacesRequestPaginateTypeDef(TypedDict):
 
 
 class ListRecoveryPointsRequestPaginateTypeDef(TypedDict):
-    endTime: NotRequired[TimestampTypeDef]
-    namespaceArn: NotRequired[str]
-    namespaceName: NotRequired[str]
     startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
+    namespaceName: NotRequired[str]
+    namespaceArn: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1072,11 +1072,11 @@ class ListSnapshotCopyConfigurationsRequestPaginateTypeDef(TypedDict):
 
 
 class ListSnapshotsRequestPaginateTypeDef(TypedDict):
-    endTime: NotRequired[TimestampTypeDef]
-    namespaceArn: NotRequired[str]
     namespaceName: NotRequired[str]
+    namespaceArn: NotRequired[str]
     ownerAccount: NotRequired[str]
     startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1113,35 +1113,16 @@ class ListScheduledActionsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
-class NamespaceTypeDef(TypedDict):
-    adminPasswordSecretArn: NotRequired[str]
-    adminPasswordSecretKmsKeyId: NotRequired[str]
-    adminUsername: NotRequired[str]
-    catalogArn: NotRequired[str]
-    creationDate: NotRequired[datetime]
-    dbName: NotRequired[str]
-    defaultIamRoleArn: NotRequired[str]
-    iamRoles: NotRequired[list[str]]
-    kmsKeyId: NotRequired[str]
-    lakehouseRegistrationStatus: NotRequired[str]
-    logExports: NotRequired[list[LogExportType]]
-    namespaceArn: NotRequired[str]
-    namespaceId: NotRequired[str]
-    namespaceName: NotRequired[str]
-    s3TablePublishStatus: NotRequired[S3TablePublishStatusTypeDef]
-    status: NotRequired[NamespaceStatusType]
-
-
 class VpcEndpointTypeDef(TypedDict):
-    networkInterfaces: NotRequired[list[NetworkInterfaceTypeDef]]
     vpcEndpointId: NotRequired[str]
     vpcId: NotRequired[str]
+    networkInterfaces: NotRequired[list[NetworkInterfaceTypeDef]]
 
 
 class ServerlessTrackTypeDef(TypedDict):
     trackName: NotRequired[str]
-    updateTargets: NotRequired[list[UpdateTargetTypeDef]]
     workgroupVersion: NotRequired[str]
+    updateTargets: NotRequired[list[UpdateTargetTypeDef]]
 
 
 class TargetActionOutputTypeDef(TypedDict):
@@ -1171,6 +1152,78 @@ class ListReservationsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class NamespaceTypeDef(TypedDict):
+    namespaceArn: NotRequired[str]
+    namespaceId: NotRequired[str]
+    namespaceName: NotRequired[str]
+    adminUsername: NotRequired[str]
+    dbName: NotRequired[str]
+    kmsKeyId: NotRequired[str]
+    defaultIamRoleArn: NotRequired[str]
+    iamRoles: NotRequired[list[str]]
+    logExports: NotRequired[list[LogExportType]]
+    status: NotRequired[NamespaceStatusType]
+    creationDate: NotRequired[datetime]
+    adminPasswordSecretArn: NotRequired[str]
+    adminPasswordSecretKmsKeyId: NotRequired[str]
+    lakehouseRegistrationStatus: NotRequired[str]
+    catalogArn: NotRequired[str]
+    s3TablePublishStatus: NotRequired[S3TablePublishStatusTypeDef]
+    identityConfiguration: NotRequired[IdentityConfigurationOutputTypeDef]
+
+
+IdentityConfigurationUnionTypeDef = Union[
+    IdentityConfigurationTypeDef, IdentityConfigurationOutputTypeDef
+]
+
+
+class EndpointAccessTypeDef(TypedDict):
+    endpointName: NotRequired[str]
+    endpointStatus: NotRequired[str]
+    workgroupName: NotRequired[str]
+    endpointCreateTime: NotRequired[datetime]
+    port: NotRequired[int]
+    address: NotRequired[str]
+    subnetIds: NotRequired[list[str]]
+    vpcSecurityGroups: NotRequired[list[VpcSecurityGroupMembershipTypeDef]]
+    vpcEndpoint: NotRequired[VpcEndpointTypeDef]
+    endpointArn: NotRequired[str]
+
+
+class EndpointTypeDef(TypedDict):
+    address: NotRequired[str]
+    port: NotRequired[int]
+    vpcEndpoints: NotRequired[list[VpcEndpointTypeDef]]
+
+
+class GetTrackResponseTypeDef(TypedDict):
+    track: ServerlessTrackTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListTracksResponseTypeDef(TypedDict):
+    tracks: list[ServerlessTrackTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ScheduledActionResponseTypeDef(TypedDict):
+    scheduledActionName: NotRequired[str]
+    schedule: NotRequired[ScheduleOutputTypeDef]
+    scheduledActionDescription: NotRequired[str]
+    nextInvocations: NotRequired[list[datetime]]
+    roleArn: NotRequired[str]
+    state: NotRequired[StateType]
+    startTime: NotRequired[datetime]
+    endTime: NotRequired[datetime]
+    targetAction: NotRequired[TargetActionOutputTypeDef]
+    namespaceName: NotRequired[str]
+    scheduledActionUuid: NotRequired[str]
+
+
+TargetActionUnionTypeDef = Union[TargetActionTypeDef, TargetActionOutputTypeDef]
+
+
 class CreateNamespaceResponseTypeDef(TypedDict):
     namespace: NamespaceTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1193,15 +1246,15 @@ class ListNamespacesResponseTypeDef(TypedDict):
 
 
 class RestoreFromRecoveryPointResponseTypeDef(TypedDict):
-    namespace: NamespaceTypeDef
     recoveryPointId: str
+    namespace: NamespaceTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
 class RestoreFromSnapshotResponseTypeDef(TypedDict):
-    namespace: NamespaceTypeDef
-    ownerAccount: str
     snapshotName: str
+    ownerAccount: str
+    namespace: NamespaceTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1210,51 +1263,38 @@ class UpdateNamespaceResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class EndpointAccessTypeDef(TypedDict):
-    address: NotRequired[str]
-    endpointArn: NotRequired[str]
-    endpointCreateTime: NotRequired[datetime]
-    endpointName: NotRequired[str]
-    endpointStatus: NotRequired[str]
-    port: NotRequired[int]
-    subnetIds: NotRequired[list[str]]
-    vpcEndpoint: NotRequired[VpcEndpointTypeDef]
-    vpcSecurityGroups: NotRequired[list[VpcSecurityGroupMembershipTypeDef]]
-    workgroupName: NotRequired[str]
+class CreateNamespaceRequestTypeDef(TypedDict):
+    namespaceName: str
+    adminUsername: NotRequired[str]
+    adminUserPassword: NotRequired[str]
+    dbName: NotRequired[str]
+    kmsKeyId: NotRequired[str]
+    defaultIamRoleArn: NotRequired[str]
+    iamRoles: NotRequired[Sequence[str]]
+    logExports: NotRequired[Sequence[LogExportType]]
+    tags: NotRequired[Sequence[TagTypeDef]]
+    manageAdminPassword: NotRequired[bool]
+    adminPasswordSecretKmsKeyId: NotRequired[str]
+    redshiftIdcApplicationArn: NotRequired[str]
+    identityConfiguration: NotRequired[IdentityConfigurationUnionTypeDef]
 
 
-class EndpointTypeDef(TypedDict):
-    address: NotRequired[str]
-    port: NotRequired[int]
-    vpcEndpoints: NotRequired[list[VpcEndpointTypeDef]]
-
-
-class GetTrackResponseTypeDef(TypedDict):
-    track: ServerlessTrackTypeDef
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class ListTracksResponseTypeDef(TypedDict):
-    tracks: list[ServerlessTrackTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
-
-class ScheduledActionResponseTypeDef(TypedDict):
-    endTime: NotRequired[datetime]
-    namespaceName: NotRequired[str]
-    nextInvocations: NotRequired[list[datetime]]
-    roleArn: NotRequired[str]
-    schedule: NotRequired[ScheduleOutputTypeDef]
-    scheduledActionDescription: NotRequired[str]
-    scheduledActionName: NotRequired[str]
-    scheduledActionUuid: NotRequired[str]
-    startTime: NotRequired[datetime]
-    state: NotRequired[StateType]
-    targetAction: NotRequired[TargetActionOutputTypeDef]
-
-
-TargetActionUnionTypeDef = Union[TargetActionTypeDef, TargetActionOutputTypeDef]
+class UpdateNamespaceRequestTypeDef(TypedDict):
+    namespaceName: str
+    adminUserPassword: NotRequired[str]
+    adminUsername: NotRequired[str]
+    kmsKeyId: NotRequired[str]
+    defaultIamRoleArn: NotRequired[str]
+    iamRoles: NotRequired[Sequence[str]]
+    logExports: NotRequired[Sequence[LogExportType]]
+    manageAdminPassword: NotRequired[bool]
+    adminPasswordSecretKmsKeyId: NotRequired[str]
+    logDestinationType: NotRequired[LogDestinationTypeType]
+    s3TableAction: NotRequired[S3TableActionType]
+    s3TableNames: NotRequired[Sequence[str]]
+    s3TableKmsKeyId: NotRequired[str]
+    s3TableGranularity: NotRequired[S3TableGranularityType]
+    identityConfiguration: NotRequired[IdentityConfigurationUnionTypeDef]
 
 
 class CreateEndpointAccessResponseTypeDef(TypedDict):
@@ -1284,32 +1324,32 @@ class UpdateEndpointAccessResponseTypeDef(TypedDict):
 
 
 class WorkgroupTypeDef(TypedDict):
+    workgroupId: NotRequired[str]
+    workgroupArn: NotRequired[str]
+    workgroupName: NotRequired[str]
+    namespaceName: NotRequired[str]
     baseCapacity: NotRequired[int]
+    enhancedVpcRouting: NotRequired[bool]
     configParameters: NotRequired[list[ConfigParameterTypeDef]]
+    securityGroupIds: NotRequired[list[str]]
+    subnetIds: NotRequired[list[str]]
+    status: NotRequired[WorkgroupStatusType]
+    endpoint: NotRequired[EndpointTypeDef]
+    publiclyAccessible: NotRequired[bool]
     creationDate: NotRequired[datetime]
-    crossAccountVpcs: NotRequired[list[str]]
+    port: NotRequired[int]
+    customDomainName: NotRequired[str]
     customDomainCertificateArn: NotRequired[str]
     customDomainCertificateExpiryTime: NotRequired[datetime]
-    customDomainName: NotRequired[str]
-    endpoint: NotRequired[EndpointTypeDef]
-    enhancedVpcRouting: NotRequired[bool]
-    extraComputeForAutomaticOptimization: NotRequired[bool]
-    ipAddressType: NotRequired[str]
-    maxCapacity: NotRequired[int]
-    namespaceName: NotRequired[str]
-    patchVersion: NotRequired[str]
-    pendingTrackName: NotRequired[str]
-    port: NotRequired[int]
-    pricePerformanceTarget: NotRequired[PerformanceTargetTypeDef]
-    publiclyAccessible: NotRequired[bool]
-    securityGroupIds: NotRequired[list[str]]
-    status: NotRequired[WorkgroupStatusType]
-    subnetIds: NotRequired[list[str]]
-    trackName: NotRequired[str]
-    workgroupArn: NotRequired[str]
-    workgroupId: NotRequired[str]
-    workgroupName: NotRequired[str]
     workgroupVersion: NotRequired[str]
+    patchVersion: NotRequired[str]
+    maxCapacity: NotRequired[int]
+    crossAccountVpcs: NotRequired[list[str]]
+    ipAddressType: NotRequired[str]
+    pricePerformanceTarget: NotRequired[PerformanceTargetTypeDef]
+    trackName: NotRequired[str]
+    pendingTrackName: NotRequired[str]
+    extraComputeForAutomaticOptimization: NotRequired[bool]
 
 
 class CreateScheduledActionResponseTypeDef(TypedDict):
@@ -1333,26 +1373,26 @@ class UpdateScheduledActionResponseTypeDef(TypedDict):
 
 
 class CreateScheduledActionRequestTypeDef(TypedDict):
-    namespaceName: str
-    roleArn: str
-    schedule: ScheduleUnionTypeDef
     scheduledActionName: str
     targetAction: TargetActionUnionTypeDef
+    schedule: ScheduleUnionTypeDef
+    roleArn: str
+    namespaceName: str
     enabled: NotRequired[bool]
-    endTime: NotRequired[TimestampTypeDef]
     scheduledActionDescription: NotRequired[str]
     startTime: NotRequired[TimestampTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
 
 
 class UpdateScheduledActionRequestTypeDef(TypedDict):
     scheduledActionName: str
-    enabled: NotRequired[bool]
-    endTime: NotRequired[TimestampTypeDef]
-    roleArn: NotRequired[str]
+    targetAction: NotRequired[TargetActionUnionTypeDef]
     schedule: NotRequired[ScheduleUnionTypeDef]
+    roleArn: NotRequired[str]
+    enabled: NotRequired[bool]
     scheduledActionDescription: NotRequired[str]
     startTime: NotRequired[TimestampTypeDef]
-    targetAction: NotRequired[TargetActionUnionTypeDef]
+    endTime: NotRequired[TimestampTypeDef]
 
 
 class CreateWorkgroupResponseTypeDef(TypedDict):

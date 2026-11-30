@@ -35,17 +35,21 @@ from tidy3d.components.tcad.generation_recombination import (
     ShockleyReedHallRecombination,
 )
 from tidy3d.components.tcad.mobility import (
+    AlloyMobility,
     CaugheyThomasMobility,
     ConstantMobilityModel,
     MasettiMobility,
 )
 from tidy3d.components.tcad.monitors.charge import (
+    SelfHeatingMonitor,
     SteadyCapacitanceMonitor,
     SteadyChargeResidualMonitor,
     SteadyCurrentDensityMonitor,
+    SteadyDopingMonitor,
     SteadyElectricFieldMonitor,
     SteadyEnergyBandMonitor,
     SteadyFreeCarrierMonitor,
+    SteadyGenerationRecombinationMonitor,
     SteadyPotentialMonitor,
 )
 from tidy3d.components.tcad.monitors.heat import TemperatureMonitor
@@ -56,7 +60,7 @@ EffectiveDOSModelType = (
     ConstantEffectiveDOS | IsotropicEffectiveDOS | MultiValleyEffectiveDOS | DualValleyEffectiveDOS
 )
 EnergyBandGapModelType = ConstantEnergyBandGap | VarshniEnergyBandGap
-MobilityModelType = CaugheyThomasMobility | ConstantMobilityModel | MasettiMobility
+MobilityModelType = CaugheyThomasMobility | ConstantMobilityModel | MasettiMobility | AlloyMobility
 RecombinationModelType = (
     AugerRecombination
     | DistributedGeneration
@@ -77,6 +81,9 @@ HeatChargeMonitorType = (
     | SteadyCapacitanceMonitor
     | SteadyCurrentDensityMonitor
     | SteadyChargeResidualMonitor
+    | SteadyGenerationRecombinationMonitor
+    | SteadyDopingMonitor
+    | SelfHeatingMonitor
 )
 HeatChargeSourceType = HeatSource | HeatFromElectricSource | UniformHeatSource
 HeatChargeBCType = (

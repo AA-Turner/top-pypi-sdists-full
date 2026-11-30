@@ -141,7 +141,7 @@ def _dedicated_install_allowed(flag_key: str) -> bool:
 
 async def get_risky_level(files, pip_packages):
     json_data1 = await core.get_data_by_mode('local', 'custom-node-list.json')
-    json_data2 = await core.get_data_by_mode('cache', 'custom-node-list.json', channel_url='https://raw.githubusercontent.com/Comfy-Org/ComfyUI-Manager/main')
+    json_data2 = await core.get_data_by_mode('cache', 'custom-node-list.json', channel_url=core.DEFAULT_CHANNEL)
 
     all_urls = set()
     for x in json_data1['custom_nodes'] + json_data2['custom_nodes']:
@@ -195,7 +195,6 @@ context.comfy_path = os.path.dirname(folder_paths.__file__)
 core.js_path = os.path.join(context.comfy_path, "web", "extensions")
 
 local_db_model = os.path.join(manager_util.comfyui_manager_path, "model-list.json")
-local_db_alter = os.path.join(manager_util.comfyui_manager_path, "alter-list.json")
 local_db_custom_node_list = os.path.join(manager_util.comfyui_manager_path, "custom-node-list.json")
 local_db_extension_node_mappings = os.path.join(manager_util.comfyui_manager_path, "extension-node-map.json")
 
@@ -501,8 +500,12 @@ async def task_worker():
         if replaces_cnr_with_nightly(cnr_id) and not is_allowed_security_level('middle+'):
             logging.error(SECURITY_MESSAGE_MIDDLE_P)
             return 'failed'
-        core.unified_manager.unified_enable(cnr_id)
-        return 'success'
+        res = core.unified_manager.unified_enable(cnr_id)
+        if res.result:
+            return 'success'
+
+        logging.error(f"[ComfyUI-Manager] Failed to enable '{cnr_id}': {res.msg}")
+        return f"Failed to enable: '{cnr_id}'"
 
     async def do_update(item):
         ui_id, node_name, node_ver = item
@@ -620,9 +623,10 @@ async def task_worker():
         try:
             res = core.unified_manager.unified_disable(node_name, is_unknown)
 
-            if res:
+            if res.result:
                 return 'success'
 
+            logging.error(f"[ComfyUI-Manager] Failed to disable '{node_name}': {res.msg}")
         except Exception:
             traceback.print_exc()
 
@@ -1157,7 +1161,7 @@ async def fetch_customnode_list(request):
     if channel != 'local':
         found = 'custom'
 
-        if channel == core.DEFAULT_CHANNEL or channel == core.DEFAULT_CHANNEL_LEGACY:
+        if channel == core.DEFAULT_CHANNEL:
             channel = 'default'
         else:
             for name, url in core.get_channel_dict().items():
@@ -1170,21 +1174,6 @@ async def fetch_customnode_list(request):
     result = dict(channel=channel, node_packs=node_packs.to_dict())
 
     return web.json_response(result, content_type='application/json')
-
-
-@routes.get("/customnode/alternatives")
-async def fetch_customnode_alternatives(request):
-    alter_json = await core.get_data_by_mode(request.rel_url.query["mode"], 'alter-list.json')
-
-    res = {}
-
-    for item in alter_json['items']:
-        populate_markdown(item)
-        res[item['id']] = item
-
-    res = core.map_to_unified_keys(res)
-
-    return web.json_response(res, content_type='application/json')
 
 
 def check_model_installed(json_obj):
@@ -1549,10 +1538,11 @@ async def _queue_node_install(json_data, operation):
             node_spec_str = f"{cnr_id}@{selected_version}"
         else:
             node_spec_str = f"{cnr_id}@nightly"
-            git_url = [json_data.get('repository')]
-            if git_url is None:
-                logging.error(f"[ComfyUI-Manager] Following node pack doesn't provide `nightly` version: ${git_url}")
-                return web.Response(status=404, text=f"Following node pack doesn't provide `nightly` version: ${git_url}")
+            try:
+                git_url = [await core.unified_manager.get_git_install_url(cnr_id, 'nightly', json_data['channel'], json_data['mode'])]
+            except (LookupError, core.InvalidChannel):
+                logging.error(f"[ComfyUI-Manager] Following nodepack doesn't provide `nightly` version: {cnr_id}")
+                return web.Response(status=404, text=f"Following nodepack doesn't provide `nightly` version: {cnr_id}")
 
     elif json_data['version'] != 'unknown' and selected_version == 'unknown':
         logging.error(f"[ComfyUI-Manager] Invalid installation request: {json_data}")
@@ -1615,8 +1605,8 @@ def _queue_start():
 
 
 async def _fix_custom_node(json_data):
-    if not is_allowed_security_level('middle'):
-        logging.error(SECURITY_MESSAGE_GENERAL)
+    if not is_allowed_security_level('high+'):
+        logging.error(SECURITY_MESSAGE_HIGH_P)
         return web.Response(status=403, text="A security error has occurred. Please check the terminal logs")
 
     node_id = json_data.get('id')
@@ -2078,10 +2068,9 @@ async def default_cache_update():
         a = get_cache("custom-node-list.json")
         b = get_cache("extension-node-map.json")
         c = get_cache("model-list.json")
-        d = get_cache("alter-list.json")
-        e = get_cache("github-stats.json")
+        d = get_cache("github-stats.json")
 
-        await asyncio.gather(a, b, c, d, e)
+        await asyncio.gather(a, b, c, d)
 
         if core.get_config()['network_mode'] == 'private':
             logging.info("[ComfyUI-Manager] The private comfyregistry is not yet supported in `network_mode=private`.")

@@ -73,12 +73,7 @@ std::unique_ptr<Graph> GraphPacking::Process(std::vector<std::pair<Operation *, 
             }
 
             // Map old scheduler operation and its sub-ops to new operation
-            _oldOpToNewOp[schedOp.get()] = currentOp;
-            for ( const auto &subOp : schedOp->SubOps() )
-            {
-                assert(subOp->IsNpuOp());
-                _oldOpToNewOp[subOp.get()] = currentOp;
-            }
+            schedOp->ForEachOp([&](SchedulerOperation *op) { _oldOpToNewOp[op] = currentOp; }, SchedulerOperation::AllOps);
             currentNpuOp->AddOperation(std::move(schedOp));
         }
         else if ( allowCPUOps )
@@ -136,10 +131,6 @@ std::unique_ptr<Graph> GraphPacking::Process(std::vector<std::pair<Operation *, 
         for ( const auto &schedOp : item.second->Operations() )
         {
             ConnectTensors(op, schedOp, tensorAddressMap, npuOnly);
-            for ( const auto &subOp : schedOp->SubOps() )
-            {
-                ConnectTensors(op, subOp, tensorAddressMap, npuOnly);
-            }
         }
     }
 
@@ -265,6 +256,12 @@ void GraphPacking::ConnectTensors(Operation *op, const std::unique_ptr<Scheduler
                 op->ConnectOutput(usage, newTensor).Set(schedConn.quantization);
             }
         }
+    }
+
+    // Recurse sub-op to connect their tensors
+    for ( const auto &subOp : schedOp->SubOps() )
+    {
+        ConnectTensors(op, subOp, tensorAddressMap, npuOnly);
     }
 }
 

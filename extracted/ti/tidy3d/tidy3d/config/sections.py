@@ -16,8 +16,10 @@ from pydantic import (
     NonNegativeFloat,
     NonNegativeInt,
     NonPositiveFloat,
+    PositiveFloat,
     PositiveInt,
     SecretStr,
+    StrictInt,
     field_serializer,
     field_validator,
 )
@@ -37,8 +39,6 @@ from .registry import register_handler, register_section
 
 if TYPE_CHECKING:
     from os import PathLike
-
-VALID_VGPU_ALLOCATIONS = (1, 2, 4, 8)
 
 TLS_VERSION_CHOICES = {"TLSv1", "TLSv1_1", "TLSv1_2", "TLSv1_3"}
 ParallelAdjointModeDirectionPolicy = Literal[
@@ -73,20 +73,20 @@ class LoggingConfig(ConfigSection):
     """Logging configuration."""
 
     level: LogLevel = Field(
-        DEFAULT_LEVEL,
+        default=DEFAULT_LEVEL,
         title="Logging level",
         description="Lowest logging level that will be emitted.",
         json_schema_extra={"persist": True},
     )
 
     suppression: bool = Field(
-        True,
+        default=True,
         title="Log suppression",
         description="Suppress repeated log messages when True.",
     )
 
     warn_once: bool = Field(
-        False,
+        default=False,
         title="Warn once",
         description="When True, each unique warning message is only shown once per process.",
     )
@@ -106,7 +106,7 @@ class SimulationConfig(ConfigSection):
     """Simulation-related configuration."""
 
     use_local_subpixel: bool | None = Field(
-        None,
+        default=None,
         title="Use local subpixel",
         description=(
             "Controls whether local subpixel averaging is used in "
@@ -125,7 +125,7 @@ class SimulationConfig(ConfigSection):
     )
 
     skip_size_checks: bool = Field(
-        False,
+        default=False,
         title="Skip size checks",
         description=(
             "Skip client-side simulation and monitor size checks before upload. "
@@ -141,7 +141,7 @@ class MicrowaveConfig(ConfigSection):
     """Microwave solver configuration."""
 
     suppress_rf_license_warning: bool = Field(
-        False,
+        default=False,
         title="Suppress RF license warning",
         description="If true, do not emit microwave license availability warnings.",
     )
@@ -152,7 +152,7 @@ class AdjointConfig(ConfigSection):
     """Adjoint (autograd) configuration section."""
 
     min_wvl_fraction: float = Field(
-        5e-2,
+        default=5e-2,
         title="Minimum wavelength fraction",
         description=(
             "Minimum fraction of the smallest free-space wavelength used when discretizing "
@@ -162,7 +162,7 @@ class AdjointConfig(ConfigSection):
     )
 
     points_per_wavelength: PositiveInt = Field(
-        10,
+        default=10,
         title="Points per wavelength",
         description=(
             "Default number of material sample points per wavelength when discretizing "
@@ -170,8 +170,21 @@ class AdjointConfig(ConfigSection):
         ),
     )
 
+    polyslab_bulge_min_segments: int = Field(
+        default=32,
+        title="PolySlab bulge minimum segments",
+        description=(
+            "Minimum straight segments per subdivided edge when approximating PolySlabs for "
+            "autograd derivatives. Increase this to refine gradient geometry, including "
+            "clipped arcs; forward simulations retain the circular arcs. Curved edges "
+            "also use at least one segment per degree of arc. Straight edges are subdivided "
+            "only when bulge derivatives are requested. Must be at least 8."
+        ),
+        ge=8,
+    )
+
     default_wavelength_fraction: float = Field(
-        0.1,
+        default=0.1,
         title="Default wavelength fraction",
         description=(
             "Fallback fraction of the minimum wavelength used when autograd needs to "
@@ -181,17 +194,19 @@ class AdjointConfig(ConfigSection):
     )
 
     minimum_spacing_fraction: float = Field(
-        1e-3,
+        default=1e-3,
         title="Minimum spacing fraction",
         description=(
-            "Minimum normalized spacing allowed when constructing adaptive finite-difference "
-            "stencils for autograd evaluations."
+            "Fraction of the shortest free-space adjoint wavelength used as a lower bound for "
+            "adaptive shape-gradient surface-sampling spacing. The spacing is also never finer "
+            "than the smallest grid step near the traced structure, so the larger of the two "
+            "bounds applies."
         ),
         ge=0.0,
     )
 
     boundary_snapping_fraction: float = Field(
-        1.0,
+        default=1.0,
         title="Boundary snapping fraction",
         description=(
             "Fraction of minimum local grid size to use for snapping coordinates outside of "
@@ -201,7 +216,7 @@ class AdjointConfig(ConfigSection):
     )
 
     pec_detection_threshold: NonPositiveFloat = Field(
-        -100.0,
+        default=-100.0,
         title="PEC detection threshold",
         description=(
             "Value the real permittivity should be below to consider it a PEC material in "
@@ -210,17 +225,18 @@ class AdjointConfig(ConfigSection):
     )
 
     local_gradient: bool = Field(
-        False,
+        default=False,
         title="Enable local gradients",
         description=(
             "When True, autograd runs download intermediate data and compute gradients locally. "
-            "Remote (default) gradients always use server-side limits regardless of other settings."
+            "Remote (default) gradients ignore local-only execution and numerical overrides, "
+            "while client-side source-planning settings such as field-source PCA still apply."
         ),
         json_schema_extra={"persist": True},
     )
 
     local_adjoint_dir: Path = Field(
-        Path("adjoint_data"),
+        default=Path("adjoint_data"),
         title="Local gradient directory",
         description=(
             "Relative directory name used to store intermediate results when local gradients are enabled."
@@ -229,7 +245,7 @@ class AdjointConfig(ConfigSection):
     )
 
     parallel_run: bool = Field(
-        False,
+        default=False,
         title="Enable parallel adjoint sources",
         description=(
             "When True, run canonical adjoint simulations in parallel with the forward solve for "
@@ -239,7 +255,7 @@ class AdjointConfig(ConfigSection):
     )
 
     parallel_adjoint_mode_direction_policy: ParallelAdjointModeDirectionPolicy = Field(
-        "assume_outgoing",
+        default="assume_outgoing",
         title="Parallel adjoint mode direction policy",
         description=(
             "Policy for selecting propagation directions when launching parallel adjoint mode "
@@ -250,30 +266,183 @@ class AdjointConfig(ConfigSection):
         json_schema_extra={"persist": True},
     )
 
+    field_source_reduction_mode: Literal["pca", "temporal", "auto"] | None = Field(
+        default=None,
+        title="Field-source adjoint reduction mode",
+        description=(
+            "Strategy for compressing compatible FieldData-derived adjoint current sources. "
+            "None applies no reduction and uses standard adjoint source grouping. 'pca' "
+            "compresses sources into principal components, one adjoint simulation per "
+            "component. 'temporal' combines those components into a single adjoint simulation "
+            "by synthesizing multi-tone source waveforms. 'auto' plans the PCA reduction first "
+            "and keeps its separate simulations when they number at most "
+            "'field_source_reduction_max_separate_sims'; otherwise it attempts the temporal "
+            "combination and falls back to PCA, then to standard grouping. The temporal "
+            "combination additionally requires a forward simulation that kept a positive "
+            "'shutoff' and decayed below it, since it sizes its waveforms from the duration "
+            "that run actually took; otherwise it is skipped with a warning."
+        ),
+    )
+
+    field_source_reduction_max_separate_sims: NonNegativeInt = Field(
+        default=2,
+        title="Field-source reduction max separate simulations",
+        description=(
+            "In 'auto' reduction mode, the largest number of planned adjoint simulations for "
+            "which the separate PCA component simulations are preferred over the single "
+            "combined temporal simulation. Zero always attempts the combined simulation first."
+        ),
+    )
+
+    field_source_pca_min_energy_coverage: float = Field(
+        default=0.999,
+        title="Field-source PCA minimum energy coverage",
+        description=(
+            "Minimum fraction of weighted current-source profile energy retained per "
+            "current type (electric and magnetic blocks are truncated independently, each "
+            "in its own units) by the field-source PCA spatial decomposition, which is shared "
+            "by the 'pca', 'temporal', and 'auto' reduction modes. The fraction "
+            "is measured over all sources decomposed together, so a monitor holding a small "
+            "share of that energy can be represented coarsely, or dropped, while the "
+            "requested coverage is still reported as met. The retained fraction describes "
+            "the injected source profiles, not the gradient: the discarded component still "
+            "contributes through the simulated field response, which can amplify it, so "
+            "this setting constrains gradient error indirectly rather than bounding it, and "
+            "the gradient of such a weak monitor on its own can be inaccurate. Coverage is "
+            "measured in energy, so a target of 0.999 can discard up to roughly 3% of the "
+            "source amplitude. A value of 1.0 keeps the full numerical rank, representing "
+            "every source and frequency exactly."
+        ),
+        ge=0.0,
+        le=1.0,
+    )
+
+    field_source_pca_max_matrix_entries: PositiveInt = Field(
+        default=20_000_000,
+        title="Field-source PCA max matrix entries",
+        description=(
+            "Maximum number of dense complex entries allowed in an individual field-source "
+            "PCA profile matrix. Larger PCA blocks are skipped and handled by standard "
+            "port-versus-frequency grouping. This is a storage guard, not a runtime one: "
+            "peak memory during the decomposition runs several times the entry count "
+            "because of the singular-value solver's own factors and workspace, and "
+            "decomposition time additionally grows with the number of frequencies, so "
+            "blocks with equal entry counts can take very different times."
+        ),
+        json_schema_extra={"persist": True},
+    )
+
+    field_source_temporal_pulse_scale: PositiveFloat = Field(
+        default=1.0,
+        allow_inf_nan=False,
+        title="Temporal field-source pulse duration scale",
+        description=(
+            "Scale factor applied to the initial duration of the synthesized adjoint source "
+            "pulses. The initial duration is the time the forward simulation actually ran, "
+            "measured from its recorded field-decay data; when that duration cannot be "
+            "verified, temporal synthesis is skipped entirely and the sources fall back to "
+            "the other reduction paths. The synthesis escalates the duration only when the "
+            "spectral targets cannot be reached accurately at this length. Must be positive: "
+            "this scales where the duration search starts, so a zero-length pulse has no "
+            "meaning and would leave the search with nothing to escalate from."
+        ),
+    )
+
+    field_source_temporal_max_run_time_ratio: float = Field(
+        default=2.0,
+        title="Temporal field-source maximum adjoint run time ratio",
+        description=(
+            "Upper bound on the combined temporal adjoint simulation's run time, as a multiple "
+            "of the duration the forward simulation actually ran. The adjoint decays in the "
+            "same structure, so it is given that measured duration as a ring-down margin after "
+            "its pulse ends; the synthesized pulse is therefore capped at this ratio minus one "
+            "times the measured duration. A value of 2.0 allows a pulse no longer than the "
+            "forward run and an adjoint simulation no longer than twice it. Must exceed 1.0, "
+            "since the ring-down margin alone accounts for one whole multiple. Plans that "
+            "cannot synthesize a valid pulse within the budget fall back instead of exceeding "
+            "it."
+        ),
+        gt=1.0,
+        allow_inf_nan=False,
+    )
+
+    field_source_temporal_max_sources: PositiveInt = Field(
+        default=64,
+        title="Temporal field-source maximum synthesized sources",
+        description=(
+            "Maximum number of source objects allowed in the combined temporal adjoint "
+            "simulation, counting one per retained spatial mode per support. This bounds "
+            "what the reduction will plan, so that it does not collapse into one large, "
+            "poorly conditioned simulation; it is not a constraint on what a simulation "
+            "may contain. Larger plans fall back to the other reduction paths with a "
+            "warning naming this setting."
+        ),
+    )
+
+    field_source_temporal_max_waveform_entries: PositiveInt = Field(
+        default=20_000_000,
+        title="Temporal field-source max waveform entries",
+        description=(
+            "Maximum number of dense complex values a temporal plan may allocate and retain "
+            "while it is built. The count grows with the number of time samples times the "
+            "number of adjoint frequencies, with the square of the frequency count, and with "
+            "the number of synthesized waveforms. Each value is a complex128, so the default "
+            "is roughly 320 MB. This estimates peak usage rather than bounding it exactly. "
+            "Time samples are already bounded by "
+            "'field_source_temporal_max_run_time_ratio', so this guards the remaining axis: an "
+            "objective spanning very many adjoint frequencies. Larger plans fall back before "
+            "anything is allocated, with a warning naming this setting. Note that it counts "
+            "values, not work: the cost of planning grows with the cube of the frequency "
+            "count, faster than the budget itself."
+        ),
+        json_schema_extra={"persist": True},
+    )
+
+    field_source_temporal_spectrum_rtol: float = Field(
+        default=1e-3,
+        title="Temporal field-source spectrum tolerance",
+        description=(
+            "Maximum relative error allowed between each synthesized waveform's spectrum and "
+            "its complex adjoint targets. Looser tolerances permit shorter synthesized pulses "
+            "at nearby adjoint frequencies. Like the coverage setting, this constrains the "
+            "injected sources rather than the gradient: the spectral mismatch still reaches "
+            "the gradient through the simulated field response, which can amplify it."
+        ),
+        gt=0.0,
+        le=0.1,
+    )
+
     gradient_precision: Literal["single", "double"] = Field(
-        "single",
+        default="single",
         title="Gradient precision",
         description="Floating-point precision used for autograd gradient calculations.",
     )
 
     monitor_interval_poly: tuple[int, int, int] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Polynomial monitor spacing",
         description=(
-            "Default spatial interval (in cells) between samples for polynomial autograd monitors."
+            "Spatial interval (in cells) between samples for the volumetric adjoint monitors "
+            "of geometry paths handled volumetrically (numerical structures and "
+            "custom-vjp-owned paths). Standard shape gradients record surface point clouds "
+            "instead; their sampling density is set by the adaptive surface-sampling spacing "
+            "('default_wavelength_fraction', bounded below by 'minimum_spacing_fraction' and "
+            "the local grid step), not by this interval."
         ),
     )
 
     monitor_interval_custom: tuple[int, int, int] = Field(
-        (1, 1, 1),
+        default=(1, 1, 1),
         title="Custom monitor spacing",
         description=(
-            "Default spatial interval (in cells) between samples for custom autograd monitors."
+            "Spatial interval (in cells) between samples for the volumetric adjoint monitors "
+            "of structures with traced medium paths. Shape-gradient surface point clouds are "
+            "unaffected."
         ),
     )
 
     quadrature_sample_fraction: float = Field(
-        0.4,
+        default=0.4,
         title="Quadrature sample fraction",
         description=(
             "Fraction of uniform samples reused when building Gauss quadrature nodes for "
@@ -284,7 +453,7 @@ class AdjointConfig(ConfigSection):
     )
 
     gauss_quadrature_order: PositiveInt = Field(
-        7,
+        default=7,
         title="Gauss quadrature order",
         description=(
             "Maximum Gauss-Legendre order used when constructing composite quadrature rules "
@@ -293,7 +462,7 @@ class AdjointConfig(ConfigSection):
     )
 
     edge_clip_tolerance: float = Field(
-        1e-9,
+        default=1e-9,
         title="Edge clipping tolerance",
         description=(
             "Padding tolerance applied when clipping polygon edges against simulation bounds "
@@ -303,7 +472,7 @@ class AdjointConfig(ConfigSection):
     )
 
     solver_freq_chunk_size: PositiveInt | None = Field(
-        None,
+        default=None,
         title="Adjoint frequency chunk size",
         description=(
             "Maximum number of frequencies to process per chunk during adjoint gradient "
@@ -312,11 +481,11 @@ class AdjointConfig(ConfigSection):
     )
 
     memory_allotment_fraction: float = Field(
-        0.75,
+        default=0.75,
         title="Adjoint memory allotment fraction",
         description=(
-            "Fraction of reported available RAM reserved for local adjoint postprocessing "
-            "when auto-selecting frequency chunk sizes."
+            "Fraction of reported available RAM used as the budget for automatic batching "
+            "during adjoint postprocessing."
         ),
         ge=0.0,
         le=1.0,
@@ -324,13 +493,13 @@ class AdjointConfig(ConfigSection):
     )
 
     max_traced_structures: PositiveInt = Field(
-        500,
+        default=500,
         title="Max traced structures",
         description="Maximum number of structures that can have traced fields in an adjoint run.",
     )
 
     max_adjoint_per_fwd: PositiveInt = Field(
-        10,
+        default=10,
         title="Max adjoint solves per forward",
         description="Maximum number of adjoint simulations dispatched per forward solve.",
     )
@@ -356,16 +525,32 @@ class AdjointConfig(ConfigSection):
 
 @register_handler("adjoint")
 def apply_adjoint(config: AdjointConfig) -> None:
-    """Warn when remote gradients will ignore autograd overrides."""
+    """Warn when remote gradients will ignore local-only autograd overrides."""
 
     if config.local_gradient:
         return
 
+    client_side_fields = {
+        # surface sampling spacing is resolved at client-side sample-set collection
+        "default_wavelength_fraction",
+        "minimum_spacing_fraction",
+        "field_source_reduction_mode",
+        "field_source_reduction_max_separate_sims",
+        "field_source_pca_min_energy_coverage",
+        "field_source_pca_max_matrix_entries",
+        "field_source_temporal_pulse_scale",
+        "field_source_temporal_max_run_time_ratio",
+        "field_source_temporal_max_sources",
+        "field_source_temporal_max_waveform_entries",
+        "field_source_temporal_spectrum_rtol",
+    }
     defaults = AdjointConfig()
     overridden = [
         name
         for name in type(config).model_fields
-        if name != "local_gradient" and getattr(config, name) != getattr(defaults, name)
+        if name != "local_gradient"
+        and name not in client_side_fields
+        and getattr(config, name) != getattr(defaults, name)
     ]
     if not overridden:
         return
@@ -378,37 +563,70 @@ def apply_adjoint(config: AdjointConfig) -> None:
     )
 
 
+@register_section("workspace")
+class WorkspaceConfig(ConfigSection):
+    """Default workspace for cloud tasks and folder lookup."""
+
+    default: Literal["private", "shared"] = Field(
+        default="private",
+        title="Workspace",
+        description="Workspace used for folder lookup and new cloud tasks.",
+        json_schema_extra={"persist": True},
+    )
+
+
 @register_section("run")
 class RunConfig(ConfigSection):
     """Default run configuration for web submissions."""
 
+    backend: Literal["cloud", "local"] = Field(
+        default="cloud",
+        title="Execution backend",
+        description="Internal usage only. Where 'web.run', 'Job.run' and 'Batch.run' execute "
+        "FDTD simulations. 'local' runs them on this machine with 'local_runner' and computes "
+        "adjoint gradients locally; creating a server task raises instead.",
+    )
+
+    local_runner: str | None = Field(
+        default=None,
+        title="Local runner",
+        description="Internal usage only. A 'module:function' that runs FDTD simulations when "
+        "'backend' is 'local', called as 'function(simulation, path)' and writing the data to "
+        "'path'. The data must carry the simulation it was given, which autograd reads back, "
+        "and the solver log, which loading reads. Simulations pass the checks a server "
+        "upload runs before they run. A function with a 'validate' attribute makes those "
+        "checks itself, in 'validate(simulation)' and when it runs; 'validate' is called "
+        "for every simulation of a batch before the batch runs. Other simulation types are "
+        "refused while 'backend' is 'local'.",
+    )
+
     solver_version: str | None = Field(
-        None,
+        default=None,
         title="Solver version",
         description="Internal usage only. Default solver version to use for web runs.",
     )
 
     worker_group: str | None = Field(
-        None,
+        default=None,
         title="Worker group",
         description="Internal usage only. Default worker group to use for web runs.",
     )
 
     simulation_type: str = Field(
-        "tidy3d",
+        default="tidy3d",
         title="Simulation type",
         description="Internal usage only. Default simulation type label for uploaded tasks.",
     )
 
     additional_payload: dict[str, Any] | None = Field(
-        None,
+        default=None,
         title="Additional payload",
         description="Internal usage only. Additional submit payload serialized to JSON and sent "
         "under 'additionalPayload'.",
     )
 
     pay_type: str = Field(
-        "AUTO",
+        default="AUTO",
         title="Payment type",
         description="Internal usage only. Default payment type for web runs.",
     )
@@ -427,19 +645,19 @@ class VgpuConfig(ConfigSection):
     """Default vGPU configuration for web runs."""
 
     priority: int | None = Field(
-        None,
+        default=None,
         title="Priority",
         description="Default queue priority for vGPU runs (1 = lowest, 10 = highest).",
     )
 
-    vgpu_allocation: int | None = Field(
-        None,
+    vgpu_allocation: StrictInt | None = Field(
+        default=None,
         title="vGPU allocation",
         description="Default virtual GPU allocation for vGPU runs.",
     )
 
     ignore_memory_limit: bool | None = Field(
-        None,
+        default=None,
         title="Ignore memory limit",
         description="Default flag to allow vGPU runs above the estimated memory limit.",
     )
@@ -458,10 +676,8 @@ class VgpuConfig(ConfigSection):
     def _validate_vgpu_allocation(cls, value: int | None) -> int | None:
         if value is None:
             return value
-        if value not in VALID_VGPU_ALLOCATIONS:
-            raise ValueError(
-                f"vgpu_allocation must be one of {list(VALID_VGPU_ALLOCATIONS)} if specified."
-            )
+        if value < 1:
+            raise ValueError(f"vgpu_allocation={value} must be at least 1.")
         return value
 
 
@@ -469,39 +685,39 @@ class WebConfig(ConfigSection):
     """Web/HTTP configuration."""
 
     apikey: SecretStr | None = Field(
-        None,
+        default=None,
         title="API key",
         description="Tidy3D API key.",
         json_schema_extra={"persist": True},
     )
 
     ssl_verify: bool = Field(
-        True,
+        default=True,
         title="SSL verification",
         description="Verify SSL certificates for API requests.",
     )
 
     enable_caching: bool = Field(
-        True,
+        default=True,
         title="Enable server-side caching",
         description="Allow the web service to return cached simulation results.",
         json_schema_extra={"persist": True},
     )
 
     api_endpoint: str = Field(
-        "https://tidy3d-api.simulation.cloud",
+        default="https://tidy3d-api.simulation.cloud",
         title="API endpoint",
         description="Tidy3D API base URL.",
     )
 
     website_endpoint: str = Field(
-        "https://tidy3d.simulation.cloud",
+        default="https://tidy3d.simulation.cloud",
         title="Website endpoint",
         description="Tidy3D website URL.",
     )
 
     s3_region: str = Field(
-        "us-gov-west-1",
+        default="us-gov-west-1",
         title="S3 region",
         description="AWS S3 region used by the platform.",
     )
@@ -535,7 +751,7 @@ class WebConfig(ConfigSection):
     )
 
     timeout: int = Field(
-        120,
+        default=120,
         title="HTTP timeout",
         description="HTTP request timeout in seconds.",
         ge=0,
@@ -543,7 +759,7 @@ class WebConfig(ConfigSection):
     )
 
     default_num_workers: PositiveInt = Field(
-        10,
+        default=10,
         title="Default batch workers",
         description=(
             "Default worker count for configurable ``Batch`` thread pools when ``num_workers`` "
@@ -552,7 +768,7 @@ class WebConfig(ConfigSection):
     )
 
     ssl_version: str | None = Field(
-        None,
+        default=None,
         title="SSL/TLS version",
         description=(
             "Optional TLS version override to enforce for requests. Accepts values such as "
@@ -662,7 +878,7 @@ class LocalCacheConfig(ConfigSection):
     """Settings controlling the optional local simulation cache."""
 
     enabled: bool = Field(
-        True,
+        default=True,
         title="Enable cache",
         description="Enable or disable the local simulation cache.",
         json_schema_extra={"persist": True},
@@ -676,14 +892,14 @@ class LocalCacheConfig(ConfigSection):
     )
 
     max_size_gb: NonNegativeFloat = Field(
-        10.0,
+        default=10.0,
         title="Maximum cache size (GB)",
         description="Maximum cache size in gigabytes. Set to 0 for no size limit.",
         json_schema_extra={"persist": True},
     )
 
     max_entries: NonNegativeInt = Field(
-        0,
+        default=0,
         title="Maximum cache entries",
         description="Maximum number of cache entries. Set to 0 for no limit.",
         json_schema_extra={"persist": True},
@@ -707,13 +923,13 @@ class BatchDataCacheConfig(ConfigSection):
     """Settings controlling in-memory caching for batch data."""
 
     enabled: bool = Field(
-        True,
+        default=True,
         title="Enable batch data cache",
         description="Cache batch results in memory when files are below the size threshold.",
     )
 
     max_total_size_gb: NonNegativeFloat = Field(
-        1.0,
+        default=1.0,
         title="Maximum total batch data size (GB)",
         description=(
             "Cache batch task data only when the combined size of all task data files is at or "
@@ -735,9 +951,22 @@ class ValidationConfig(ConfigSection):
             "validator that normalises or derives a value, and serialization, which makes building "
             "and loading models several times faster; use it for data that was already validated, "
             "such as files accepted by the server. Never written to disk, not even in a named "
-            "profile. 'validate_pre_upload' is unaffected."
+            "profile. Required pre-upload checks are unaffected; the optional port-to-PML "
+            "warning runs only in full mode."
         ),
         json_schema_extra={"persist": False},
+    )
+
+    check_ports_reach_pml: bool = Field(
+        default=False,
+        title="Check mode ports reach PML",
+        description=(
+            "Enable pre-upload warnings for mode ports near an absorbing boundary whose "
+            "connected structures do not span the full absorbing layer. Runs only in full "
+            "validation mode. 'Simulation.check_ports_reach_pml()' can be called explicitly "
+            "in either mode, regardless of this setting."
+        ),
+        json_schema_extra={"persist": True},
     )
 
 
@@ -774,4 +1003,5 @@ __all__ = [
     "SimulationConfig",
     "ValidationConfig",
     "WebConfig",
+    "WorkspaceConfig",
 ]

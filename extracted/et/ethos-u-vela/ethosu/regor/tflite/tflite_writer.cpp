@@ -236,6 +236,12 @@ std::unique_ptr<const uint8_t[]> TfLiteWriter::SerialiseImpl(const std::vector<s
             }
 
             std::vector<int> inputs, outputs, intermediates;
+            for ( const auto &[usage, connection] : operation->Inputs().pairs() )
+            {
+                // Metadata dependencies are serialized as tensors, but are not TFLite operator arguments.
+                if ( GetUsageType(usage) == TensorUsage::Passthrough )
+                    SerialisedTensorIndex(connection.tensor.get(), tensor_address_map, *graph);
+            }
             for ( const auto &tensor : SortedInputTensors(operation, type) )
             {
                 // Skip placeholder tensors
@@ -492,6 +498,7 @@ std::vector<const Tensor *> TfLiteWriter::SortedInputTensors(const Operation *op
         // If we don't have tensor indices for this op type, use the tensor order we have
         for ( const auto &tensorEntry : operation->Inputs().pairs() )
         {
+            if ( GetUsageType(tensorEntry.first) == TensorUsage::Passthrough ) continue;
             tensors.push_back(tensorEntry.second.tensor.get());
         }
     }
@@ -548,7 +555,42 @@ flatbuffers::Offset<tflite::Tensor> TfLiteWriter::SerialiseTensor(const Tensor *
 
         if ( tflite_tensor->quantization() )
         {
-            quantization = FlatbufferUtils::CopyTable(_flatbuffer, tflite_tensor->quantization());
+            const auto quant = tflite_tensor->quantization();
+            if ( const auto blockwise = quant->details_as_BlockwiseQuantization() )
+            {
+                const auto RemapTensorIndex = [&](int originalIndex)
+                {
+                    if ( originalIndex == -1 ) return -1;
+                    const auto usage = MakeTensorUsage(TensorUsage::Passthrough, originalIndex);
+                    for ( const auto *operations : {&tensor->Readers(), &tensor->Writers()} )
+                    {
+                        for ( const auto &operation : *operations )
+                        {
+                            if ( const auto connection = operation->Input(usage) )
+                            {
+                                const auto it = _tensors.find(connection->tensor.get());
+                                if ( it == _tensors.end() || it->second < 0 )
+                                    throw std::runtime_error("Blockwise quantization tensor has not been serialised");
+                                return it->second;
+                            }
+                        }
+                    }
+                    throw std::runtime_error("Missing blockwise quantization tensor");
+                };
+                const int scales = RemapTensorIndex(blockwise->scales());
+                const int zeroPoints = RemapTensorIndex(blockwise->zero_points());
+                const auto details = tflite::CreateBlockwiseQuantization(_flatbuffer, scales, zeroPoints, blockwise->block_size());
+                quantization = tflite::CreateQuantizationParameters(_flatbuffer,
+                    FlatbufferUtils::CopyVector(_flatbuffer, quant->min()),
+                    FlatbufferUtils::CopyVector(_flatbuffer, quant->max()),
+                    FlatbufferUtils::CopyVector(_flatbuffer, quant->scale()),
+                    FlatbufferUtils::CopyVector(_flatbuffer, quant->zero_point()),
+                    tflite::QuantizationDetails::BlockwiseQuantization, details.Union(), quant->quantized_dimension());
+            }
+            else
+            {
+                quantization = FlatbufferUtils::CopyTable(_flatbuffer, quant);
+            }
         }
 
         is_variable = tflite_tensor->is_variable();

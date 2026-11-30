@@ -35,21 +35,54 @@ from .paginator import (
     DescribeWorkspacesConnectionStatusPaginator,
     DescribeWorkspacesPaginator,
     ListAccountLinksPaginator,
+    ListAccountModelsPaginator,
+    ListAgentEnforcedPoliciesPaginator,
+    ListAgenticConnectorsPaginator,
+    ListAgenticContextsPaginator,
+    ListAgenticPersonaConfigurationsPaginator,
     ListAvailableManagementCidrRangesPaginator,
+    ListSupportedModelsPaginator,
+    ListWorkspaceEnforcedPoliciesPaginator,
 )
 from .type_defs import (
     AcceptAccountLinkInvitationRequestTypeDef,
     AcceptAccountLinkInvitationResultTypeDef,
+    AssociateAccountModelsRequestTypeDef,
+    AssociateAgentEnforcedPolicyRequestTypeDef,
     AssociateConnectionAliasRequestTypeDef,
     AssociateConnectionAliasResultTypeDef,
     AssociateIpGroupsRequestTypeDef,
+    AssociateWorkspaceAgenticConnectorsRequestTypeDef,
+    AssociateWorkspaceAgenticContextsRequestTypeDef,
     AssociateWorkspaceApplicationRequestTypeDef,
     AssociateWorkspaceApplicationResultTypeDef,
+    AssociateWorkspaceEnforcedPolicyRequestTypeDef,
+    AssociateWorkspaceModelsRequestTypeDef,
     AuthorizeIpRulesRequestTypeDef,
+    BatchGetAgentEnforcedPolicyRequestTypeDef,
+    BatchGetAgentEnforcedPolicyResultTypeDef,
+    BatchGetAgenticConnectorRequestTypeDef,
+    BatchGetAgenticConnectorResultTypeDef,
+    BatchGetAgenticContextMetadataRequestTypeDef,
+    BatchGetAgenticContextMetadataResultTypeDef,
+    BatchGetAgenticPersonaConfigurationRequestTypeDef,
+    BatchGetAgenticPersonaConfigurationResultTypeDef,
+    BatchGetAgentRuntimeRequestTypeDef,
+    BatchGetAgentRuntimeResultTypeDef,
+    BatchGetModelRequestTypeDef,
+    BatchGetModelResultTypeDef,
+    BatchGetWorkspaceEnforcedPolicyRequestTypeDef,
+    BatchGetWorkspaceEnforcedPolicyResultTypeDef,
     CopyWorkspaceImageRequestTypeDef,
     CopyWorkspaceImageResultTypeDef,
     CreateAccountLinkInvitationRequestTypeDef,
     CreateAccountLinkInvitationResultTypeDef,
+    CreateAgentEnforcedPolicyRequestTypeDef,
+    CreateAgentEnforcedPolicyResultTypeDef,
+    CreateAgenticContextRequestTypeDef,
+    CreateAgenticContextResultTypeDef,
+    CreateAgenticPersonaConfigurationRequestTypeDef,
+    CreateAgenticPersonaConfigurationResultTypeDef,
     CreateConnectClientAddInRequestTypeDef,
     CreateConnectClientAddInResultTypeDef,
     CreateConnectionAliasRequestTypeDef,
@@ -63,6 +96,8 @@ from .type_defs import (
     CreateUpdatedWorkspaceImageResultTypeDef,
     CreateWorkspaceBundleRequestTypeDef,
     CreateWorkspaceBundleResultTypeDef,
+    CreateWorkspaceEnforcedPolicyRequestTypeDef,
+    CreateWorkspaceEnforcedPolicyResultTypeDef,
     CreateWorkspaceImageRequestTypeDef,
     CreateWorkspaceImageResultTypeDef,
     CreateWorkspacesPoolRequestTypeDef,
@@ -71,12 +106,16 @@ from .type_defs import (
     CreateWorkspacesResultTypeDef,
     DeleteAccountLinkInvitationRequestTypeDef,
     DeleteAccountLinkInvitationResultTypeDef,
+    DeleteAgentEnforcedPolicyRequestTypeDef,
+    DeleteAgenticContextRequestTypeDef,
+    DeleteAgenticPersonaConfigurationRequestTypeDef,
     DeleteClientBrandingRequestTypeDef,
     DeleteConnectClientAddInRequestTypeDef,
     DeleteConnectionAliasRequestTypeDef,
     DeleteIpGroupRequestTypeDef,
     DeleteTagsRequestTypeDef,
     DeleteWorkspaceBundleRequestTypeDef,
+    DeleteWorkspaceEnforcedPolicyRequestTypeDef,
     DeleteWorkspaceImageRequestTypeDef,
     DeployWorkspaceApplicationsRequestTypeDef,
     DeployWorkspaceApplicationsResultTypeDef,
@@ -128,12 +167,21 @@ from .type_defs import (
     DescribeWorkspacesPoolsResultTypeDef,
     DescribeWorkspacesRequestTypeDef,
     DescribeWorkspacesResultTypeDef,
+    DisassociateAccountModelsRequestTypeDef,
     DisassociateConnectionAliasRequestTypeDef,
     DisassociateIpGroupsRequestTypeDef,
+    DisassociateWorkspaceAgenticConnectorsRequestTypeDef,
+    DisassociateWorkspaceAgenticContextsRequestTypeDef,
     DisassociateWorkspaceApplicationRequestTypeDef,
     DisassociateWorkspaceApplicationResultTypeDef,
+    DisassociateWorkspaceModelsRequestTypeDef,
     GetAccountLinkRequestTypeDef,
     GetAccountLinkResultTypeDef,
+    GetAgenticAccountSetupResultTypeDef,
+    GetAgenticContextRequestTypeDef,
+    GetAgenticContextResultTypeDef,
+    GetAgenticWorkspaceConfigurationRequestTypeDef,
+    GetAgenticWorkspaceConfigurationResultTypeDef,
     ImportClientBrandingRequestTypeDef,
     ImportClientBrandingResultTypeDef,
     ImportCustomWorkspaceImageRequestTypeDef,
@@ -142,8 +190,22 @@ from .type_defs import (
     ImportWorkspaceImageResultTypeDef,
     ListAccountLinksRequestTypeDef,
     ListAccountLinksResultTypeDef,
+    ListAccountModelsRequestTypeDef,
+    ListAccountModelsResultTypeDef,
+    ListAgentEnforcedPoliciesRequestTypeDef,
+    ListAgentEnforcedPoliciesResultTypeDef,
+    ListAgenticConnectorsRequestTypeDef,
+    ListAgenticConnectorsResultTypeDef,
+    ListAgenticContextsRequestTypeDef,
+    ListAgenticContextsResultTypeDef,
+    ListAgenticPersonaConfigurationsRequestTypeDef,
+    ListAgenticPersonaConfigurationsResultTypeDef,
     ListAvailableManagementCidrRangesRequestTypeDef,
     ListAvailableManagementCidrRangesResultTypeDef,
+    ListSupportedModelsRequestTypeDef,
+    ListSupportedModelsResultTypeDef,
+    ListWorkspaceEnforcedPoliciesRequestTypeDef,
+    ListWorkspaceEnforcedPoliciesResultTypeDef,
     MigrateWorkspaceRequestTypeDef,
     MigrateWorkspaceResultTypeDef,
     ModifyAccountRequestTypeDef,
@@ -168,6 +230,8 @@ from .type_defs import (
     RejectAccountLinkInvitationResultTypeDef,
     RestoreWorkspaceRequestTypeDef,
     RevokeIpRulesRequestTypeDef,
+    StartAgenticAccountSetupRequestTypeDef,
+    StartAgenticAccountSetupResultTypeDef,
     StartWorkspacesPoolRequestTypeDef,
     StartWorkspacesRequestTypeDef,
     StartWorkspacesResultTypeDef,
@@ -178,6 +242,8 @@ from .type_defs import (
     TerminateWorkspacesPoolSessionRequestTypeDef,
     TerminateWorkspacesRequestTypeDef,
     TerminateWorkspacesResultTypeDef,
+    UpdateAgenticConnectorActivationStatusRequestTypeDef,
+    UpdateAgenticConnectorActivationStatusResultTypeDef,
     UpdateConnectClientAddInRequestTypeDef,
     UpdateConnectionAliasPermissionRequestTypeDef,
     UpdateRulesOfIpGroupRequestTypeDef,
@@ -210,6 +276,7 @@ class Exceptions(BaseClientExceptions):
     OperatingSystemNotCompatibleException: type[BotocoreClientError]
     OperationInProgressException: type[BotocoreClientError]
     OperationNotSupportedException: type[BotocoreClientError]
+    PolicyApplyFailedException: type[BotocoreClientError]
     ResourceAlreadyExistsException: type[BotocoreClientError]
     ResourceAssociatedException: type[BotocoreClientError]
     ResourceCreationFailedException: type[BotocoreClientError]
@@ -217,6 +284,8 @@ class Exceptions(BaseClientExceptions):
     ResourceLimitExceededException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     ResourceUnavailableException: type[BotocoreClientError]
+    ServiceQuotaExceededException: type[BotocoreClientError]
+    ThrottlingException: type[BotocoreClientError]
     UnsupportedNetworkConfigurationException: type[BotocoreClientError]
     UnsupportedWorkspaceConfigurationException: type[BotocoreClientError]
     ValidationException: type[BotocoreClientError]
@@ -268,6 +337,27 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#accept_account_link_invitation)
         """
 
+    def associate_account_models(
+        self, **kwargs: Unpack[AssociateAccountModelsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Adds models from the supported model catalog to your account's model list.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/associate_account_models.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#associate_account_models)
+        """
+
+    def associate_agent_enforced_policy(
+        self, **kwargs: Unpack[AssociateAgentEnforcedPolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Associates an agent-enforced policy with the specified WorkSpace, replacing its
+        current agent-enforced policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/associate_agent_enforced_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#associate_agent_enforced_policy)
+        """
+
     def associate_connection_alias(
         self, **kwargs: Unpack[AssociateConnectionAliasRequestTypeDef]
     ) -> AssociateConnectionAliasResultTypeDef:
@@ -289,6 +379,26 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#associate_ip_groups)
         """
 
+    def associate_workspace_agentic_connectors(
+        self, **kwargs: Unpack[AssociateWorkspaceAgenticConnectorsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Associates agentic connectors with the specified WorkSpace.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/associate_workspace_agentic_connectors.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#associate_workspace_agentic_connectors)
+        """
+
+    def associate_workspace_agentic_contexts(
+        self, **kwargs: Unpack[AssociateWorkspaceAgenticContextsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Associates agentic contexts with the specified WorkSpace.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/associate_workspace_agentic_contexts.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#associate_workspace_agentic_contexts)
+        """
+
     def associate_workspace_application(
         self, **kwargs: Unpack[AssociateWorkspaceApplicationRequestTypeDef]
     ) -> AssociateWorkspaceApplicationResultTypeDef:
@@ -299,6 +409,27 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#associate_workspace_application)
         """
 
+    def associate_workspace_enforced_policy(
+        self, **kwargs: Unpack[AssociateWorkspaceEnforcedPolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Associates a WorkSpace-enforced policy with the specified WorkSpace, replacing
+        its current WorkSpace-enforced policy.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/associate_workspace_enforced_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#associate_workspace_enforced_policy)
+        """
+
+    def associate_workspace_models(
+        self, **kwargs: Unpack[AssociateWorkspaceModelsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Associates models with the specified WorkSpace.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/associate_workspace_models.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#associate_workspace_models)
+        """
+
     def authorize_ip_rules(
         self, **kwargs: Unpack[AuthorizeIpRulesRequestTypeDef]
     ) -> dict[str, Any]:
@@ -307,6 +438,76 @@ class WorkSpacesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/authorize_ip_rules.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#authorize_ip_rules)
+        """
+
+    def batch_get_agent_enforced_policy(
+        self, **kwargs: Unpack[BatchGetAgentEnforcedPolicyRequestTypeDef]
+    ) -> BatchGetAgentEnforcedPolicyResultTypeDef:
+        """
+        Describes the specified agent-enforced policies.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/batch_get_agent_enforced_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#batch_get_agent_enforced_policy)
+        """
+
+    def batch_get_agent_runtime(
+        self, **kwargs: Unpack[BatchGetAgentRuntimeRequestTypeDef]
+    ) -> BatchGetAgentRuntimeResultTypeDef:
+        """
+        Describes the specified agent runtimes.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/batch_get_agent_runtime.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#batch_get_agent_runtime)
+        """
+
+    def batch_get_agentic_connector(
+        self, **kwargs: Unpack[BatchGetAgenticConnectorRequestTypeDef]
+    ) -> BatchGetAgenticConnectorResultTypeDef:
+        """
+        Describes the specified agentic connectors.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/batch_get_agentic_connector.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#batch_get_agentic_connector)
+        """
+
+    def batch_get_agentic_context_metadata(
+        self, **kwargs: Unpack[BatchGetAgenticContextMetadataRequestTypeDef]
+    ) -> BatchGetAgenticContextMetadataResultTypeDef:
+        """
+        Describes the specified agentic contexts, without their bodies.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/batch_get_agentic_context_metadata.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#batch_get_agentic_context_metadata)
+        """
+
+    def batch_get_agentic_persona_configuration(
+        self, **kwargs: Unpack[BatchGetAgenticPersonaConfigurationRequestTypeDef]
+    ) -> BatchGetAgenticPersonaConfigurationResultTypeDef:
+        """
+        Describes the specified agentic persona configurations.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/batch_get_agentic_persona_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#batch_get_agentic_persona_configuration)
+        """
+
+    def batch_get_model(
+        self, **kwargs: Unpack[BatchGetModelRequestTypeDef]
+    ) -> BatchGetModelResultTypeDef:
+        """
+        Describes the specified models from the supported model catalog.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/batch_get_model.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#batch_get_model)
+        """
+
+    def batch_get_workspace_enforced_policy(
+        self, **kwargs: Unpack[BatchGetWorkspaceEnforcedPolicyRequestTypeDef]
+    ) -> BatchGetWorkspaceEnforcedPolicyResultTypeDef:
+        """
+        Describes the specified WorkSpace-enforced policies.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/batch_get_workspace_enforced_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#batch_get_workspace_enforced_policy)
         """
 
     def copy_workspace_image(
@@ -327,6 +528,38 @@ class WorkSpacesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/create_account_link_invitation.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#create_account_link_invitation)
+        """
+
+    def create_agent_enforced_policy(
+        self, **kwargs: Unpack[CreateAgentEnforcedPolicyRequestTypeDef]
+    ) -> CreateAgentEnforcedPolicyResultTypeDef:
+        """
+        Creates an agent-enforced policy, which the agent on the WorkSpace applies.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/create_agent_enforced_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#create_agent_enforced_policy)
+        """
+
+    def create_agentic_context(
+        self, **kwargs: Unpack[CreateAgenticContextRequestTypeDef]
+    ) -> CreateAgenticContextResultTypeDef:
+        """
+        Creates an agentic context, which is Markdown content that the service writes
+        to a file on the WorkSpace for the agent to use.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/create_agentic_context.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#create_agentic_context)
+        """
+
+    def create_agentic_persona_configuration(
+        self, **kwargs: Unpack[CreateAgenticPersonaConfigurationRequestTypeDef]
+    ) -> CreateAgenticPersonaConfigurationResultTypeDef:
+        """
+        Creates an Amazon WorkSpaces agentic persona configuration with the specified
+        models, connectors, contexts, and enforced policies.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/create_agentic_persona_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#create_agentic_persona_configuration)
         """
 
     def create_connect_client_add_in(
@@ -397,6 +630,16 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#create_workspace_bundle)
         """
 
+    def create_workspace_enforced_policy(
+        self, **kwargs: Unpack[CreateWorkspaceEnforcedPolicyRequestTypeDef]
+    ) -> CreateWorkspaceEnforcedPolicyResultTypeDef:
+        """
+        Creates a WorkSpace-enforced policy, which the WorkSpace applies.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/create_workspace_enforced_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#create_workspace_enforced_policy)
+        """
+
     def create_workspace_image(
         self, **kwargs: Unpack[CreateWorkspaceImageRequestTypeDef]
     ) -> CreateWorkspaceImageResultTypeDef:
@@ -436,6 +679,36 @@ class WorkSpacesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/delete_account_link_invitation.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#delete_account_link_invitation)
+        """
+
+    def delete_agent_enforced_policy(
+        self, **kwargs: Unpack[DeleteAgentEnforcedPolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes an agent-enforced policy that you created.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/delete_agent_enforced_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#delete_agent_enforced_policy)
+        """
+
+    def delete_agentic_context(
+        self, **kwargs: Unpack[DeleteAgenticContextRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes an agentic context.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/delete_agentic_context.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#delete_agentic_context)
+        """
+
+    def delete_agentic_persona_configuration(
+        self, **kwargs: Unpack[DeleteAgenticPersonaConfigurationRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes an agentic persona configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/delete_agentic_persona_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#delete_agentic_persona_configuration)
         """
 
     def delete_client_branding(
@@ -493,6 +766,16 @@ class WorkSpacesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/delete_workspace_bundle.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#delete_workspace_bundle)
+        """
+
+    def delete_workspace_enforced_policy(
+        self, **kwargs: Unpack[DeleteWorkspaceEnforcedPolicyRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes a WorkSpace-enforced policy that you created.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/delete_workspace_enforced_policy.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#delete_workspace_enforced_policy)
         """
 
     def delete_workspace_image(
@@ -774,6 +1057,16 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#describe_workspaces_pools)
         """
 
+    def disassociate_account_models(
+        self, **kwargs: Unpack[DisassociateAccountModelsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Removes models from your account's model list.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/disassociate_account_models.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#disassociate_account_models)
+        """
+
     def disassociate_connection_alias(
         self, **kwargs: Unpack[DisassociateConnectionAliasRequestTypeDef]
     ) -> dict[str, Any]:
@@ -795,6 +1088,26 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#disassociate_ip_groups)
         """
 
+    def disassociate_workspace_agentic_connectors(
+        self, **kwargs: Unpack[DisassociateWorkspaceAgenticConnectorsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Disassociates agentic connectors from the specified WorkSpace.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/disassociate_workspace_agentic_connectors.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#disassociate_workspace_agentic_connectors)
+        """
+
+    def disassociate_workspace_agentic_contexts(
+        self, **kwargs: Unpack[DisassociateWorkspaceAgenticContextsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Disassociates agentic contexts from the specified WorkSpace.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/disassociate_workspace_agentic_contexts.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#disassociate_workspace_agentic_contexts)
+        """
+
     def disassociate_workspace_application(
         self, **kwargs: Unpack[DisassociateWorkspaceApplicationRequestTypeDef]
     ) -> DisassociateWorkspaceApplicationResultTypeDef:
@@ -805,6 +1118,16 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#disassociate_workspace_application)
         """
 
+    def disassociate_workspace_models(
+        self, **kwargs: Unpack[DisassociateWorkspaceModelsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Disassociates models from the specified WorkSpace.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/disassociate_workspace_models.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#disassociate_workspace_models)
+        """
+
     def get_account_link(
         self, **kwargs: Unpack[GetAccountLinkRequestTypeDef]
     ) -> GetAccountLinkResultTypeDef:
@@ -813,6 +1136,36 @@ class WorkSpacesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_account_link.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_account_link)
+        """
+
+    def get_agentic_account_setup(self) -> GetAgenticAccountSetupResultTypeDef:
+        """
+        Describes the agentic setup of your account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_agentic_account_setup.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_agentic_account_setup)
+        """
+
+    def get_agentic_context(
+        self, **kwargs: Unpack[GetAgenticContextRequestTypeDef]
+    ) -> GetAgenticContextResultTypeDef:
+        """
+        Describes an agentic context, including its body.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_agentic_context.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_agentic_context)
+        """
+
+    def get_agentic_workspace_configuration(
+        self, **kwargs: Unpack[GetAgenticWorkspaceConfigurationRequestTypeDef]
+    ) -> GetAgenticWorkspaceConfigurationResultTypeDef:
+        """
+        Describes the agentic configuration of the specified WorkSpace, including its
+        models, agent runtime, connectors, contexts, enforced policies, and agent
+        health.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_agentic_workspace_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_agentic_workspace_configuration)
         """
 
     def import_client_branding(
@@ -857,6 +1210,58 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_account_links)
         """
 
+    def list_account_models(
+        self, **kwargs: Unpack[ListAccountModelsRequestTypeDef]
+    ) -> ListAccountModelsResultTypeDef:
+        """
+        Lists the models on your account's model list, sorted by model ID.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/list_account_models.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_account_models)
+        """
+
+    def list_agent_enforced_policies(
+        self, **kwargs: Unpack[ListAgentEnforcedPoliciesRequestTypeDef]
+    ) -> ListAgentEnforcedPoliciesResultTypeDef:
+        """
+        Lists the agent-enforced policies that you can use, including policies that
+        Amazon owns.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/list_agent_enforced_policies.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_agent_enforced_policies)
+        """
+
+    def list_agentic_connectors(
+        self, **kwargs: Unpack[ListAgenticConnectorsRequestTypeDef]
+    ) -> ListAgenticConnectorsResultTypeDef:
+        """
+        Lists the agentic connectors available to your account, with their activation
+        status.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/list_agentic_connectors.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_agentic_connectors)
+        """
+
+    def list_agentic_contexts(
+        self, **kwargs: Unpack[ListAgenticContextsRequestTypeDef]
+    ) -> ListAgenticContextsResultTypeDef:
+        """
+        Lists the agentic contexts in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/list_agentic_contexts.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_agentic_contexts)
+        """
+
+    def list_agentic_persona_configurations(
+        self, **kwargs: Unpack[ListAgenticPersonaConfigurationsRequestTypeDef]
+    ) -> ListAgenticPersonaConfigurationsResultTypeDef:
+        """
+        Lists the agentic persona configurations in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/list_agentic_persona_configurations.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_agentic_persona_configurations)
+        """
+
     def list_available_management_cidr_ranges(
         self, **kwargs: Unpack[ListAvailableManagementCidrRangesRequestTypeDef]
     ) -> ListAvailableManagementCidrRangesResultTypeDef:
@@ -867,6 +1272,28 @@ class WorkSpacesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/list_available_management_cidr_ranges.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_available_management_cidr_ranges)
+        """
+
+    def list_supported_models(
+        self, **kwargs: Unpack[ListSupportedModelsRequestTypeDef]
+    ) -> ListSupportedModelsResultTypeDef:
+        """
+        Lists the models that you can add to your account's model list, sorted by model
+        ID.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/list_supported_models.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_supported_models)
+        """
+
+    def list_workspace_enforced_policies(
+        self, **kwargs: Unpack[ListWorkspaceEnforcedPoliciesRequestTypeDef]
+    ) -> ListWorkspaceEnforcedPoliciesResultTypeDef:
+        """
+        Lists the WorkSpace-enforced policies that you can use, including policies that
+        Amazon owns.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/list_workspace_enforced_policies.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#list_workspace_enforced_policies)
         """
 
     def migrate_workspace(
@@ -1052,6 +1479,16 @@ class WorkSpacesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#revoke_ip_rules)
         """
 
+    def start_agentic_account_setup(
+        self, **kwargs: Unpack[StartAgenticAccountSetupRequestTypeDef]
+    ) -> StartAgenticAccountSetupResultTypeDef:
+        """
+        Starts setting up Agentic WorkSpaces for your account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/start_agentic_account_setup.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#start_agentic_account_setup)
+        """
+
     def start_workspaces(
         self, **kwargs: Unpack[StartWorkspacesRequestTypeDef]
     ) -> StartWorkspacesResultTypeDef:
@@ -1124,6 +1561,16 @@ class WorkSpacesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/terminate_workspaces_pool_session.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#terminate_workspaces_pool_session)
+        """
+
+    def update_agentic_connector_activation_status(
+        self, **kwargs: Unpack[UpdateAgenticConnectorActivationStatusRequestTypeDef]
+    ) -> UpdateAgenticConnectorActivationStatusResultTypeDef:
+        """
+        Activates or deactivates an agentic connector for your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/update_agentic_connector_activation_status.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#update_agentic_connector_activation_status)
         """
 
     def update_connect_client_add_in(
@@ -1280,8 +1727,85 @@ class WorkSpacesClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_account_models"]
+    ) -> ListAccountModelsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agent_enforced_policies"]
+    ) -> ListAgentEnforcedPoliciesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agentic_connectors"]
+    ) -> ListAgenticConnectorsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agentic_contexts"]
+    ) -> ListAgenticContextsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_agentic_persona_configurations"]
+    ) -> ListAgenticPersonaConfigurationsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_available_management_cidr_ranges"]
     ) -> ListAvailableManagementCidrRangesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_supported_models"]
+    ) -> ListSupportedModelsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_workspace_enforced_policies"]
+    ) -> ListWorkspaceEnforcedPoliciesPaginator:
         """
         Create a paginator for an operation.
 

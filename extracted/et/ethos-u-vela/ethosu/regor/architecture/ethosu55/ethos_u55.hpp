@@ -121,27 +121,26 @@ public:
 class EthosU55OpGroup : public ArchitectureOpGroup
 {
     friend class ArchEthosU55;
-
-    using OpInfo = ArchitectureOpGroupQuery;
-
-    struct InternalOpInfo
+    struct OpInfo : ArchitectureOpGroupQuery
     {
-        std::vector<int> dependsOn;
+        std::vector<UniqueId> dependsOn;
     };
 
 private:
     std::array<OpInfo, 2> _ops;
-    std::array<InternalOpInfo, 2> _opsInternal;
     int _opsCount = 0;
     std::unordered_set<UniqueId> _fusedTensors;
     Flags<Requirement> _requirements = Requirement::None;
 
 public:
-    int Add(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn = {}) override;
+    Result Add(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn = {}) override;
     bool NeedsAllocation(UniqueId TensorUID) override;
     Flags<Requirement> Requirements() override { return _requirements; };
     const OpInfo *begin() { return _ops.data(); }
     const OpInfo *end() { return _ops.data() + _opsCount; }
+
+private:
+    int OpIDToIndex(UniqueId opUID);
 };
 
 /// <summary>
@@ -204,7 +203,7 @@ public:
     bool ParseConfig(IniReader *reader) override;
 
     std::unique_ptr<ArchitectureOpConfig> GetOpConfig(OpType opType, const ArchitectureConfigQuery &query) override;
-    std::unique_ptr<ArchitectureOpGroup> CreateOpGroup(const ArchitectureOpGroupQuery &op) override;
+    std::unique_ptr<ArchitectureOpGroup> CreateOpGroup() override;
     class WeightEncoder *WeightEncoder() override { return _weightEncoder.get(); }
     IRegisterCommandStreamGenerator *RegisterCommandStreamGenerator() override { return _rcsGenerator.get(); }
     IArchitectureConstraints *Constraints() override { return _constraints.get(); }

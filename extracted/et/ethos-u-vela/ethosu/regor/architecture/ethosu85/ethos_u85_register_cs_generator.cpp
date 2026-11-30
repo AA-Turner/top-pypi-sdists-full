@@ -53,6 +53,11 @@ constexpr uint16_t OpCode(uint64_t cmd)
 {
     return uint16_t(cmd & 0xFFFF);
 }
+
+int DecodeHwOp(uint32_t command)
+{
+    return int(command & 0x3FFF);
+}
 }  // namespace
 
 void EthosU85Emitter::ClearRegisters()
@@ -595,6 +600,10 @@ uint32_t EthosU85RCSGenerator::ToRegion(const MemArea &memArea)
     {
         region = BasePointerIndex::Mem2Mem;
     }
+    else if ( memArea == _arch->PersistentMemory() )
+    {
+        region = BasePointerIndex::PersistentTensor;
+    }
     else
     {
         assert(memArea == _arch->ReadonlyMemory());
@@ -645,44 +654,67 @@ int EthosU85RCSGenerator::CalcCommandWaits(const MemoryAccesses &opAccesses, std
 }
 
 // Returns LUT slot to be used for the given LUT operation.
-// Sets alreadyInLutMem to true if the LUT is already in SHRAM.
+// Sets alreadyInLutMem to true if the LUT is already loaded.
 int EthosU85RCSGenerator::AllocateLutSlot(std::vector<LutSlot> &lutSlots, const MemArea &memArea, Address address,
-    int lutSize, int timestamp, bool &alreadyInLutMem)
+    int lutSize, UniqueId opId, int timestamp, bool &alreadyInLutMem)
 {
     alreadyInLutMem = false;
     int lutSlotSize = ArchEthosU85::LUT_SLOT_SIZE;
-    assert(lutSize % lutSlotSize == 0);
+    assert(lutSize != 0 && lutSize % lutSlotSize == 0);
 
     int sizeInSlots = lutSize / lutSlotSize;
     int totalSlots = int(lutSlots.size());
-    if ( sizeInSlots < 0 || sizeInSlots > totalSlots )
+    if ( sizeInSlots <= 0 || sizeInSlots > totalSlots )
     {
         assert(false);
         return 0;
     }
-    // Returns least recently used slot, unless the LUT is already in memory
-    int allocatedSlot = 0;
-    for ( int i = 0; i < totalSlots; i += sizeInSlots )
+    // Cache metadata for the requested LUT.
+    const LutSlot requested{memArea.memory, address, lutSize, timestamp};
+    // Helper that checks whether every slot in a LUT range matches.
+    const auto lutSlotsMatch = [&](int firstSlot)
     {
-        if ( lutSlots[i].memory == memArea.memory && lutSlots[i].address == address && lutSlots[i].sizeBytes == lutSize )
+        for ( int slot = firstSlot; slot < firstSlot + sizeInSlots; ++slot )
         {
-            // LUT is already in SHRAM
-            allocatedSlot = i;
-            alreadyInLutMem = true;
-            break;
+            if ( !lutSlots[slot].Matches(requested) ) return false;
         }
-        assert(allocatedSlot < static_cast<int>(lutSlots.size()));
-        if ( lutSlots[i].lastUsed < lutSlots[allocatedSlot].lastUsed )
-        {
-            allocatedSlot = i;
-        }
+        return true;
+    };
+
+    auto lutSlot = _opToLutSlot.find(opId);
+    int allocatedSlot = 0;
+    if ( lutSlot != _opToLutSlot.end() )
+    {
+        // Reuse the operation's assigned slot, reload if it has been overwritten.
+        allocatedSlot = lutSlot->second;
+        assert(allocatedSlot % sizeInSlots == 0);
+        assert(allocatedSlot + sizeInSlots <= totalSlots);
+        alreadyInLutMem = lutSlotsMatch(allocatedSlot);
     }
+    else
+    {
+        // On first use, reuse a complete matching LUT or select the LRU slot range.
+        for ( int i = 0; i < totalSlots; i += sizeInSlots )
+        {
+            if ( lutSlotsMatch(i) )
+            {
+                allocatedSlot = i;
+                alreadyInLutMem = true;
+                break;
+            }
+            if ( lutSlots[i].lastUsed < lutSlots[allocatedSlot].lastUsed )
+            {
+                allocatedSlot = i;
+            }
+        }
+        // Record the slot chosen for this operation's first use.
+        _opToLutSlot[opId] = allocatedSlot;
+    }
+
+    // Update cache metadata for the entire LUT range.
     for ( int j = allocatedSlot; j < allocatedSlot + sizeInSlots; ++j )
     {
-        lutSlots[j].memory = memArea.memory;
-        lutSlots[j].address = address;
-        lutSlots[j].sizeBytes = lutSize;
-        lutSlots[j].lastUsed = timestamp;
+        lutSlots[j] = requested;
     }
     return allocatedSlot;
 }
@@ -1149,6 +1181,7 @@ void EthosU85RCSGenerator::GenerateActivation(const HLCStripe *stripe, MemoryAcc
         }
 
         // Adjust table for 512 and 1k
+        assert(lutSize != 0 && lutSize % ArchEthosU85::LUT_SLOT_SIZE == 0);
         tableIndex = tableIndex / (lutSize / ArchEthosU85::LUT_SLOT_SIZE);
 
         Address lutStart = Address(tableIndex) * lutSize;
@@ -1659,9 +1692,9 @@ void EthosU85RCSGenerator::UpdateMemoryAccesses(const MemoryAccesses &memoryAcce
 std::unique_ptr<HLCDMA> EthosU85RCSGenerator::CreateLUTDMA(const HLCSubOperation *op, std::vector<LutSlot> &lutSlots, int timestamp)
 {
     const auto &lutTens = op->parameters.lut;
+    // Update lutSlots metadata, return the selected slot, and set whether the LUT is loaded.
     bool alreadyInLutMem;
-    int slot = AllocateLutSlot(lutSlots, lutTens.memArea, lutTens.address, lutTens.sizeBytes, timestamp, alreadyInLutMem);
-    _opToLutSlot[op->srcId] = slot;
+    int slot = AllocateLutSlot(lutSlots, lutTens.memArea, lutTens.address, lutTens.sizeBytes, op->srcId, timestamp, alreadyInLutMem);
 
     if ( !alreadyInLutMem )
     {
@@ -2120,7 +2153,8 @@ bool EthosU85RCSGenerator::GenerateOpGroup(HLCStripe *stripe, HLCStripe *prevOp,
         // Return command mapping information to the caller
         if ( cmdRanges )
         {
-            cmdRanges->emplace_back(stripe->operation->srcId, emitStart, _emit.Position());
+            int hwOp = DecodeHwOp(_emit.CommandStream()[_emit.Position() - 1]);
+            cmdRanges->emplace_back(stripe->operation->srcId, emitStart, _emit.Position(), hwOp);
         }
 
         if ( isChained )

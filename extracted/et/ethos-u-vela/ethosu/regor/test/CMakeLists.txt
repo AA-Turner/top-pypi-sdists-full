@@ -75,3 +75,5 @@ add_catch_test(
     DEPS
         test_common
 )
+
+target_precompile_headers(unit_tests PRIVATE stringmaker_util.hpp)

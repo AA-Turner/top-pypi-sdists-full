@@ -1,11 +1,11 @@
 """Long-WAM deployments in the SDK: its base as the CLI and the policy runtime know it
 (``dreamscale.deploy_bases`` loads it by the family manifest's id).
 
-Scaffolded by scripts/new_model.py, unlisted (``listed_as=None``) until GA. Its deployments run
+Scaffolded by scripts/new_model.py, listed (``listed_as``) since its release. Its deployments run
 the robot preset its transport module declares (dreamscale_core.long_wam_deploy), or a
 custom robot a managed training run trained (its export names its cameras, widths and rate:
 docs/plans/2026-11-14-long-wam-any-robot.md), so `deployments create`, its robot line, Detect's
-lines and its RTC setting are the shared preset base's (deploy_bases/_preset.py), and its
+lines and its RTC setting are the shared preset base's (deploy_bases/preset.py), and its
 sessions' contract is dreamscale.policy.long_wam_deployment. `dreamscale run yam --deployment`
 drives the preset on the Bimanual YAM rig (the same cameras, joint radians and 0-1 grippers as
 π0.5's and Flex-π's YAM deployments; the run loop keeps the tick history its window reads);

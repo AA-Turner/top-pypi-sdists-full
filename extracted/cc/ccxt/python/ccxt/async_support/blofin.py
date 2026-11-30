@@ -6,7 +6,7 @@
 from ccxt.async_support.base.exchange import Exchange
 from ccxt.abstract.blofin import ImplicitAPI
 import hashlib
-from ccxt.base.types import ADL, Balances, Currencies, Currency, CurrencyInterface, DepositAddress, Int, LedgerEntry, Leverage, Leverages, MarginMode, Market, Num, Order, OrderBook, OrderRequest, OrderSide, OrderType, Position, PositionModeInfo, Str, Strings, Ticker, Tickers, FundingRate, Trade, TradingFeeInterface, DepositWithdrawFees, Transaction, FundingRateHistory, TransferEntry
+from ccxt.base.types import ADL, Balances, Currencies, Currency, CurrencyInterface, DepositAddress, Int, LedgerEntry, Leverage, Leverages, LeverageTier, MarginMode, Market, Num, Order, OrderBook, OrderRequest, OrderSide, OrderType, Position, PositionModeInfo, Str, Strings, Ticker, Tickers, FundingRate, Trade, TradingFeeInterface, DepositWithdrawFees, Transaction, FundingRateHistory, TransferEntry
 from ccxt.base.errors import ExchangeError
 from ccxt.base.errors import AuthenticationError
 from ccxt.base.errors import PermissionDenied
@@ -63,7 +63,7 @@ class blofin(Exchange, ImplicitAPI):
                 'createStopOrder': False,
                 'createTakeProfitOrder': True,
                 'createTriggerOrder': True,
-                'editOrder': False,
+                'editOrder': True,
                 'fetchAccounts': False,
                 'fetchBalance': True,
                 'fetchBidsAsks': None,
@@ -100,7 +100,7 @@ class blofin(Exchange, ImplicitAPI):
                 'fetchLeverageTiers': False,
                 'fetchMarginMode': True,
                 'fetchMarginModes': False,
-                'fetchMarketLeverageTiers': False,
+                'fetchMarketLeverageTiers': True,
                 'fetchMarkets': True,
                 'fetchMarkOHLCV': False,
                 'fetchMySettlementHistory': False,
@@ -1725,6 +1725,100 @@ class blofin(Exchange, ImplicitAPI):
         data = self.safe_list(response, 'data', [])
         return self.parse_orders(data)
 
+    async def edit_order(self, id: str, symbol: str, type: OrderType, side: OrderSide, amount: Num = None, price: Num = None, params: dict = {}) -> Order:
+        """
+        edit a trade order
+
+        https://docs.blofin.com/index.html#amend-order
+        https://docs.blofin.com/index.html#amend-algo-order
+        https://docs.blofin.com/index.html#amend-tp%2Fsl-order
+
+        :param str id: order id
+        :param str symbol: unified symbol of the market the order was made in
+        :param str type: 'market' or 'limit'
+        :param str side: 'buy' or 'sell'
+        :param float [amount]: how much of the currency you want to trade in units of the base currency
+        :param float [price]: the price at which the order is to be fulfilled, in units of the quote currency
+        :param dict [params]: extra parameters specific to the exchange API endpoint
+        :param str [params.clientOrderId]: client order id, used instead of the id argument
+        :param boolean [params.trigger]: True if editing a trigger order
+        :param boolean [params.tpsl]: True if editing a tpsl order
+        :param float [params.triggerPrice]: the new trigger price of a trigger order
+        :param float [params.stopLossPrice]: the new stop loss trigger price of a tpsl order
+        :param float [params.takeProfitPrice]: the new take profit trigger price of a tpsl order
+        :param float [params.stopLossLimitPrice]: the new stop loss order price of a tpsl order, when the type is not market
+        :param float [params.takeProfitLimitPrice]: the new take profit order price of a tpsl order, when the type is not market
+        :returns dict: an `order structure <https://docs.ccxt.com/?id=order-structure>`
+        """
+        if self.markets is None:
+            await self.load_markets()
+        market = self.market(symbol)
+        request = {
+            'instId': market['id'],
+        }
+        isTrigger = self.safe_bool(params, 'trigger', False)
+        isTpsl = self.safe_bool_2(params, 'tpsl', 'TPSL', False)
+        clientOrderId = self.safe_string(params, 'clientOrderId')
+        if clientOrderId is not None:
+            request['clientOrderId'] = clientOrderId
+        elif isTpsl:
+            request['tpslId'] = id
+        elif isTrigger:
+            request['algoId'] = id
+        else:
+            request['orderId'] = id
+        if amount is not None:
+            request['newSize'] = self.amount_to_precision(symbol, amount)
+        query = self.omit(params, ['clientOrderId', 'trigger', 'tpsl', 'TPSL', 'triggerPrice', 'stopLossPrice', 'takeProfitPrice', 'stopLossLimitPrice', 'takeProfitLimitPrice'])
+        response = None
+        if isTpsl:
+            stopLossPrice = self.safe_string(params, 'stopLossPrice')
+            if stopLossPrice is not None:
+                request['newSlTriggerPrice'] = self.price_to_precision(symbol, stopLossPrice)
+                slLimitPrice = self.safe_string(params, 'stopLossLimitPrice')
+                if type == 'market':
+                    request['newSlOrderPrice'] = '-1'
+                elif slLimitPrice is not None:
+                    request['newSlOrderPrice'] = self.price_to_precision(symbol, slLimitPrice)
+            takeProfitPrice = self.safe_string(params, 'takeProfitPrice')
+            if takeProfitPrice is not None:
+                request['newTpTriggerPrice'] = self.price_to_precision(symbol, takeProfitPrice)
+                tpLimitPrice = self.safe_string(params, 'takeProfitLimitPrice')
+                if type == 'market':
+                    request['newTpOrderPrice'] = '-1'
+                elif tpLimitPrice is not None:
+                    request['newTpOrderPrice'] = self.price_to_precision(symbol, tpLimitPrice)
+            response = await self.privatePostTradeAmendTpsl(self.extend(request, query))
+        elif isTrigger:
+            triggerPrice = self.safe_string(params, 'triggerPrice')
+            if triggerPrice is not None:
+                request['newTriggerPrice'] = self.price_to_precision(symbol, triggerPrice)
+            if type == 'market':
+                request['newOrderPrice'] = '-1'
+            elif price is not None:
+                request['newOrderPrice'] = self.price_to_precision(symbol, price)
+            response = await self.privatePostTradeAmendAlgo(self.extend(request, query))
+        else:
+            if price is not None:
+                request['newPrice'] = self.price_to_precision(symbol, price)
+            response = await self.privatePostTradeAmendOrder(self.extend(request, query))
+        #
+        #     {
+        #         "code": "0",
+        #         "msg": "Order modified",
+        #         "data": {
+        #             "orderId": "6000004088576",
+        #             "clientOrderId": "",
+        #             "requestId": "",
+        #             "msg": "Order modified",
+        #             "code": "0",
+        #             "ts": "1795184228537"
+        #         }
+        #     }
+        #
+        data = self.safe_dict(response, 'data', {})
+        return self.parse_order(data, market)
+
     async def fetch_order(self, id: str, symbol: Str = None, params: dict = {}) -> Order:
         """
         fetches information on an order made by the user
@@ -2912,6 +3006,62 @@ class blofin(Exchange, ImplicitAPI):
             'stopLossPrice': None,
             'takeProfitPrice': None,
         })
+
+    async def fetch_market_leverage_tiers(self, symbol: str, params: dict = {}) -> list[LeverageTier]:
+        """
+        retrieve information on the maximum leverage, and maintenance margin for trades of varying trade sizes for a single market
+
+        https://docs.blofin.com/index.html#get-position-tiers
+
+        :param str symbol: unified market symbol
+        :param dict [params]: extra parameters specific to the exchange API endpoint
+        :param str [params.marginMode]: 'cross' or 'isolated', default is 'cross'
+        :returns dict: a `leverage tiers structure <https://docs.ccxt.com/?id=leverage-tiers-structure>`
+        """
+        if self.markets is None:
+            await self.load_markets()
+        market = self.market(symbol)
+        marginMode, query = self.handle_margin_mode_and_params('fetchMarketLeverageTiers', params, 'cross')
+        request = {
+            'instId': market['id'],
+            'marginMode': marginMode,
+        }
+        response = await self.publicGetMarketPositionTiers(self.extend(request, query))
+        #
+        #     {
+        #         "code": "0",
+        #         "msg": "success",
+        #         "data": [
+        #             {
+        #                 "symbol": "LTC-USDT",
+        #                 "marginMode": "cross",
+        #                 "minSize": "0",
+        #                 "maxSize": "500",
+        #                 "maintenanceMarginRate": "0.0065",
+        #                 "maxLeverage": "50"
+        #             }
+        #         ]
+        #     }
+        #
+        data = self.safe_list(response, 'data', [])
+        return self.parse_market_leverage_tiers(data, market)
+
+    def parse_market_leverage_tiers(self, info: object, market: Market = None) -> list[LeverageTier]:
+        tiers = []
+        for i in range(0, len(info)):
+            tier = self.safe_dict(info, i)
+            marketId = self.safe_string(tier, 'symbol')
+            tiers.append({
+                'tier': self.sum(i, 1),
+                'symbol': self.safe_symbol(marketId, market),
+                'currency': self.safe_string(market, 'quote'),
+                'minNotional': self.safe_number(tier, 'minSize'),
+                'maxNotional': self.safe_number(tier, 'maxSize'),
+                'maintenanceMarginRate': self.safe_number(tier, 'maintenanceMarginRate'),
+                'maxLeverage': self.safe_number(tier, 'maxLeverage'),
+                'info': tier,
+            })
+        return tiers
 
     async def fetch_leverages(self, symbols: Strings = None, params: dict = {}) -> Leverages:
         """

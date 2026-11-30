@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_acm.type_defs import AcmCertificateMetadataFilterTypeDef
+    from types_boto3_acm.type_defs import AccountScopeOutputTypeDef
 
-    data: AcmCertificateMetadataFilterTypeDef = ...
+    data: AccountScopeOutputTypeDef = ...
     ```
 """
 
@@ -24,34 +24,84 @@ from typing import IO, Any, Union
 from botocore.response import StreamingBody
 
 from .literals import (
+    AccountScopeModeType,
+    AcmCertificateArnMatchType,
+    AcmCertificateExportType,
+    AcmCertificateKeyPairOriginType,
+    AcmCertificateStatusType,
+    AcmCertificateTypeType,
     AcmeAccountStatusType,
     AcmeContactType,
     AcmeDomainValidationFailureReasonType,
     AcmeDomainValidationStatusType,
     AcmeEndpointStatusType,
+    AcmFailureReasonType,
+    AcmMetadataCertificateExportType,
+    AcmMetadataRevocationReasonType,
+    AcmMetadataValidationMethodType,
+    AcmRenewalEligibilityType,
+    AcmRenewalStatusType,
+    AcmRevocationReasonType,
+    AcmUpdateStatusType,
+    AcmValidationMethodType,
     CertificateExportType,
+    CertificateHealthSeverityType,
     CertificateKeyPairOriginType,
     CertificateStatusType,
     CertificateTransparencyLoggingPreferenceType,
     CertificateTypeType,
     CertificateUsageType,
     ComparisonOperatorType,
+    DomainMatchType,
     DomainScopeOptionType,
     DomainStatusType,
     ExtendedKeyUsageNameType,
     FailureReasonType,
+    FindingReasonType,
+    FindingRuleIdType,
+    FindingSeverityType,
+    InventoryAggregateStatusType,
+    InventoryAggregateType,
+    InventoryAssociationStatusType,
+    InventoryCertificateTypeType,
+    InventoryKeyAlgorithmType,
+    InventoryNotificationDeliveryStatusCodeType,
+    InventoryNotificationFrequencyType,
+    InventorySortOrderType,
+    InventoryStatusType,
+    InventoryTierStatusType,
+    InventoryTierType,
+    InventoryUsageStatusType,
+    IssuanceTypeType,
     KeyAlgorithmType,
     KeyUsageNameType,
+    LifecycleManagementStatusType,
+    PrivateCaCertificateAuthorityRelationshipType,
+    PrivateCaCertificateAuthorityStatusType,
+    PrivateCaCertificateAuthorityTypeType,
+    PrivateCaCertificateAuthorityUsageModeType,
+    PrivateCaCrlTypeType,
+    PrivateCaKeyStorageSecurityStandardType,
+    PrivateCaMetadataCertificateAuthorityStatusType,
+    PrivateCaRevocationReasonType,
+    PrivateCaS3ObjectAclType,
+    ProvisioningStatusReasonCodeType,
+    ProvisioningStatusType,
     PublicKeyAlgorithmType,
+    RegionalScopeModeType,
+    RelatedResourceTypeType,
     RenewalEligibilityType,
     RenewalStatusType,
     RevocationReasonType,
     RootHierarchyTypeType,
     SearchCertificatesSortByType,
     SearchCertificatesSortOrderType,
+    SortFieldType,
     SortOrderType,
     TimeTypeType,
+    TotalCountRelationType,
     UpdateStatusType,
+    UsageTargetResourceTypeType,
     ValidationMethodType,
 )
 
@@ -61,8 +111,17 @@ else:
     from typing_extensions import Literal, NotRequired, TypedDict
 
 __all__ = (
+    "AccountScopeOutputTypeDef",
+    "AccountScopeTypeDef",
+    "AccountScopeUnionTypeDef",
+    "AcmCertificateArnPredicateTypeDef",
     "AcmCertificateMetadataFilterTypeDef",
     "AcmCertificateMetadataTypeDef",
+    "AcmCertificateOptionsTypeDef",
+    "AcmMetadataCertificateOptionsTypeDef",
+    "AcmMetadataCertificateTypeDef",
+    "AcmRenewalSummaryTypeDef",
+    "AcmUpdateSummaryTypeDef",
     "AcmeAccountSummaryTypeDef",
     "AcmeAccountTypeDef",
     "AcmeDomainValidationSummaryTypeDef",
@@ -72,6 +131,9 @@ __all__ = (
     "AcmeExternalAccountBindingSummaryTypeDef",
     "AcmeExternalAccountBindingTypeDef",
     "AddTagsToCertificateRequestTypeDef",
+    "AgentAutomationDetailTypeDef",
+    "AgentDiscoveryDetailTypeDef",
+    "AgentUsageDetailTypeDef",
     "BlobTypeDef",
     "CertificateAuthorityOutputTypeDef",
     "CertificateAuthorityTypeDef",
@@ -96,6 +158,8 @@ __all__ = (
     "DeleteAcmeEndpointRequestTypeDef",
     "DeleteAcmeExternalAccountBindingRequestTypeDef",
     "DeleteCertificateRequestTypeDef",
+    "DeleteMemberCertificateAuthorityInputTypeDef",
+    "DeleteMemberCertificateInputTypeDef",
     "DescribeAcmeAccountRequestTypeDef",
     "DescribeAcmeAccountResponseTypeDef",
     "DescribeAcmeDomainValidationRequestTypeDef",
@@ -116,6 +180,7 @@ __all__ = (
     "DnsPrevalidationDetailsTypeDef",
     "DnsPrevalidationOptionsTypeDef",
     "DnsValidationChallengeTypeDef",
+    "DomainPredicateTypeDef",
     "DomainScopeTypeDef",
     "DomainValidationMethodUpdateSummaryTypeDef",
     "DomainValidationOptionTypeDef",
@@ -130,16 +195,44 @@ __all__ = (
     "ExtendedKeyUsageTypeDef",
     "FailureDetailsTypeDef",
     "FiltersTypeDef",
+    "FindingCountsTypeDef",
+    "FindingScopeTypeDef",
     "GeneralNameTypeDef",
     "GetAccountConfigurationResponseTypeDef",
     "GetAcmeExternalAccountBindingCredentialsRequestTypeDef",
     "GetAcmeExternalAccountBindingCredentialsResponseTypeDef",
     "GetCertificateRequestTypeDef",
     "GetCertificateResponseTypeDef",
+    "GetInventoryConfigurationOutputTypeDef",
+    "GetInventoryInsightsInputTypeDef",
+    "GetInventoryInsightsOutputTypeDef",
     "HttpRedirectTypeDef",
     "ImportCertificateRequestTypeDef",
     "ImportCertificateResponseTypeDef",
+    "InventoryAggregateGroupTypeDef",
+    "InventoryAggregateRequestTypeDef",
+    "InventoryAggregateResultTypeDef",
+    "InventoryCertificateIdentityTypeDef",
+    "InventoryCertificateTypeDef",
+    "InventoryCertificateTypeGroupTypeDef",
+    "InventoryConfigurationTypeDef",
+    "InventoryExpiryNotificationTypeDef",
+    "InventoryFilterPredicateTypeDef",
+    "InventoryFilterStatementPaginatorTypeDef",
+    "InventoryFilterStatementTypeDef",
+    "InventoryFindingTypeDef",
+    "InventoryHighestFindingSeverityOptionsTypeDef",
+    "InventoryNotificationDeliveryStatusTypeDef",
+    "InventoryRelatedResourceMetadataTypeDef",
+    "InventoryRelatedResourceTypeDef",
+    "InventoryTierConfigurationTypeDef",
+    "InventoryTierScheduledChangeTypeDef",
+    "InventoryTimeRangeTypeDef",
+    "InventoryUsageTypeDef",
+    "InventoryX509DetailsTypeDef",
     "KeyUsageTypeDef",
+    "LifecycleManagementConfigurationTypeDef",
+    "LifecycleManagementTypeDef",
     "ListAcmeAccountsRequestPaginateTypeDef",
     "ListAcmeAccountsRequestTypeDef",
     "ListAcmeAccountsResponseTypeDef",
@@ -158,6 +251,15 @@ __all__ = (
     "ListCertificatesRequestPaginateTypeDef",
     "ListCertificatesRequestTypeDef",
     "ListCertificatesResponseTypeDef",
+    "ListInventoryFindingsInputPaginateTypeDef",
+    "ListInventoryFindingsInputTypeDef",
+    "ListInventoryFindingsOutputTypeDef",
+    "ListInventoryRelatedResourcesInputPaginateTypeDef",
+    "ListInventoryRelatedResourcesInputTypeDef",
+    "ListInventoryRelatedResourcesOutputTypeDef",
+    "ListInventoryUsagesInputPaginateTypeDef",
+    "ListInventoryUsagesInputTypeDef",
+    "ListInventoryUsagesOutputTypeDef",
     "ListTagsForCertificateRequestTypeDef",
     "ListTagsForCertificateResponseTypeDef",
     "ListTagsForResourceRequestTypeDef",
@@ -166,24 +268,46 @@ __all__ = (
     "PaginatorConfigTypeDef",
     "PrevalidationDetailsTypeDef",
     "PrevalidationOptionsTypeDef",
+    "PrivateCaCertificateAuthorityArnPredicateTypeDef",
+    "PrivateCaCrlConfigurationTypeDef",
+    "PrivateCaCrlDistributionPointExtensionConfigurationTypeDef",
+    "PrivateCaMetadataCertificateAuthorityTypeDef",
+    "PrivateCaOcspConfigurationTypeDef",
+    "PrivateCaRevocationConfigurationTypeDef",
+    "ProvisioningStatusReasonTypeDef",
     "PublicCertificateAuthorityOutputTypeDef",
     "PublicCertificateAuthorityTypeDef",
     "PutAccountConfigurationRequestTypeDef",
+    "PutInventoryConfigurationInputTypeDef",
+    "PutInventoryConfigurationOutputTypeDef",
+    "RegionalScopeOutputTypeDef",
+    "RegionalScopeTypeDef",
+    "RegionalScopeUnionTypeDef",
     "RemoveTagsFromCertificateRequestTypeDef",
     "RenewCertificateRequestTypeDef",
+    "RenewMemberCertificateInputTypeDef",
     "RenewalSummaryTypeDef",
     "RequestCertificateRequestTypeDef",
     "RequestCertificateResponseTypeDef",
     "ResendValidationEmailRequestTypeDef",
+    "ResourceIdentifierTypeDef",
     "ResourceRecordTypeDef",
     "ResponseMetadataTypeDef",
+    "RestoreMemberCertificateAuthorityInputTypeDef",
     "RevokeAcmeAccountRequestTypeDef",
     "RevokeAcmeExternalAccountBindingRequestTypeDef",
     "RevokeCertificateRequestTypeDef",
     "RevokeCertificateResponseTypeDef",
+    "RevokeMemberCertificateInputTypeDef",
+    "RevokeMemberCertificateOutputTypeDef",
+    "RevokeMemberIssuedCertificateInputTypeDef",
     "SearchCertificatesRequestPaginateTypeDef",
     "SearchCertificatesRequestTypeDef",
     "SearchCertificatesResponseTypeDef",
+    "SearchInventoryInputPaginateTypeDef",
+    "SearchInventoryInputTypeDef",
+    "SearchInventoryOutputTypeDef",
+    "SeriesFindingContextTypeDef",
     "SubjectAlternativeNameFilterTypeDef",
     "SubjectFilterTypeDef",
     "TagResourceRequestTypeDef",
@@ -194,14 +318,35 @@ __all__ = (
     "UpdateAcmeDomainValidationRequestTypeDef",
     "UpdateAcmeEndpointRequestTypeDef",
     "UpdateCertificateOptionsRequestTypeDef",
+    "UpdateMemberCertificateAuthorityInputTypeDef",
+    "UpdateMemberCertificateOptionsInputTypeDef",
     "UpdateSummaryTypeDef",
+    "UsageTargetTypeDef",
     "ValidationChallengeTypeDef",
     "ValidationConfigurationTypeDef",
+    "ValidityWindowTypeDef",
     "WaiterConfigTypeDef",
     "X509AttributeFilterTypeDef",
     "X509AttributesTypeDef",
 )
 
+class AccountScopeOutputTypeDef(TypedDict):
+    Mode: AccountScopeModeType
+    OrganizationalUnitIds: NotRequired[list[str]]
+    AccountIds: NotRequired[list[str]]
+
+class AccountScopeTypeDef(TypedDict):
+    Mode: AccountScopeModeType
+    OrganizationalUnitIds: NotRequired[Sequence[str]]
+    AccountIds: NotRequired[Sequence[str]]
+
+AcmCertificateArnPredicateTypeDef = TypedDict(
+    "AcmCertificateArnPredicateTypeDef",
+    {
+        "Value": str,
+        "Match": AcmCertificateArnMatchType,
+    },
+)
 AcmCertificateMetadataFilterTypeDef = TypedDict(
     "AcmCertificateMetadataFilterTypeDef",
     {
@@ -240,6 +385,29 @@ AcmCertificateMetadataTypeDef = TypedDict(
         "AcmeAccountId": NotRequired[str],
         "CertificateUsage": NotRequired[CertificateUsageType],
         "RootHierarchyType": NotRequired[RootHierarchyTypeType],
+    },
+)
+
+class AcmCertificateOptionsTypeDef(TypedDict):
+    Export: NotRequired[AcmCertificateExportType]
+    ValidationMethod: NotRequired[AcmValidationMethodType]
+
+class AcmMetadataCertificateOptionsTypeDef(TypedDict):
+    Export: NotRequired[AcmMetadataCertificateExportType]
+    ValidationMethod: NotRequired[AcmMetadataValidationMethodType]
+
+class AcmRenewalSummaryTypeDef(TypedDict):
+    RenewalStatus: AcmRenewalStatusType
+    UpdatedAt: datetime
+    RenewalStatusReason: NotRequired[AcmFailureReasonType]
+
+AcmUpdateSummaryTypeDef = TypedDict(
+    "AcmUpdateSummaryTypeDef",
+    {
+        "Status": NotRequired[AcmUpdateStatusType],
+        "Type": NotRequired[Literal["DOMAIN_VALIDATION_METHOD"]],
+        "RequestedAt": NotRequired[datetime],
+        "UpdatedAt": NotRequired[datetime],
     },
 )
 
@@ -286,6 +454,13 @@ class AcmeExternalAccountBindingTypeDef(TypedDict):
     LastUsedAt: NotRequired[datetime]
     CreatedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
+
+class AgentAutomationDetailTypeDef(TypedDict):
+    CertificateArn: str
+
+class AgentDiscoveryDetailTypeDef(TypedDict):
+    Port: int
+    ServerName: NotRequired[str]
 
 BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
 
@@ -373,6 +548,13 @@ class DeleteAcmeExternalAccountBindingRequestTypeDef(TypedDict):
 class DeleteCertificateRequestTypeDef(TypedDict):
     CertificateArn: str
 
+class DeleteMemberCertificateAuthorityInputTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    PermanentDeletionTimeInDays: NotRequired[int]
+
+class DeleteMemberCertificateInputTypeDef(TypedDict):
+    CertificateArn: str
+
 class DescribeAcmeAccountRequestTypeDef(TypedDict):
     AcmeEndpointArn: str
     AccountUrl: str
@@ -410,6 +592,13 @@ ResourceRecordTypeDef = TypedDict(
         "Value": str,
     },
 )
+DomainPredicateTypeDef = TypedDict(
+    "DomainPredicateTypeDef",
+    {
+        "Value": str,
+        "Match": DomainMatchType,
+    },
+)
 
 class DomainValidationMethodUpdateSummaryTypeDef(TypedDict):
     From: NotRequired[ValidationMethodType]
@@ -437,6 +626,18 @@ class FiltersTypeDef(TypedDict):
     exportOption: NotRequired[CertificateExportType]
     managedBy: NotRequired[Literal["CLOUDFRONT"]]
 
+class FindingCountsTypeDef(TypedDict):
+    Critical: int
+    High: int
+    Medium: int
+    Low: int
+    Informational: int
+
+class SeriesFindingContextTypeDef(TypedDict):
+    CertificateArn: str
+    AccountId: str
+    Region: str
+
 class OtherNameTypeDef(TypedDict):
     ObjectIdentifier: NotRequired[str]
     Value: NotRequired[str]
@@ -446,6 +647,85 @@ class GetAcmeExternalAccountBindingCredentialsRequestTypeDef(TypedDict):
 
 class GetCertificateRequestTypeDef(TypedDict):
     CertificateArn: str
+
+class InventoryAggregateGroupTypeDef(TypedDict):
+    Count: int
+    Value: NotRequired[str]
+    MinDays: NotRequired[int]
+    MaxDays: NotRequired[int]
+
+class InventoryHighestFindingSeverityOptionsTypeDef(TypedDict):
+    GroupBy: NotRequired[Literal["CERTIFICATE_TYPE"]]
+
+class InventoryCertificateIdentityTypeDef(TypedDict):
+    Identifiers: list[str]
+    Subject: NotRequired[str]
+    HasAdditionalIdentifiers: NotRequired[bool]
+
+class InventoryX509DetailsTypeDef(TypedDict):
+    Issuer: str
+    SerialNumber: str
+    NotBefore: datetime
+    NotAfter: datetime
+    SubjectAlternativeNames: list[str]
+    KeyAlgorithm: InventoryKeyAlgorithmType
+    IssuanceType: IssuanceTypeType
+    SignatureAlgorithm: NotRequired[str]
+    KeySizeBits: NotRequired[int]
+
+class ValidityWindowTypeDef(TypedDict):
+    NotBefore: datetime
+    NotAfter: datetime
+
+class InventoryExpiryNotificationTypeDef(TypedDict):
+    Enabled: NotRequired[bool]
+    Channel: NotRequired[Literal["SNS"]]
+    TopicArn: NotRequired[str]
+    LeadTimeDays: NotRequired[int]
+    Frequency: NotRequired[InventoryNotificationFrequencyType]
+
+class InventoryNotificationDeliveryStatusTypeDef(TypedDict):
+    Status: InventoryNotificationDeliveryStatusCodeType
+    UpdatedAt: NotRequired[datetime]
+    Message: NotRequired[str]
+
+class ProvisioningStatusReasonTypeDef(TypedDict):
+    Code: ProvisioningStatusReasonCodeType
+    Message: NotRequired[str]
+
+class RegionalScopeOutputTypeDef(TypedDict):
+    Mode: RegionalScopeModeType
+    Regions: NotRequired[list[str]]
+
+class PrivateCaCertificateAuthorityArnPredicateTypeDef(TypedDict):
+    Value: str
+    Relationship: PrivateCaCertificateAuthorityRelationshipType
+
+PrivateCaMetadataCertificateAuthorityTypeDef = TypedDict(
+    "PrivateCaMetadataCertificateAuthorityTypeDef",
+    {
+        "UpdatedAt": datetime,
+        "Status": NotRequired[PrivateCaMetadataCertificateAuthorityStatusType],
+        "Type": NotRequired[PrivateCaCertificateAuthorityTypeType],
+        "UsageMode": NotRequired[PrivateCaCertificateAuthorityUsageModeType],
+        "KeyStorageSecurityStandard": NotRequired[PrivateCaKeyStorageSecurityStandardType],
+        "Serial": NotRequired[str],
+        "NotBefore": NotRequired[datetime],
+        "NotAfter": NotRequired[datetime],
+        "CreatedAt": NotRequired[datetime],
+        "LastStateChangeAt": NotRequired[datetime],
+        "RestorableUntil": NotRequired[datetime],
+    },
+)
+
+class InventoryTierScheduledChangeTypeDef(TypedDict):
+    EffectiveAt: datetime
+    Tier: NotRequired[InventoryTierType]
+
+TimestampTypeDef = Union[datetime, str]
+
+class LifecycleManagementTypeDef(TypedDict):
+    Status: LifecycleManagementStatusType
 
 class PaginatorConfigTypeDef(TypedDict):
     MaxItems: NotRequired[int]
@@ -476,19 +756,56 @@ class ListCertificateDomainValidationsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     MaxItems: NotRequired[int]
 
+class ListInventoryFindingsInputTypeDef(TypedDict):
+    CertificateIdentifier: str
+    Severity: NotRequired[FindingSeverityType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+class ListInventoryRelatedResourcesInputTypeDef(TypedDict):
+    CertificateIdentifier: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+class ListInventoryUsagesInputTypeDef(TypedDict):
+    CertificateIdentifier: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
 class ListTagsForCertificateRequestTypeDef(TypedDict):
     CertificateArn: str
 
 class ListTagsForResourceRequestTypeDef(TypedDict):
     ResourceArn: str
 
+class PrivateCaCrlDistributionPointExtensionConfigurationTypeDef(TypedDict):
+    OmitExtension: bool
+
+class PrivateCaOcspConfigurationTypeDef(TypedDict):
+    Enabled: bool
+    OcspCustomCname: NotRequired[str]
+
+class RegionalScopeTypeDef(TypedDict):
+    Mode: RegionalScopeModeType
+    Regions: NotRequired[Sequence[str]]
+
 class RenewCertificateRequestTypeDef(TypedDict):
+    CertificateArn: str
+
+class RenewMemberCertificateInputTypeDef(TypedDict):
     CertificateArn: str
 
 class ResendValidationEmailRequestTypeDef(TypedDict):
     CertificateArn: str
     Domain: str
     ValidationDomain: str
+
+class ResourceIdentifierTypeDef(TypedDict):
+    ResourceType: UsageTargetResourceTypeType
+    Value: str
+
+class RestoreMemberCertificateAuthorityInputTypeDef(TypedDict):
+    CertificateAuthorityArn: str
 
 class RevokeAcmeAccountRequestTypeDef(TypedDict):
     AcmeEndpointArn: str
@@ -501,14 +818,54 @@ class RevokeCertificateRequestTypeDef(TypedDict):
     CertificateArn: str
     RevocationReason: RevocationReasonType
 
-TimestampTypeDef = Union[datetime, str]
+class RevokeMemberCertificateInputTypeDef(TypedDict):
+    CertificateArn: str
+    RevocationReason: AcmRevocationReasonType
+
+class RevokeMemberIssuedCertificateInputTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    CertificateSerial: str
+    RevocationReason: PrivateCaRevocationReasonType
 
 class UntagResourceRequestTypeDef(TypedDict):
     ResourceArn: str
     TagKeys: Sequence[str]
 
+AccountScopeUnionTypeDef = Union[AccountScopeTypeDef, AccountScopeOutputTypeDef]
+
 class CertificateMetadataTypeDef(TypedDict):
     AcmCertificateMetadata: NotRequired[AcmCertificateMetadataTypeDef]
+
+class UpdateMemberCertificateOptionsInputTypeDef(TypedDict):
+    CertificateArn: str
+    Options: AcmCertificateOptionsTypeDef
+
+AcmMetadataCertificateTypeDef = TypedDict(
+    "AcmMetadataCertificateTypeDef",
+    {
+        "UpdatedAt": datetime,
+        "DomainName": NotRequired[str],
+        "Serial": NotRequired[str],
+        "NotAfter": NotRequired[datetime],
+        "Status": NotRequired[AcmCertificateStatusType],
+        "Type": NotRequired[AcmCertificateTypeType],
+        "InUseByCount": NotRequired[int],
+        "RenewalEligibility": NotRequired[AcmRenewalEligibilityType],
+        "RenewalSummary": NotRequired[AcmRenewalSummaryTypeDef],
+        "Options": NotRequired[AcmMetadataCertificateOptionsTypeDef],
+        "UpdateSummary": NotRequired[AcmUpdateSummaryTypeDef],
+        "CertificateKeyPairOrigin": NotRequired[AcmCertificateKeyPairOriginType],
+        "ManagedBy": NotRequired[Literal["CLOUDFRONT"]],
+        "CreatedAt": NotRequired[datetime],
+        "IssuedAt": NotRequired[datetime],
+        "ImportedAt": NotRequired[datetime],
+        "RevokedAt": NotRequired[datetime],
+        "RevocationReason": NotRequired[AcmMetadataRevocationReasonType],
+        "CertificateAuthorityArn": NotRequired[str],
+        "AcmeEndpointArn": NotRequired[str],
+        "AcmeAccountId": NotRequired[str],
+    },
+)
 
 class AddTagsToCertificateRequestTypeDef(TypedDict):
     CertificateArn: str
@@ -521,6 +878,10 @@ class RemoveTagsFromCertificateRequestTypeDef(TypedDict):
 class TagResourceRequestTypeDef(TypedDict):
     ResourceArn: str
     Tags: Sequence[TagTypeDef]
+
+class AgentUsageDetailTypeDef(TypedDict):
+    Discovery: NotRequired[AgentDiscoveryDetailTypeDef]
+    Automation: NotRequired[AgentAutomationDetailTypeDef]
 
 class ExportCertificateRequestTypeDef(TypedDict):
     CertificateArn: str
@@ -617,6 +978,10 @@ class RequestCertificateResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 class RevokeCertificateResponseTypeDef(TypedDict):
+    CertificateArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class RevokeMemberCertificateOutputTypeDef(TypedDict):
     CertificateArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -734,6 +1099,51 @@ class ListCertificatesRequestTypeDef(TypedDict):
     SortBy: NotRequired[Literal["CREATED_AT"]]
     SortOrder: NotRequired[SortOrderType]
 
+class FindingScopeTypeDef(TypedDict):
+    Series: NotRequired[SeriesFindingContextTypeDef]
+
+class InventoryCertificateTypeGroupTypeDef(TypedDict):
+    CertificateType: InventoryCertificateTypeType
+    CertificateCount: int
+    Groups: list[InventoryAggregateGroupTypeDef]
+
+class InventoryAggregateRequestTypeDef(TypedDict):
+    ExpiryWindow: NotRequired[Mapping[str, Any]]
+    IssuanceType: NotRequired[Mapping[str, Any]]
+    Region: NotRequired[Mapping[str, Any]]
+    InUse: NotRequired[Mapping[str, Any]]
+    KeyAlgorithm: NotRequired[Mapping[str, Any]]
+    HighestFindingSeverity: NotRequired[InventoryHighestFindingSeverityOptionsTypeDef]
+
+class InventoryCertificateTypeDef(TypedDict):
+    Identifier: str
+    MaterialType: Literal["X509_CERTIFICATE"]
+    Validity: ValidityWindowTypeDef
+    Identity: InventoryCertificateIdentityTypeDef
+    UsageCount: int
+    FindingCounts: NotRequired[FindingCountsTypeDef]
+    X509Details: NotRequired[InventoryX509DetailsTypeDef]
+    HighestFindingSeverity: NotRequired[CertificateHealthSeverityType]
+    RelatedResourceCount: NotRequired[int]
+
+class LifecycleManagementConfigurationTypeDef(TypedDict):
+    Status: LifecycleManagementStatusType
+    ProvisioningStatus: ProvisioningStatusType
+    ProvisioningStatusReason: NotRequired[ProvisioningStatusReasonTypeDef]
+
+class InventoryTierConfigurationTypeDef(TypedDict):
+    Tier: InventoryTierType
+    Status: InventoryTierStatusType
+    ScheduledChange: NotRequired[InventoryTierScheduledChangeTypeDef]
+
+class InventoryTimeRangeTypeDef(TypedDict):
+    After: NotRequired[TimestampTypeDef]
+    Before: NotRequired[TimestampTypeDef]
+
+class TimestampRangeTypeDef(TypedDict):
+    Start: NotRequired[TimestampTypeDef]
+    End: NotRequired[TimestampTypeDef]
+
 class ListAcmeAccountsRequestPaginateTypeDef(TypedDict):
     AcmeEndpointArn: str
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
@@ -762,9 +1172,39 @@ class ListCertificatesRequestPaginateTypeDef(TypedDict):
     SortOrder: NotRequired[SortOrderType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
-class TimestampRangeTypeDef(TypedDict):
-    Start: NotRequired[TimestampTypeDef]
-    End: NotRequired[TimestampTypeDef]
+class ListInventoryFindingsInputPaginateTypeDef(TypedDict):
+    CertificateIdentifier: str
+    Severity: NotRequired[FindingSeverityType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListInventoryRelatedResourcesInputPaginateTypeDef(TypedDict):
+    CertificateIdentifier: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListInventoryUsagesInputPaginateTypeDef(TypedDict):
+    CertificateIdentifier: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class PrivateCaCrlConfigurationTypeDef(TypedDict):
+    Enabled: bool
+    ExpirationInDays: NotRequired[int]
+    CustomCname: NotRequired[str]
+    S3ObjectAcl: NotRequired[PrivateCaS3ObjectAclType]
+    CrlDistributionPointExtensionConfiguration: NotRequired[
+        PrivateCaCrlDistributionPointExtensionConfigurationTypeDef
+    ]
+    CrlType: NotRequired[PrivateCaCrlTypeType]
+    CustomPath: NotRequired[str]
+
+RegionalScopeUnionTypeDef = Union[RegionalScopeTypeDef, RegionalScopeOutputTypeDef]
+
+class UsageTargetTypeDef(TypedDict):
+    Arn: NotRequired[str]
+    ResourceIdentifier: NotRequired[ResourceIdentifierTypeDef]
+
+class InventoryRelatedResourceMetadataTypeDef(TypedDict):
+    AcmCertificate: NotRequired[AcmMetadataCertificateTypeDef]
+    PcaCertificateAuthority: NotRequired[PrivateCaMetadataCertificateAuthorityTypeDef]
 
 class AcmeEndpointSummaryTypeDef(TypedDict):
     AcmeEndpointArn: NotRequired[str]
@@ -819,6 +1259,68 @@ class RenewalSummaryTypeDef(TypedDict):
     UpdatedAt: datetime
     RenewalStatusReason: NotRequired[FailureReasonType]
 
+class InventoryFindingTypeDef(TypedDict):
+    FindingId: str
+    CertificateIdentifier: str
+    RuleId: FindingRuleIdType
+    Severity: FindingSeverityType
+    Scope: FindingScopeTypeDef
+    EvaluatedAt: datetime
+    Reason: NotRequired[FindingReasonType]
+    Expected: NotRequired[str]
+    Actual: NotRequired[str]
+    Remediation: NotRequired[str]
+
+class InventoryAggregateResultTypeDef(TypedDict):
+    Aggregate: InventoryAggregateType
+    Status: InventoryAggregateStatusType
+    UpdatedAt: NotRequired[datetime]
+    Groups: NotRequired[list[InventoryAggregateGroupTypeDef]]
+    OtherCount: NotRequired[int]
+    CertificateTypeGroups: NotRequired[list[InventoryCertificateTypeGroupTypeDef]]
+
+class GetInventoryInsightsInputTypeDef(TypedDict):
+    RequestedAggregates: Sequence[InventoryAggregateRequestTypeDef]
+
+class SearchInventoryOutputTypeDef(TypedDict):
+    Certificates: list[InventoryCertificateTypeDef]
+    TotalCount: int
+    TotalCountRelation: TotalCountRelationType
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class InventoryConfigurationTypeDef(TypedDict):
+    RegionalScope: RegionalScopeOutputTypeDef
+    AccountScope: AccountScopeOutputTypeDef
+    DataRetentionDays: int
+    Status: InventoryStatusType
+    ProvisioningStatus: ProvisioningStatusType
+    HomeRegion: str
+    LifecycleManagement: LifecycleManagementConfigurationTypeDef
+    ExpiryNotification: InventoryExpiryNotificationTypeDef
+    ProvisioningStatusReason: NotRequired[ProvisioningStatusReasonTypeDef]
+    LastDeliveryStatus: NotRequired[InventoryNotificationDeliveryStatusTypeDef]
+    InventoryTierConfiguration: NotRequired[InventoryTierConfigurationTypeDef]
+
+class InventoryFilterPredicateTypeDef(TypedDict):
+    Identifier: NotRequired[str]
+    MaterialType: NotRequired[Literal["X509_CERTIFICATE"]]
+    AccountId: NotRequired[str]
+    Region: NotRequired[str]
+    IssuanceType: NotRequired[IssuanceTypeType]
+    KeyAlgorithm: NotRequired[InventoryKeyAlgorithmType]
+    UsageStatus: NotRequired[InventoryUsageStatusType]
+    Issuer: NotRequired[str]
+    Domain: NotRequired[DomainPredicateTypeDef]
+    NotAfter: NotRequired[InventoryTimeRangeTypeDef]
+    RelatedResourceType: NotRequired[RelatedResourceTypeType]
+    HighestFindingSeverity: NotRequired[CertificateHealthSeverityType]
+    AcmCertificateArn: NotRequired[AcmCertificateArnPredicateTypeDef]
+    PcaCertificateArn: NotRequired[str]
+    PcaCertificateAuthorityArn: NotRequired[PrivateCaCertificateAuthorityArnPredicateTypeDef]
+    IssuerWords: NotRequired[str]
+    SignatureAlgorithm: NotRequired[str]
+
 class X509AttributeFilterTypeDef(TypedDict):
     Subject: NotRequired[SubjectFilterTypeDef]
     SubjectAlternativeName: NotRequired[SubjectAlternativeNameFilterTypeDef]
@@ -828,6 +1330,34 @@ class X509AttributeFilterTypeDef(TypedDict):
     SerialNumber: NotRequired[str]
     NotAfter: NotRequired[TimestampRangeTypeDef]
     NotBefore: NotRequired[TimestampRangeTypeDef]
+
+class PrivateCaRevocationConfigurationTypeDef(TypedDict):
+    CrlConfiguration: NotRequired[PrivateCaCrlConfigurationTypeDef]
+    OcspConfiguration: NotRequired[PrivateCaOcspConfigurationTypeDef]
+
+class PutInventoryConfigurationInputTypeDef(TypedDict):
+    RegionalScope: RegionalScopeUnionTypeDef
+    AccountScope: AccountScopeUnionTypeDef
+    Status: InventoryStatusType
+    DataRetentionDays: NotRequired[int]
+    LifecycleManagement: NotRequired[LifecycleManagementTypeDef]
+    ExpiryNotification: NotRequired[InventoryExpiryNotificationTypeDef]
+    InventoryTier: NotRequired[InventoryTierType]
+
+class InventoryUsageTypeDef(TypedDict):
+    CertificateIdentifier: str
+    Target: UsageTargetTypeDef
+    LastObservedAt: datetime
+    AccountId: NotRequired[str]
+    Region: NotRequired[str]
+    AgentReported: NotRequired[AgentUsageDetailTypeDef]
+
+class InventoryRelatedResourceTypeDef(TypedDict):
+    ResourceType: RelatedResourceTypeType
+    ResourceArn: str
+    IssuanceType: NotRequired[IssuanceTypeType]
+    AssociationStatus: NotRequired[InventoryAssociationStatusType]
+    Metadata: NotRequired[InventoryRelatedResourceMetadataTypeDef]
 
 class ListAcmeEndpointsResponseTypeDef(TypedDict):
     AcmeEndpoints: list[AcmeEndpointSummaryTypeDef]
@@ -940,10 +1470,63 @@ CertificateDetailTypeDef = TypedDict(
     },
 )
 
+class ListInventoryFindingsOutputTypeDef(TypedDict):
+    Findings: list[InventoryFindingTypeDef]
+    HighestFindingSeverity: CertificateHealthSeverityType
+    TotalCount: int
+    TotalCountRelation: TotalCountRelationType
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class GetInventoryInsightsOutputTypeDef(TypedDict):
+    CertificateCount: int
+    UpdatedAt: datetime
+    Aggregates: list[InventoryAggregateResultTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetInventoryConfigurationOutputTypeDef(TypedDict):
+    Configuration: InventoryConfigurationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class PutInventoryConfigurationOutputTypeDef(TypedDict):
+    Configuration: InventoryConfigurationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class InventoryFilterStatementPaginatorTypeDef(TypedDict):
+    And: NotRequired[Sequence[Mapping[str, Any]]]
+    Or: NotRequired[Sequence[Mapping[str, Any]]]
+    Not: NotRequired[Mapping[str, Any]]
+    Filter: NotRequired[InventoryFilterPredicateTypeDef]
+
+class InventoryFilterStatementTypeDef(TypedDict):
+    And: NotRequired[Sequence[Mapping[str, Any]]]
+    Or: NotRequired[Sequence[Mapping[str, Any]]]
+    Not: NotRequired[Mapping[str, Any]]
+    Filter: NotRequired[InventoryFilterPredicateTypeDef]
+
 class CertificateFilterTypeDef(TypedDict):
     CertificateArn: NotRequired[str]
     X509AttributeFilter: NotRequired[X509AttributeFilterTypeDef]
     AcmCertificateMetadataFilter: NotRequired[AcmCertificateMetadataFilterTypeDef]
+
+class UpdateMemberCertificateAuthorityInputTypeDef(TypedDict):
+    CertificateAuthorityArn: str
+    Status: NotRequired[PrivateCaCertificateAuthorityStatusType]
+    RevocationConfiguration: NotRequired[PrivateCaRevocationConfigurationTypeDef]
+
+class ListInventoryUsagesOutputTypeDef(TypedDict):
+    Usages: list[InventoryUsageTypeDef]
+    TotalCount: int
+    TotalCountRelation: TotalCountRelationType
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class ListInventoryRelatedResourcesOutputTypeDef(TypedDict):
+    RelatedResources: list[InventoryRelatedResourceTypeDef]
+    TotalCount: int
+    TotalCountRelation: TotalCountRelationType
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 class CertificateSearchResultTypeDef(TypedDict):
     CertificateArn: NotRequired[str]
@@ -967,6 +1550,19 @@ class DomainValidationSummaryTypeDef(TypedDict):
 class DescribeCertificateResponseTypeDef(TypedDict):
     Certificate: CertificateDetailTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+class SearchInventoryInputPaginateTypeDef(TypedDict):
+    Filter: NotRequired[InventoryFilterStatementPaginatorTypeDef]
+    SortBy: NotRequired[SortFieldType]
+    SortOrder: NotRequired[InventorySortOrderType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class SearchInventoryInputTypeDef(TypedDict):
+    Filter: NotRequired[InventoryFilterStatementTypeDef]
+    SortBy: NotRequired[SortFieldType]
+    SortOrder: NotRequired[InventorySortOrderType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 class CertificateFilterStatementPaginatorTypeDef(TypedDict):
     And: NotRequired[Sequence[Mapping[str, Any]]]

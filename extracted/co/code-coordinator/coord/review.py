@@ -5262,6 +5262,32 @@ def claim_review_item_dispatch_gate(
     return True, None
 
 
+def recorded_review_for_work(board: Board, work_assignment_id: str) -> Assignment | None:
+    """The review row that actually recorded *work_assignment_id*'s terminal
+    verdict — as opposed to whichever review row `coord.drive_state`'s own
+    "latest by ``dispatched_at``" projection surfaces as the leg's attributed
+    review.
+
+    #3670 guarantees at most one review ever carries a non-empty
+    ``review_verdict`` for a given work id, so the first match is the only
+    one. ``coord.drive._decide_review`` uses this to resolve a work leg
+    whose attributed review assignment itself failed (a worktree conflict,
+    the "already has a recorded review verdict" refusal, ...) while a
+    DIFFERENT, earlier-dispatched review row already won the dispatch race
+    and recorded the real verdict — dispatched_at ordering can never surface
+    that earlier winner over a later-dispatched loser, so this scans for the
+    verdict directly instead of trusting that ordering.
+    """
+    for a in list(board.active) + list(board.completed):
+        if (
+            a.type == "review"
+            and a.review_of_assignment_id == work_assignment_id
+            and a.review_verdict
+        ):
+            return a
+    return None
+
+
 def dispatch_review(
     completed: Assignment,
     board: Board,
@@ -6714,6 +6740,30 @@ def newest_done_work_leg(
     return max(legs, key=lambda a: (a.dispatched_at or 0.0, a.assignment_id or ""))
 
 
+def superseding_work_leg(c: Assignment, board: Board) -> Assignment | None:
+    """The newer work-like leg on *c*'s issue that has superseded it, or
+    ``None`` when *c* is itself the newest (#4257).
+
+    One question, one answer: :func:`bulk_review_eligibility_blockers` and
+    :func:`coord.auto_loop.run_for_fix_transition` both need to know whether
+    *c* is still the newest done work-like leg on its issue before treating
+    it as review-eligible — a stale leg left at ``review_state in (None,
+    "pending")`` after a later leg on the same issue completed must defer
+    to that later leg rather than getting its own review dispatched and
+    anchoring ``review_of_assignment_id`` to the wrong round. Sharing this
+    helper means both call sites can never disagree about which leg that
+    is.
+    """
+    from coord.models import effective_issue_number  # noqa: PLC0415
+
+    if c.type not in WORK_LIKE_TYPES or not c.assignment_id:
+        return None
+    newest = newest_done_work_leg(board, c.repo_name, effective_issue_number(c))
+    if newest is not None and newest.assignment_id != c.assignment_id:
+        return newest
+    return None
+
+
 def review_could_have_seen_head(review: Assignment, work: Assignment) -> bool:
     """Whether *review* was dispatched late enough to have actually read
     *work*'s head — the one-line discriminator a scoped re-review relies on
@@ -6905,6 +6955,32 @@ def bulk_review_eligibility_blockers(
             f"Test precedes Review and test_state={c.test_state or 'none'!r} "
             "is not passed/skipped"
         )
+    # *c* must be the NEWEST done work-like leg on its issue, or dispatching
+    # a review for it targets the wrong head entirely. A stale
+    # `review_state in (None, "pending")` row (an older round left
+    # "awaiting review" by a race, or re-pended by
+    # :func:`heal_unreviewed_newest_work_legs` before a newer leg existed)
+    # would otherwise stay eligible even after a later leg on the SAME issue
+    # completed and superseded it — `has_active_work_followup` above only
+    # excludes a leg that is still LIVE, not one that already finished and
+    # lost the race. Letting a stale leg stay eligible means it can get a
+    # review dispatched for it while the real newest leg is still mid-Test,
+    # and once that leg's Test passes the branch ends up with two
+    # independent reviews racing on the same head — the per-assignment and
+    # per-item dispatch claims only serialize two dispatches for the SAME
+    # row, not two dispatches for two DIFFERENT rows on the same issue.
+    # Restricting eligibility to the newest leg means there is only ever one
+    # row per issue that can be dispatched, which is also what keeps
+    # `review_of_assignment_id` naming the newest leg from the moment of
+    # dispatch — no later re-parent required.
+    if c.type in WORK_LIKE_TYPES and c.assignment_id:
+        newest = superseding_work_leg(c, board)
+        if newest is not None:
+            reasons.append(
+                f"superseded by newer work leg {newest.assignment_id} on the "
+                "same issue — reviewing this leg's head would target the "
+                "wrong round"
+            )
     # #1553: effective issue, not raw — the same key has_active_work_followup
     # itself matches on.
     if c.type in WORK_LIKE_TYPES and has_active_work_followup(

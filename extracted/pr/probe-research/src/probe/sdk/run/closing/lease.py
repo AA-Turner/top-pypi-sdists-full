@@ -72,7 +72,8 @@ class WriterLeaseMixin:
 
     def _send_release(self, status: str, *, sync: bool, strict: bool | None):
         """POST this writer's release through `Client.write` (journaled on a
-        transport failure, behind whatever this close already wrote)."""
+        transport failure, behind whatever this close already wrote). `admitted`, as a run's terminal
+        status is: neither the queue cap nor a busy append lock drops it."""
         session = self._lease["session_id"]
         # Literal call site: the tests/test_parity.py AST scan must see the route.
         return self._client.write(
@@ -81,6 +82,7 @@ class WriterLeaseMixin:
             self._release_body(status),
             sync=sync,
             strict=strict,
+            admitted=True,
         )
 
     def _release_dead_writer(self, status: str) -> None:
@@ -117,6 +119,7 @@ class WriterLeaseMixin:
                         sync=True,
                         strict=False,
                         raise_permanent=True,
+                        admitted=True,
                     )
                 except Exception:  # noqa: BLE001
                     continue
@@ -163,7 +166,9 @@ class WriterLeaseMixin:
                 body["ended_at"] = ended_at
             if summary is not None:
                 body.update(_summary_wire(summary))
-            data = self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), body, sync=sync, strict=strict)
+            data = self._client.write(
+                "PATCH", path_for(WriteOp.RUN_PATCH, self.id), body, sync=sync, strict=strict, admitted=True
+            )
         resp = self._send_release(status, sync=sync, strict=strict)
         self._closed_status = status
         from ..launch import daemon_channel

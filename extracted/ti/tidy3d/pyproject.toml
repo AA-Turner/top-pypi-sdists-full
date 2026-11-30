@@ -1,6 +1,6 @@
 [project]
 name = "tidy3d"
-version = "2.12.2"
+version = "2.13.0"
 description = "A fast FDTD solver"
 readme = "README.md"
 requires-python = ">=3.10,<3.15"
@@ -17,7 +17,8 @@ classifiers = [
 ]
 dependencies = [
   "pyroots>=0.5.0,<0.6.0",
-  "xarray>=2023.08,<2026.5.0",
+  "flexcompute-core==0.1.0",
+  "xarray>=2023.08,<2026.8.0",
   "importlib-metadata>=6.0.0,<10.0.0",
   "h5netcdf>=1.0.2,<2.0.0",
   "h5py>=3.0.0,<3.17; python_version < '3.14'",
@@ -27,7 +28,7 @@ dependencies = [
   "matplotlib>=3.10.0,<4.0.0",
   "shapely>=2.1.0,<3.0",
   "pandas>=2.2,<4.0",
-  "pydantic>=2.10.3,<3",
+  "pydantic>=2.12.0,<3",
   "pydantic-settings>=2.10.0,<3.0.0",
   "PyYAML>=6.0.3,<7.0.0",
   "dask>=2025.12.0,<2027.0.0",
@@ -37,15 +38,17 @@ dependencies = [
   "scipy>=1.14,<2.0,!=1.15.0,!=1.15.1,!=1.15.2",
   "boto3>=1.28.0,<2.0.0",
   "requests>=2.31.0,<3.0.0",
-  "certifi>=2026.10.19",
+  "urllib3>=2.0.0,<3.0.0",
   "pyjwt>=2.10.1,<3.0.0",
+  # cryptography 49+ no longer publishes Intel macOS wheels.
   "cryptography==48.0.1; platform_system == 'Darwin' and platform_machine == 'x86_64'",
+  "cryptography>=44.0.0,!=48.0.1; platform_system != 'Darwin' or platform_machine != 'x86_64'",
   "click>=8.1.0,<9.0.0",
   "responses>=0.25.8,<0.27.0",
   "joblib>=1.5.3,<2.0.0",
   "typing-extensions>=4.15.0,<5.0.0",
-  "filelock>=3.20.1,<4.0.0",
-  "fastmcp>=3.4.4,<4",
+  "filelock>=3.20.1,<5.0.0",
+  "tidy3d-mcp==0.16.12",
 ]
 
 [project.urls]
@@ -76,9 +79,9 @@ dev = [
   "networkx>=2.6.3,<4.0.0",
   "psutil>=7.2.1,<8.0.0",
   "pre-commit>=4,<5",
-  "pyrefly==1.1.1",
+  "pyrefly==1.4.0",
   "pydata-sphinx-theme>=0.13.3,<0.20.0",
-  "pygad==3.7.0",
+  "pygad==3.9.2",
   "pylint>=4.0.4,<5.0.0",
   "pyswarms>=1.3.0,<2.0.0",
   "pytest>=8.1,<10.0.0",
@@ -88,6 +91,7 @@ dev = [
   "pytest-env>=1.1.5,<2.0.0",
   "pytest-testmon>=2.1.3,<3.0.0",
   "rtree==1.4.1",
+  "scipy-stubs>=1.15.3,<2.0",
   "ruff==0.14.1",
   "signac>=2.3.0,<3.0.0",
   "sphinx>=6,<9.0.0",
@@ -101,8 +105,8 @@ dev = [
   "sphinxemoji>=0.3.2,<0.4.0",
   "tmm>=0.2.0,<0.3.0",
   "tox>=4.33.0,<5.0.0",
-  "towncrier>=25.8.0,<26.0.0",
-  "trimesh>=4.6,<5.0.0",
+  "towncrier>=25.8.0,<27.0.0",
+  "trimesh>=4.6,<6.0.0",
   "scikit-rf>=1.9.0,<3.0.0",
   "vtk>=9.6.0,<10.0.0",
   "pyvista[jupyter]>=0.45,<0.48.0",
@@ -127,7 +131,7 @@ tests = [
   "pytest-env>=1.1.5,<2.0.0",
   "pytest-cov>=6.0.0,<8.0.0",
   "pytest-testmon>=2.1.3,<3.0.0",
-  "trimesh>=4.6,<5.0.0",
+  "trimesh>=4.6,<6.0.0",
   "networkx>=2.6.3,<4.0.0",
   "rtree==1.4.1",
 ]
@@ -157,10 +161,48 @@ docs = [
   "cma>=4.4.1,<5.0.0",
   "openpyxl>=3.1.5,<4.0.0",
 ]
+notebooks = [
+  "bayesian-optimization>=2.0.0,<4.0.0",
+  "cma>=4.4.1,<5.0.0",
+  "colour-science>=0.4.7,<0.5.0; python_version >= '3.11'",
+  "dill>=0.4.0,<0.5.0",
+  "gdstk>=0.9.49,<1.1",
+  "grcwa>=0.1.2,<0.2.0",
+  "holoviews>=1.23.0,<2.0.0",
+  "hvplot>=0.12.0,<1.0.0",
+  "ipython>=8.38.0,<9.0.0",
+  "ipywidgets>=8.1.0,<9.0.0",
+  "jinja2>=3.1.2,<4.0.0",
+  "jupyter>=1.1.1,<2.0.0",
+  "jupyter-bokeh>=4.0.5,<5.0.0",
+  "memory_profiler>=0.61.0,<0.62.0",
+  "nbconvert>=7.17.0,<8.0.0",
+  "networkx>=2.6.3,<4.0.0",
+  "ngsolve>=6.2.2608,<7.0.0",
+  "openpyxl>=3.1.5,<4.0.0",
+  "Pillow>=10,<13",
+  "plotly>=5.0",
+  "prefab>=1.6.0,<2.0.0",
+  "pygad==3.9.2",
+  "pyswarms>=1.3.0,<2.0.0",
+  "pyvista[jupyter]>=0.45,<0.48.0",
+  "rtree==1.4.1",
+  "scikit-rf>=1.9.0,<3.0.0",
+  "signac>=2.3.0,<3.0.0",
+  "tmm>=0.2.0,<0.3.0",
+  "torch>=2.2.0,<3.0.0; sys_platform == 'darwin'",
+  "torch>=2.2.0,<3.0.0; sys_platform != 'darwin'",
+  "triangle>=20250106,<20260101; python_version < '3.14' and (sys_platform == 'win32' or (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64'))",
+  "trimesh>=4.6,<6.0.0",
+  "vtk>=9.6.0,<10.0.0",
+]
 gdstk = ["gdstk>=0.9.49,<1.1"]
 scikit-rf = ["scikit-rf>=1.9.0,<3.0.0"]
 trimesh = [
-  "trimesh>=4.6,<5.0.0",
+  # The core's mesh operations need its trimesh extra. uv leaves flexcompute-core out of this
+  # project's resolution, so the extra's packages are also listed here.
+  "flexcompute-core[trimesh]",
+  "trimesh>=4.6,<6.0.0",
   "networkx>=2.6.3,<4.0.0",
   "rtree==1.4.1",
 ]
@@ -175,7 +217,7 @@ pyvista = [
 ]
 ruff = ["ruff==0.14.1"]
 heatcharge = [
-  "trimesh>=4.6,<5.0.0",
+  "trimesh>=4.6,<6.0.0",
   "networkx>=2.6.3,<4.0.0",
   "rtree==1.4.1",
   "vtk>=9.6.0,<10.0.0",
@@ -186,16 +228,20 @@ pytorch = [
 ]
 design = [
   "bayesian-optimization>=2.0.0,<4.0.0",
-  "pygad==3.7.0",
+  "pygad==3.9.2",
   "pyswarms>=1.3.0,<2.0.0",
 ]
-extras = ["tidy3d-extras==2.12.2"]
+extras = ["tidy3d-extras==2.13.0"]
 
 [project.scripts]
-tidy3d = "tidy3d.web.cli:tidy3d_cli"
+tidy3d = "tidy3d.web.cli:main"
 
 [tool.uv]
+required-version = ">=0.9.8"
 default-groups = []
+# Internal packages are installed from source or validated artifacts after uv sync.
+# Keep them in project dependencies so built distributions retain their runtime metadata.
+exclude-dependencies = ["flexcompute-core", "tidy3d-extras"]
 
 [[tool.uv.index]]
 name = "pypi"
@@ -218,6 +264,7 @@ torch = [
   { index = "torch-cpu", marker = "sys_platform != 'darwin'" },
 ]
 tidy3d-extras = { index = "codeartifact" }
+flexcompute-core = { index = "codeartifact" }
 
 [tool.towncrier]
 directory = "changelog.d"
@@ -260,16 +307,28 @@ showcontent = true
 requires = ["hatchling>=1.26.0"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+# BEGIN GENERATED publication exclusions: hatch
+exclude = [
+  "**/AGENTS.md",
+  "**/CLAUDE.md",
+  "**/REVIEW.md",
+  "/dev.Dockerfile",
+  "/changelog.d",
+  "/schemas",
+]
+# END GENERATED publication exclusions: hatch
+
 [tool.hatch.build.targets.wheel]
 packages = ["tidy3d"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "tidy3d/style.mplstyle" = "tidy3d/style.mplstyle"
+"tidy3d/py.typed" = "tidy3d/py.typed"
 
 [tool.ruff]
 target-version = "py310"
 line-length = 100
-extend-exclude = ["docs/faq/", "docs/notebooks/"]
 
 [tool.ruff.lint]
 extend-select = [
@@ -329,6 +388,43 @@ addopts = """
 """
 markers = [
   "numerical: marks numerical tests for adjoint gradients that require running simulations (deselect with '-m \"not numerical\"')",
+  "numerical_heavy: marks unusually expensive numerical test cases for even distribution across CI shards and xdist workers",
+  "numerical_geometry: numerical tests exercising geometry behavior",
+  "numerical_shape: numerical geometry tests exercising shape representations",
+  "numerical_box: numerical tests exercising Box geometries",
+  "numerical_cylinder: numerical tests exercising Cylinder geometries",
+  "numerical_polyslab: numerical tests exercising PolySlab geometries",
+  "numerical_sphere: numerical tests exercising Sphere geometries",
+  "numerical_trianglemesh: numerical tests exercising TriangleMesh geometries",
+  "numerical_operation: numerical geometry tests exercising geometry operations",
+  "numerical_clip: numerical tests exercising clip operations",
+  "numerical_geometry_group: numerical tests exercising GeometryGroup",
+  "numerical_boundary: numerical tests exercising geometry boundary integration",
+  "numerical_structures: numerical tests exercising numerical structures",
+  "numerical_medium: numerical tests exercising medium gradients",
+  "numerical_medium_isotropic: numerical tests exercising isotropic medium gradients",
+  "numerical_medium_anisotropic: numerical tests exercising anisotropic medium gradients",
+  "numerical_medium_custom: numerical tests exercising custom medium gradients",
+  "numerical_medium_conductivity: numerical tests exercising conductivity gradients",
+  "numerical_medium_dispersive: numerical tests exercising custom dispersive medium gradients",
+  "numerical_medium_pole_residue: numerical tests exercising custom pole-residue medium gradients",
+  "numerical_monitor: numerical tests exercising monitor or data gradients",
+  "numerical_monitor_field_data: numerical tests exercising FieldData gradients",
+  "numerical_monitor_gaussian_overlap: numerical tests exercising Gaussian overlap gradients",
+  "numerical_monitor_flux: numerical tests exercising flux monitor gradients",
+  "numerical_monitor_diffraction: numerical tests exercising diffraction data gradients",
+  "numerical_source: numerical tests exercising source gradients",
+  "numerical_source_gaussian: numerical tests exercising Gaussian source gradients",
+  "numerical_source_custom: numerical tests exercising custom source gradients",
+  "numerical_source_reduction: numerical tests exercising adjoint source reduction",
+  "numerical_source_symmetry: numerical tests exercising source symmetry gradients",
+  "numerical_mode: numerical tests exercising mode-data gradients",
+  "numerical_mode_clip: numerical tests exercising mode clip-operation gradients",
+  "numerical_rf: numerical tests exercising RF or PEC gradients",
+  "numerical_tmm: numerical tests exercising transfer-matrix gradients",
+  "numerical_custom_vjp: numerical tests exercising custom VJP gradients",
+  "numerical_support: numerical tests exercising numerical-test support code",
+  "numerical_smoke: small, reliable numerical tests suitable for smoke checks",
   "generate_profile: regenerate fixture data required by the performance tests (select with '-m \"generate_profile\"')",
   "performance_profile: enable CPU and memory profiling based on data generated with generate_profile (select with '-m \"performance_profile\"')",
   "perf: marks tests which test the runtime of operations (deselect with '-m \"not perf\"')",
@@ -344,8 +440,6 @@ norecursedirs = [
   "tests/_test_notebooks",
   "tests/_test_tidy3d_extras",
   "tidy3d/web",
-  "docs/notebooks",
-  "docs/faq",
 ]
 filterwarnings = "ignore::DeprecationWarning"
 testpaths = ["tidy3d", "tests", "docs"]

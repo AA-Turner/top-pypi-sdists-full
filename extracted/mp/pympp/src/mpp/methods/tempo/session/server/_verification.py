@@ -24,6 +24,7 @@ from mpp._defaults import DEFAULT_TIMEOUT
 from mpp.errors import VerificationFailedError
 from mpp.methods.tempo.session import _chain as chain
 from mpp.methods.tempo.session._channel import compute_channel_id, resolve_authorized_signer
+from mpp.methods.tempo.session._configurable import is_zero_hash
 from mpp.methods.tempo.session._protocol import (
     ZERO_ADDRESS,
     ChannelDescriptor,
@@ -95,6 +96,7 @@ __all__ = [
     "CredentialContext",
     "CredentialValidation",
     "assert_credential_source_can_spend",
+    "assert_credential_source_is_payer",
     "assert_open_credential_covers_request",
     "assert_same_descriptor",
     "assert_voucher_amounts",
@@ -111,6 +113,7 @@ __all__ = [
 
 
 from mpp.methods.tempo.fee_payer_policy import get_policy
+from mpp.methods.tempo.session.server._sponsorship_limit import verified_payer
 from mpp.methods.tempo.session.server.sponsorship_limit import (
     SessionSponsorshipLimit,
     reserve_top_up,
@@ -206,13 +209,155 @@ def _read_source_address(source: str | None, chain_id: int) -> str:
 def assert_credential_source_can_spend(
     *, chain_id: int, channel: ChannelState, source: str | None
 ) -> None:
-    """Check the credential source is the channel's payer or authorized signer."""
+    """Check the credential source is the channel's payer.
+
+    Voucher signing authority is checked separately: the source names the funding account
+    even when a delegated authorized signer signs the vouchers.
+    """
     address = _read_source_address(source, chain_id)
-    if _same(address, channel.payer) or _same(address, channel.authorized_signer):
+    if _same(address, channel.payer):
         return
-    raise VerificationFailedError(
-        "credential source does not match channel payer or authorized signer"
+    raise VerificationFailedError("credential source does not match channel payer")
+
+
+async def assert_credential_source_is_payer(
+    *,
+    source: str | None,
+    chain_id: int,
+    payer: str,
+    serialized_transaction: str,
+    rpc_url: str,
+    client: httpx.AsyncClient | None = None,
+) -> None:
+    """Bind an opening credential's source to the payer its signed transaction authenticates.
+
+    A credential without a source is accepted. Otherwise the source must be the transaction's
+    payer, proven by its signature: a direct signature by the payer, an access key the
+    transaction itself authorizes for the payer (for this chain, unexpired and never revoked),
+    or an access key
+    the payer authorized earlier that is neither revoked nor expired on chain. Multisig (0x05)
+    signatures cannot prove the source, as in mppx; such opens must omit it.
+    """
+    if source is None:
+        return
+    try:
+        address = _read_source_address(source, chain_id)
+    except VerificationFailedError:
+        address = None
+    if address is None or not _same(address, payer):
+        raise VerificationFailedError("credential source does not match transaction payer")
+    try:
+        valid = await _signature_authenticates_payer(
+            chain_id=chain_id,
+            payer=payer,
+            serialized_transaction=serialized_transaction,
+            rpc_url=rpc_url,
+            client=client,
+        )
+    except Exception:
+        # Unavailable authorization state cannot authenticate a claimed identity.
+        valid = False
+    if not valid:
+        raise VerificationFailedError(
+            "credential source is not authenticated by transaction signature"
+        )
+
+
+async def _signature_authenticates_payer(
+    *,
+    chain_id: int,
+    payer: str,
+    serialized_transaction: str,
+    rpc_url: str,
+    client: httpx.AsyncClient | None,
+) -> bool:
+    from mpp._typing import is_list
+    from mpp.methods.tempo.intents import (
+        _decode_signed_transaction,  # pyright: ignore[reportPrivateUsage]
     )
+
+    signer = verified_payer(serialized_transaction)
+    if signer is None:
+        # Like mppx's verifiedPayer, this proves only secp256k1, P256, WebAuthn and keychain
+        # signatures, so a multisig (0x05) open that names a source is rejected on purpose.
+        return False
+    decoded = _decode_signed_transaction(bytes.fromhex(serialized_transaction[2:]))
+    if decoded is None:
+        return False
+    fields, signature, _ = decoded
+    if signature[0] not in (0x03, 0x04) or len(signature) == 65:
+        return _same(signer, payer)
+    if not _same("0x" + signature[1:21].hex(), payer):
+        return False
+    if len(fields) == 15:
+        # verified_payer keys an inline authorization on the account that signed it.
+        authorization = fields[13]
+        if not is_list(authorization) or len(authorization) != 2:
+            return False
+        items = authorization[0]
+        if not is_list(items) or len(items) < 3 or not isinstance(items[2], bytes):
+            return False
+        key_chain_id = _rlp_uint(items[0])
+        expiry = _rlp_uint(items[3]) if len(items) > 3 else 0
+        if not (_same(signer, payer) and key_chain_id in (0, chain_id)):
+            return False
+        # The chain refuses to authorize a revoked key again, so an earlier revocation makes
+        # the payer's authorization unusable. Read the key the authorization names (which
+        # verified_payer matched to the keychain signer), not the payer that signed it.
+        _, revoked = await _read_access_key(
+            rpc_url,
+            chain_id=chain_id,
+            account=payer,
+            access_key="0x" + items[2].hex(),
+            client=client,
+        )
+        return not revoked and (expiry == 0 or expiry > time.time())
+    key_expiry, revoked = await _read_access_key(
+        rpc_url, chain_id=chain_id, account=payer, access_key=signer, client=client
+    )
+    # Sampled after the read, so a key that expires while it is read does not pass.
+    return not revoked and key_expiry > int(time.time())
+
+
+def _rlp_uint(value: Any) -> int:
+    if not isinstance(value, bytes):
+        raise ValueError("expected an RLP integer")
+    return int.from_bytes(value, "big")
+
+
+async def _read_access_key(
+    rpc_url: str,
+    *,
+    chain_id: int,
+    account: str,
+    access_key: str,
+    client: httpx.AsyncClient | None,
+) -> tuple[int, bool]:
+    """The access key's on-chain expiry and revocation for the account, read from an RPC that
+    serves the credential's chain."""
+    from eth_abi.abi import decode
+
+    from mpp.methods.tempo.intents import ACCOUNT_KEYCHAIN, GET_KEY_SELECTOR
+
+    data = (
+        "0x"
+        + GET_KEY_SELECTOR
+        + account.lower().removeprefix("0x").zfill(64)
+        + access_key.lower().removeprefix("0x").zfill(64)
+    )
+    rpc_chain_id, result = await asyncio.gather(
+        chain._rpc(rpc_url, "eth_chainId", [], client),  # pyright: ignore[reportPrivateUsage]
+        chain._rpc(  # pyright: ignore[reportPrivateUsage]
+            rpc_url, "eth_call", [{"to": ACCOUNT_KEYCHAIN, "data": data}, "latest"], client
+        ),
+    )
+    if int(str(rpc_chain_id), 16) != chain_id:
+        raise ValueError("RPC chain ID does not match the credential's chain")
+    _, _, expiry, _, revoked = decode(
+        ["uint8", "address", "uint64", "bool", "bool"],
+        bytes.fromhex(str(result).removeprefix("0x")),
+    )
+    return int(expiry), bool(revoked)
 
 
 # --------------------------------------------------------------------------------------------
@@ -393,10 +538,13 @@ def validate_voucher(
     escrow: str,
     min_voucher_delta: int,
     voucher: SignedVoucher,
+    configurable: bool = False,
 ) -> VoucherValidation:
     """Verify a cumulative voucher against channel state without changing persisted state.
 
-    ``already_accepted`` is set for a voucher equal to the highest accepted one.
+    ``already_accepted`` is set for a voucher equal to the highest accepted one. With
+    ``configurable``, a TIP-1166 configurable account voucher is checked against the
+    channel's ``opening_commitment``.
     """
     validate_channel_state(channel_state)
     if voucher.cumulative_amount > channel_state.deposit:
@@ -405,7 +553,14 @@ def validate_voucher(
         raise VerificationFailedError(
             "voucher cumulativeAmount must be strictly greater than highest accepted voucher"
         )
-    if not verify_voucher(escrow, chain_id, voucher, channel.authorized_signer):
+    if not verify_voucher(
+        escrow,
+        chain_id,
+        voucher,
+        channel.authorized_signer,
+        configurable=configurable,
+        opening_commitment=channel.opening_commitment,
+    ):
         raise InvalidSignatureError("invalid voucher signature")
     if voucher.cumulative_amount <= channel_state.settled:
         raise VerificationFailedError("voucher cumulativeAmount is below on-chain settled amount")
@@ -459,6 +614,7 @@ async def verify_and_accept_voucher(
     verified_at: int | None = None,
     charge_amount: int | None = None,
     on_charged: Callable[[ChannelState], None] | None = None,
+    configurable: bool = False,
 ) -> SessionReceipt:
     """Verify a voucher and record it as the channel's highest; returns the session receipt.
 
@@ -474,6 +630,7 @@ async def verify_and_accept_voucher(
         escrow=escrow,
         min_voucher_delta=min_voucher_delta,
         voucher=voucher,
+        configurable=configurable,
     )
     if validation.already_accepted and require_advance:
         raise DeltaTooSmallError("voucher does not add new funds for this request")
@@ -559,6 +716,10 @@ class CredentialContext:
     )
     last_on_chain_verified: dict[str, int] = field(default_factory=dict[str, int])
     min_voucher_delta: int = 0
+    configurable_vouchers: bool = False
+    """Accept TIP-1166 configurable account (0x05) voucher signatures."""
+    opening_commitments: dict[str, str] = field(default_factory=dict[str, str])
+    """TIP-1166 opening commitments looked up on chain, by lowercase channel ID."""
     on_session_settlement: OnSessionSettlement | None = None
     on_session_settlement_failure: OnSessionSettlementFailure | None = None
     require_voucher_advance: bool = False
@@ -600,6 +761,83 @@ async def _resolve_voucher_channel_state(
     if channel is None:
         raise ChannelNotFoundError("channel not found")
     return _stored_channel_state(channel)
+
+
+_ZERO_COMMITMENT = "0x" + "00" * 32
+
+
+async def _with_opening_commitment(
+    context: CredentialContext,
+    channel: ChannelState,
+    voucher: SignedVoucher,
+    *,
+    persist: bool = True,
+) -> ChannelState:
+    """channel with its TIP-1166 opening commitment, resolved on chain when unknown.
+
+    A channel stored without one (its open receipt was not seen here, or the record predates
+    the field) has a zero opening commitment when its signer has no config commitment now.
+    Otherwise the escrow's verifyVoucher view must accept voucher, and the commitment is the
+    one (zero or the salt) under which voucher verifies here. It is stored only when exactly
+    one does, so a primitive voucher is never accepted on a channel the escrow bound to a
+    configurable account. With persist false (advisory validation) neither the store nor the
+    cache changes.
+    """
+    if channel.opening_commitment is not None or channel.descriptor is None:
+        return channel
+    key = channel.channel_id.lower()
+    commitment = context.opening_commitments.get(key)
+    if commitment is not None:
+        return replace(channel, opening_commitment=commitment)
+    descriptor = channel.descriptor
+    signer = authorized_signer(descriptor)
+    # Check locally first, so a forged voucher costs no RPC.
+    candidates = [
+        candidate
+        for candidate in dict.fromkeys((_ZERO_COMMITMENT, descriptor.salt.lower()))
+        if verify_voucher(
+            context.escrow,
+            context.chain_id,
+            voucher,
+            signer,
+            configurable=context.configurable_vouchers,
+            opening_commitment=candidate,
+        )
+    ]
+    if not candidates:
+        raise InvalidSignatureError("invalid voucher signature")
+    on_chain = await chain.get_config_commitment(
+        context.rpc_url, signer, client=context.http_client
+    )
+    if is_zero_hash(on_chain):
+        # A config commitment is never removed, so the signer had none at open either.
+        candidates = [_ZERO_COMMITMENT]
+    else:
+        if not await chain.verify_voucher_on_chain(
+            context.rpc_url,
+            descriptor,
+            voucher.cumulative_amount,
+            voucher.signature,
+            escrow=context.escrow,
+            client=context.http_client,
+        ):
+            raise InvalidSignatureError("invalid voucher signature")
+        if len(candidates) > 1:
+            # Both fit this voucher; the escrow accepted it, so check the next one again.
+            return replace(channel, opening_commitment=candidates[0])
+    commitment = candidates[0]
+    if not persist:
+        return replace(channel, opening_commitment=commitment)
+    context.opening_commitments[key] = commitment
+    resolved = commitment
+
+    def store(current: ChannelState | None) -> ChannelState | None:
+        if current is None or current.opening_commitment is not None:
+            return current
+        return replace(current, opening_commitment=resolved)
+
+    await context.store.update_channel(channel.channel_id, store)
+    return replace(channel, opening_commitment=commitment)
 
 
 def _stored_channel_state(channel: ChannelState) -> chain.ChannelState:
@@ -689,14 +927,22 @@ async def _validate_open(context: CredentialContext, payload: OpenPayload) -> No
         allowed_fee_tokens=_allowed_fee_tokens(request.currency, context.fee_token),
         challenge_expires=context.challenge.expires,
     )
-    _check_open_voucher(
+    await _check_open_voucher(
         context,
+        transaction=payload.transaction,
         channel_id=channel_id,
         cumulative=cumulative,
         signature=payload.signature,
         validated=validated,
         descriptor=descriptor,
         request_amount=request.amount,
+        expected_commitment=await _expected_opening_commitment(
+            context,
+            validated.descriptor,
+            SignedVoucher(
+                channel_id=channel_id, cumulative_amount=cumulative, signature=payload.signature
+            ),
+        ),
     )
     await chain.simulate_credential_transaction(
         context.rpc_url,
@@ -706,15 +952,17 @@ async def _validate_open(context: CredentialContext, payload: OpenPayload) -> No
     )
 
 
-def _check_open_voucher(
+async def _check_open_voucher(
     context: CredentialContext,
     *,
+    transaction: str,
     channel_id: str,
     cumulative: int,
     signature: str,
     validated: chain.ValidatedOpenTransaction,
     descriptor: ChannelDescriptor,
     request_amount: int,
+    expected_commitment: str,
 ) -> None:
     assert_open_credential_covers_request(
         cumulative_amount=cumulative,
@@ -722,15 +970,96 @@ def _check_open_voucher(
         request_amount=request_amount,
     )
     assert_same_descriptor(validated.descriptor, descriptor)
+    await assert_credential_source_is_payer(
+        source=context.credential_source,
+        chain_id=context.chain_id,
+        payer=validated.descriptor.payer,
+        serialized_transaction=transaction,
+        rpc_url=context.rpc_url,
+        client=context.http_client,
+    )
     if cumulative > validated.open_deposit:
         raise AmountExceedsDepositError("voucher amount exceeds open deposit")
     voucher = SignedVoucher(
         channel_id=channel_id, cumulative_amount=cumulative, signature=signature
     )
+    # TIP-1166: the open makes the signer's current config commitment the channel's opening
+    # commitment (it requires salt == commitment), so the voucher is checked against it before
+    # the server co-signs or broadcasts. The open's receipt rechecks it (_check_open_commitment).
     if not verify_voucher(
-        context.escrow, context.chain_id, voucher, authorized_signer(validated.descriptor)
+        context.escrow,
+        context.chain_id,
+        voucher,
+        authorized_signer(validated.descriptor),
+        configurable=context.configurable_vouchers,
+        opening_commitment=expected_commitment,
     ):
         raise InvalidSignatureError("invalid voucher signature")
+
+
+async def _expected_opening_commitment(
+    context: CredentialContext, descriptor: ChannelDescriptor, voucher: SignedVoucher
+) -> str:
+    """The opening commitment an open of descriptor would record now (TIP-1166).
+
+    From T15 a signer with a config commitment can only open with it as salt, which becomes
+    the channel's opening commitment; any other signer's channel opens with a zero one. It is
+    read whether or not configurable vouchers are accepted, so a primitive voucher from a
+    signer that adopted a configuration fails before the open is sponsored or broadcast. A
+    commitment never returns to zero, and one that changes before inclusion reverts the open.
+    """
+    if is_zero_hash(descriptor.salt):
+        return _ZERO_COMMITMENT
+    # Check locally first, so a forged voucher costs no RPC.
+    signer = authorized_signer(descriptor)
+    if not any(
+        verify_voucher(
+            context.escrow,
+            context.chain_id,
+            voucher,
+            signer,
+            configurable=context.configurable_vouchers,
+            opening_commitment=candidate,
+        )
+        for candidate in (_ZERO_COMMITMENT, descriptor.salt)
+    ):
+        raise InvalidSignatureError("invalid voucher signature")
+    commitment = await chain.get_config_commitment(
+        context.rpc_url, signer, client=context.http_client
+    )
+    if is_zero_hash(commitment):
+        return _ZERO_COMMITMENT
+    if not _same(commitment, descriptor.salt):
+        raise VerificationFailedError(
+            "descriptor salt is not the voucher signer's configuration commitment"
+        )
+    return commitment.lower()
+
+
+def _check_open_commitment(
+    context: CredentialContext,
+    *,
+    channel_id: str,
+    cumulative: int,
+    signature: str,
+    descriptor: ChannelDescriptor,
+    opening_commitment: str | None,
+) -> None:
+    """Recheck an open's voucher against the opening commitment its receipt cached (TIP-1166)."""
+    voucher = SignedVoucher(
+        channel_id=channel_id, cumulative_amount=cumulative, signature=signature
+    )
+    if not verify_voucher(
+        context.escrow,
+        context.chain_id,
+        voucher,
+        authorized_signer(descriptor),
+        configurable=context.configurable_vouchers,
+        opening_commitment=opening_commitment,
+    ):
+        raise InvalidSignatureError(
+            "invalid voucher signature for the channel's opening commitment"
+        )
 
 
 async def _validate_top_up(context: CredentialContext, payload: TopUpPayload) -> None:
@@ -816,6 +1145,7 @@ async def _validate_voucher(context: CredentialContext, payload: VoucherPayload)
     )
     if channel.finalized:
         raise ChannelClosedError("channel is finalized")
+    channel = await _with_opening_commitment(context, channel, voucher, persist=False)
     state = (
         _stored_channel_state(channel)
         if _can_use_stored_channel_state(context, channel, voucher)
@@ -830,11 +1160,12 @@ async def _validate_voucher(context: CredentialContext, payload: VoucherPayload)
         escrow=context.escrow,
         min_voucher_delta=context.min_voucher_delta,
         voucher=voucher,
+        configurable=context.configurable_vouchers,
     )
 
 
 async def _check_close(
-    context: CredentialContext, payload: ClosePayload
+    context: CredentialContext, payload: ClosePayload, *, persist: bool = True
 ) -> tuple[ChannelState, chain.ChannelState, int, int, str]:
     """Shared close checks; returns (channel, state, cumulative, capture, channel_id)."""
     request = get_challenge_payment_fields(context.challenge)
@@ -857,11 +1188,26 @@ async def _check_close(
         chain_id=context.chain_id,
         escrow=context.escrow,
     )
+    channel = await _with_opening_commitment(
+        context,
+        channel,
+        SignedVoucher(
+            channel_id=channel_id, cumulative_amount=cumulative, signature=payload.signature
+        ),
+        persist=persist,
+    )
     authorization = SignedVoucher(
         channel_id=channel_id, cumulative_amount=cumulative, signature=payload.close_signature
     )
     if not verify_close_authorization(
-        context.escrow, context.chain_id, authorization, [channel.payer, channel.authorized_signer]
+        context.escrow, context.chain_id, authorization, [channel.payer]
+    ) and not verify_close_authorization(
+        context.escrow,
+        context.chain_id,
+        authorization,
+        [channel.authorized_signer],
+        configurable=context.configurable_vouchers,
+        opening_commitment=channel.opening_commitment,
     ):
         raise InvalidSignatureError("invalid close authorization signature")
     if channel.finalized:
@@ -882,7 +1228,14 @@ async def _check_close(
     voucher = SignedVoucher(
         channel_id=channel_id, cumulative_amount=cumulative, signature=payload.signature
     )
-    if not verify_voucher(context.escrow, context.chain_id, voucher, channel.authorized_signer):
+    if not verify_voucher(
+        context.escrow,
+        context.chain_id,
+        voucher,
+        channel.authorized_signer,
+        configurable=context.configurable_vouchers,
+        opening_commitment=channel.opening_commitment,
+    ):
         raise InvalidSignatureError("invalid voucher signature")
     capture = uint96(max(channel.spent, state.settled))
     if capture > state.deposit:
@@ -891,7 +1244,7 @@ async def _check_close(
 
 
 async def _validate_close(context: CredentialContext, payload: ClosePayload) -> None:
-    channel, _, _, _, channel_id = await _check_close(context, payload)
+    channel, _, _, _, channel_id = await _check_close(context, payload, persist=False)
     assert_settlement_sender(
         operation="close",
         channel_id=channel_id,
@@ -944,15 +1297,25 @@ async def _handle_open(context: CredentialContext, payload: OpenPayload) -> Sess
         operator,
     )
 
-    def before_broadcast(prepared: chain.ValidatedOpenTransaction) -> None:
-        _check_open_voucher(
+    expected_commitment = await _expected_opening_commitment(
+        context,
+        descriptor,
+        SignedVoucher(
+            channel_id=channel_id, cumulative_amount=cumulative, signature=payload.signature
+        ),
+    )
+
+    async def before_broadcast(prepared: chain.ValidatedOpenTransaction) -> None:
+        await _check_open_voucher(
             context,
+            transaction=payload.transaction,
             channel_id=channel_id,
             cumulative=cumulative,
             signature=payload.signature,
             validated=prepared,
             descriptor=descriptor,
             request_amount=request.amount,
+            expected_commitment=expected_commitment,
         )
 
     await check_atomic_update(context.store, channel_id)
@@ -977,6 +1340,18 @@ async def _handle_open(context: CredentialContext, payload: OpenPayload) -> Sess
     )
     assert_same_descriptor(result.descriptor, descriptor)
     validate_channel_state(result.state, request.amount)
+    # The receipt settles the opening commitment: the open's voucher follows the same rules as
+    # every later voucher (a primitive one fails once the escrow cached a commitment).
+    opening_commitment = result.opening_commitment or _ZERO_COMMITMENT
+    _check_open_commitment(
+        context,
+        channel_id=channel_id,
+        cumulative=cumulative,
+        signature=payload.signature,
+        descriptor=result.descriptor,
+        opening_commitment=opening_commitment,
+    )
+    context.opening_commitments[channel_id.lower()] = opening_commitment
 
     def update(current: ChannelState | None) -> ChannelState | None:
         if (
@@ -996,6 +1371,7 @@ async def _handle_open(context: CredentialContext, payload: OpenPayload) -> Sess
             cumulative_amount=cumulative,
             signature=payload.signature,
             state=result.state,
+            opening_commitment=opening_commitment,
         )
 
     updated = await context.store.update_channel(channel_id, update)
@@ -1201,6 +1577,7 @@ async def _handle_voucher(context: CredentialContext, payload: VoucherPayload) -
             require_advance=context.require_voucher_advance,
             charge_amount=context.charge_amount,
             on_charged=context.on_charged,
+            configurable=context.configurable_vouchers,
         )
     channel = loaded
     read = read_channel_state()
@@ -1220,6 +1597,7 @@ async def _handle_voucher(context: CredentialContext, payload: VoucherPayload) -
     if state.close_requested_at != 0:
         await _record_pending_close(context, channel_id, state)
         raise ChannelClosedError("channel has a pending close request")
+    reconciled = await _with_opening_commitment(context, reconciled, voucher)
     return await verify_and_accept_voucher(
         store=context.store,
         challenge_id=context.challenge.id,
@@ -1233,6 +1611,7 @@ async def _handle_voucher(context: CredentialContext, payload: VoucherPayload) -
         verified_at=read.started_at,
         charge_amount=context.charge_amount,
         on_charged=context.on_charged,
+        configurable=context.configurable_vouchers,
     )
 
 
@@ -1260,7 +1639,7 @@ async def _accept_or_load_voucher_channel(
     )
     if channel.finalized:
         raise ChannelClosedError("channel is finalized")
-    return channel
+    return await _with_opening_commitment(context, channel, voucher)
 
 
 async def _accept_voucher_in_one_update(
@@ -1272,9 +1651,23 @@ async def _accept_voucher_in_one_update(
     """Accept a voucher, and charge its request, in one store update with no separate read.
 
     The update checks the stored channel itself. Returns None without writing when the stored
-    on-chain state was not verified recently enough to accept against.
+    on-chain state was not verified recently enough to accept against, or when the channel's
+    TIP-1166 opening commitment is not known yet (the caller's slower path looks it up).
     """
-    if not verify_voucher(context.escrow, context.chain_id, voucher, authorized_signer(descriptor)):
+    signer = authorized_signer(descriptor)
+
+    def signature_valid(opening_commitment: str) -> bool:
+        return verify_voucher(
+            context.escrow,
+            context.chain_id,
+            voucher,
+            signer,
+            configurable=context.configurable_vouchers,
+            opening_commitment=opening_commitment,
+        )
+
+    cached = context.opening_commitments.get(voucher.channel_id.lower())
+    if cached is not None and not signature_valid(cached):
         raise InvalidSignatureError("invalid voucher signature")
     charge_amount = context.charge_amount
 
@@ -1283,6 +1676,11 @@ async def _accept_voucher_in_one_update(
             raise ChannelNotFoundError("channel not found")
         if not is_precompile_state(current) or current.descriptor is None:
             raise VerificationFailedError("channel is not precompile-backed")
+        commitment = current.opening_commitment or cached
+        if commitment is None:
+            return StoreChange("noop", None)
+        if commitment != cached and not signature_valid(commitment):
+            raise InvalidSignatureError("invalid voucher signature")
         assert_same_descriptor(descriptor, current.descriptor)
         validate_channel_descriptor(
             descriptor,

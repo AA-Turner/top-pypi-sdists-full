@@ -3,11 +3,11 @@ import setuptools
 
 setuptools.setup(
     name="certora-cli",
-    version="8.20.3",
+    version="8.21.0",
     author="Certora",
     author_email="support@certora.com",
     description="Runner for the Certora Prover",
-    long_description="Commit 4ef546d.                    Build and Run scripts for executing the Certora Prover on Solidity smart contracts.",
+    long_description="Commit b65ac9c.                    Build and Run scripts for executing the Certora Prover on Solidity smart contracts.",
     long_description_content_type="text/markdown",
     url="https://pypi.org/project/certora-cli",
     packages=setuptools.find_packages(),
@@ -32,6 +32,7 @@ setuptools.setup(
             "certoraSorobanProver = certora_cli.certoraSorobanProver:entry_point",
             "certoraEVMProver = certora_cli.certoraEVMProver:entry_point",
             "certoraRanger = certora_cli.certoraRanger:entry_point",
+            "certoraConcord = certora_cli.certoraConcord:entry_point",
             "certoraSuiProver = certora_cli.certoraSuiProver:entry_point",
             "certoraCVLFormatter = certora_cli.certoraCVLFormatter:entry_point"
         ]

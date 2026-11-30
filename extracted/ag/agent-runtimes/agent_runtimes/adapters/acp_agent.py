@@ -480,12 +480,12 @@ def lent_toolsets(harness: HarnessSpec, app: Any = None) -> list[LentToolset]:
     # (``?only=pap&pap-company=<domain>``), reached with the execution credential
     # as any other — the harness calls pap_sign_in, pap_ask, pap_propose as tools
     # and never speaks PAP; custody, identity and the record are the gateway's.
-    from agent_runtimes.apps import pap_connections  # noqa: PLC0415
+    from agent_runtimes.apps import poppy_connections  # noqa: PLC0415
 
-    for sid in pap_connections.remember(app) if app is not None else []:
+    for sid in poppy_connections.remember(app) if app is not None else []:
         if sid in {item.name for item in lent}:
             continue
-        query = pap_connections.gateway_query(sid)
+        query = poppy_connections.gateway_query(sid)
         if query:
             lent.append(LentToolset(name=sid, url=f"{gateway_url()}?{query}"))
     return lent
@@ -1118,7 +1118,7 @@ class ACPAgent(BaseAgent, ShieldProxy):
     async def _await_routed_token(self) -> float:
         """Wait, bounded, for the runtime's token when a routed harness has none yet.
 
-        A kept deployment's first keep on a fresh runtime starts its harness
+        An always-on deployment's first keep on a fresh runtime starts its harness
         as the companion is still giving the runtime its token (r1, 28
         October 2026: an OpenCode application's keep refused "This runtime
         has no ai-inference token yet", and fine on the next try): the start

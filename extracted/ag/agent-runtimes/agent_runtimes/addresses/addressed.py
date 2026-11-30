@@ -60,7 +60,7 @@ class AddressedAgent:
     #: Where its calls are recorded (a runtime launched for a deployment); none locally.
     calls: Optional[CallRecorder] = None
     #: For a company served at its agent host: its PAP company
-    #: (``PapCompanyCapability``), which its MCP server verifies tokens with.
+    #: (``PoppyCompanyCapability``), which its MCP server verifies tokens with.
     company: Any = None
     #: Whose a Datalayer token is, for its MCP server: the access check's token
     #: checker before the company's own tokens were added to it.
@@ -213,7 +213,7 @@ def local_addressed(
     policy: Optional[AddressPolicy] = None,
     access: Optional[AddressAccess] = None,
 ) -> AddressedAgent:
-    """An application served by ``agent-runtimes serve --mode`` in this process."""
+    """An application served by ``agent-runtimes serve local: --mode`` in this process."""
     from agent_runtimes.addresses.access import policy_from_environment
 
     app = app_from(reference)

@@ -267,7 +267,6 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="abc_vla", name=NAME, label="ABC-VLA", cli=CLI, aliases=("abc-vla",),
-    listed_as=NAME,
     create=Create(command=_create_abc_vla),
     show=Show(robot_line=abc_vla_robot_line, facts=_abc_vla_facts, lists_rtc=True),
     detect=Detect(as_itself=True, found_lines=abc_vla_found_lines),

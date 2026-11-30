@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from abc import ABC
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import numpy as np
+from flexcompute.em.boundary.validation import validate_edges
 from pydantic import (
     Field,
     NonNegativeFloat,
@@ -16,10 +17,10 @@ from pydantic import (
 )
 
 from tidy3d._runtime import always_validate
-from tidy3d.components.validators import _assert_min_freq, assert_plane
+from tidy3d.components.validators import _assert_min_freq
 from tidy3d.components.viz import ARROW_ALPHA, ARROW_COLOR_ABSORBER, plot_params_absorber
 from tidy3d.constants import C_0, CONDUCTIVITY, EPSILON_0, HERTZ, MU_0, PML_SIGMA
-from tidy3d.exceptions import DataError, SetupError, ValidationError
+from tidy3d.exceptions import DataError, SetupError
 from tidy3d.log import log
 
 from .base import Tidy3dBaseModel, cached_property
@@ -76,6 +77,7 @@ def warn_num_layers_factory(
 
 
 DEFAULT_MODE_SPEC_MODE_ABC = ModeSpec()
+DEFAULT_MODE_ABC_TOLERANCE = 1e-3
 DEFAULT_BROADBAND_MODE_ABC_FITTER_TOLERANCE = 1e-6
 DEFAULT_BROADBAND_MODE_ABC_NUM_FREQS = 15
 DEFAULT_BROADBAND_MODE_ABC_NUM_POLES = 5
@@ -87,7 +89,7 @@ class BoundaryEdge(ABC, Tidy3dBaseModel):
     """Electromagnetic boundary condition at a domain edge."""
 
     name: str | None = Field(
-        None,
+        default=None,
         title="Name",
         description="Optional unique name for boundary.",
     )
@@ -126,7 +128,7 @@ class ABCBoundary(AbstractABCBoundary):
     """
 
     permittivity: float | None = Field(
-        None,
+        default=None,
         title="Effective Permittivity",
         description="Effective permittivity for determining propagation constant. "
         "If ``None``, this value will be automatically inferred from the medium at "
@@ -135,24 +137,13 @@ class ABCBoundary(AbstractABCBoundary):
     )
 
     conductivity: NonNegativeFloat | None = Field(
-        None,
+        default=None,
         title="Effective Conductivity",
         description="Effective conductivity for determining propagation constant. "
         "If ``None``, this value will be automatically inferred from the medium at "
         "the domain boundary and the central frequency of the source.",
         json_schema_extra={"units": CONDUCTIVITY},
     )
-
-    @model_validator(mode="after")
-    def _conductivity_only_with_float_permittivity(self) -> Self:
-        """Validate that conductivity can be provided only with float permittivity."""
-        if self.conductivity is not None and self.permittivity is None:
-            self._raise_validation_error_at_loc(
-                "Field 'conductivity' in 'ABCBoundary' can only be provided "
-                "simultaneously with 'permittivity'.",
-                "conductivity",
-            )
-        return self
 
 
 class BroadbandModeABCFitterParam(Tidy3dBaseModel):
@@ -168,7 +159,7 @@ class BroadbandModeABCFitterParam(Tidy3dBaseModel):
     """
 
     max_num_poles: int = Field(
-        DEFAULT_BROADBAND_MODE_ABC_NUM_POLES,
+        default=DEFAULT_BROADBAND_MODE_ABC_NUM_POLES,
         title="Maximal Number Of Poles",
         description="Maximal number of poles in complex-conjugate pole residue model for "
         "fitting the mode propagation index.",
@@ -177,13 +168,13 @@ class BroadbandModeABCFitterParam(Tidy3dBaseModel):
     )
 
     tolerance_rms: NonNegativeFloat = Field(
-        DEFAULT_BROADBAND_MODE_ABC_FITTER_TOLERANCE,
+        default=DEFAULT_BROADBAND_MODE_ABC_FITTER_TOLERANCE,
         title="Fitting Tolerance",
         description="Tolerance in fitting the mode propagation index.",
     )
 
     frequency_sampling_points: int = Field(
-        DEFAULT_BROADBAND_MODE_ABC_NUM_FREQS,
+        default=DEFAULT_BROADBAND_MODE_ABC_NUM_FREQS,
         title="Number Of Frequencies",
         description="Number of sampling frequencies used in fitting the mode propagation index.",
         gt=0,
@@ -209,7 +200,7 @@ class BroadbandModeABCSpec(Tidy3dBaseModel):
     )
 
     fit_param: BroadbandModeABCFitterParam = Field(
-        DEFAULT_BROADBAND_MODE_ABC_FITTER_PARAMS,
+        default=DEFAULT_BROADBAND_MODE_ABC_FITTER_PARAMS,
         title="Fitting Parameters For Broadband Mode Absorption Boundary Conditions",
         description="Parameters for fitting the mode propagation index over the frequency range using pole-residue pair model.",
     )
@@ -217,10 +208,8 @@ class BroadbandModeABCSpec(Tidy3dBaseModel):
     @field_validator("frequency_range", mode="after")
     @classmethod
     def validate_frequency_range(cls, val: FreqBound) -> FreqBound:
-        """Validate that max frequency is greater than min frequency."""
+        """Validate that the min frequency is above the minimum frequency."""
         _assert_min_freq(val[0], "min frequency")
-        if val[1] <= val[0]:
-            raise ValidationError("max frequency must be greater than min frequency.")
         return val
 
     @classmethod
@@ -268,45 +257,116 @@ class BroadbandModeABCSpec(Tidy3dBaseModel):
 
 
 class ModeABCBoundary(AbstractABCBoundary):
-    """One-way wave equation absorbing boundary conditions for absorbing a waveguide mode."""
+    """Absorbing boundary conditions for waveguide modes.
+
+    Absorbs the mode(s) selected by ``mode_index`` at the cross-section defined by ``plane``.
+    Pass a single integer for the single-mode regime, or a tuple of integers for the multi-mode
+    regime. The multi-mode form (two or more modes) is only valid as
+    ``InternalAbsorber.boundary_spec``; the single-integer or single-element-tuple form is also
+    permitted as a domain boundary (``Boundary.plus`` / ``Boundary.minus``).
+
+    Example
+    -------
+    >>> from tidy3d import ModeSpec, Box
+    >>> # Single mode: valid as a domain boundary or internal absorber
+    >>> single = ModeABCBoundary(
+    ...     mode_spec=ModeSpec(num_modes=1),
+    ...     mode_index=0,
+    ...     plane=Box(size=(1, 1, 0)),
+    ... )
+    >>> # Several modes simultaneously: internal absorber only
+    >>> hybrid = ModeABCBoundary(
+    ...     mode_spec=ModeSpec(num_modes=3),
+    ...     mode_index=(0, 1, 2),
+    ...     primary_mode_index=0,
+    ...     plane=Box(size=(1, 1, 0)),
+    ... )
+    """
 
     mode_spec: ModeSpecType = Field(
-        DEFAULT_MODE_SPEC_MODE_ABC,
+        default=DEFAULT_MODE_SPEC_MODE_ABC,
         title="Mode Specification",
         description="Parameters that determine the modes computed by the mode solver.",
         discriminator=TYPE_TAG_STR,
     )
 
-    mode_index: NonNegativeInt = Field(
-        0,
+    mode_index: (
+        NonNegativeInt
+        | Annotated[
+            tuple[NonNegativeInt, ...],
+            Field(json_schema_extra={"minItems": 1, "uniqueItems": True}),
+        ]
+    ) = Field(
+        default=0,
         title="Mode Index",
-        description="Index into the collection of modes returned by mode solver. "
-        "The absorbing boundary conditions are configured to absorb the specified mode. "
-        "If larger than ``mode_spec.num_modes``, "
-        "``num_modes`` in the solver will be set to ``mode_index + 1``.",
+        description="Mode index, or tuple of mode indices, into the collection of modes "
+        "returned by the mode solver. Pass a single integer for the single-mode regime; "
+        "pass a tuple of integers for the multi-mode regime. The multi-mode form is only "
+        "valid as ``InternalAbsorber.boundary_spec``. In the multi-mode form, the dominant "
+        "mode of the absorbed signal is selected by ``primary_mode_index``.",
+    )
+
+    primary_mode_index: NonNegativeInt | None = Field(
+        default=None,
+        title="Primary Mode Index",
+        description="The expected dominant mode in the absorbed signal. Only meaningful "
+        "when ``mode_index`` is a tuple (multi-mode regime); must be one of its entries. "
+        "If ``None`` in the multi-mode regime, defaults to the first entry of "
+        "``mode_index``.",
+    )
+
+    tolerance: NonNegativeFloat = Field(
+        default=DEFAULT_MODE_ABC_TOLERANCE,
+        title="Effective-Index Grouping Tolerance",
+        description="Relative tolerance used to decide whether two modes share the same "
+        "effective propagation index. Each mode is compared against the primary mode at the "
+        "central frequency of the absorption frequency grid, so for a broadband ``freq_spec`` "
+        "the grouping follows the band centre rather than the whole band. Only meaningful in "
+        "the multi-mode regime.",
     )
 
     freq_spec: PositiveFloat | BroadbandModeABCSpec | None = Field(
-        None,
+        default=None,
         title="Absorption Frequency Specification",
-        description="Specifies the frequency at which field is absorbed. If ``None``, then the central frequency of the source is used. If ``BroadbandModeABCSpec``, then the field is absorbed over the specified frequency range.",
+        description="Specifies the frequency at which the field is absorbed. If ``None``, "
+        "the central frequency of the source is used. If ``BroadbandModeABCSpec``, the "
+        "field is absorbed over the specified frequency range. In the multi-mode regime, "
+        "absorbing multiple modes simultaneously degrades broadband performance to roughly "
+        "the level of single-frequency absorption.",
     )
 
     plane: Box = Field(
         ...,
         title="Plane",
-        description="Cross-sectional plane in which the absorbed mode will be computed.",
+        description="Cross-sectional plane in which the absorbed modes will be computed. This has "
+        "no effect when the boundary absorbs more than one mode as "
+        "'InternalAbsorber.boundary_spec': there the absorber's own box and position determine "
+        "where the modes are solved, and this plane is ignored.",
     )
 
-    @field_validator("plane")
-    @classmethod
-    def is_plane(cls, val: Box) -> Box:
-        """Raise validation error if not planar."""
-        if val.size.count(0.0) != 1:
-            raise ValidationError(
-                f"'ModeABCBoundary' target plane must be planar, given size={val.size}"
-            )
-        return val
+    @cached_property
+    def _mode_indices_tuple(self) -> tuple[int, ...]:
+        """Normalized tuple of absorbed mode indices: ``(mode_index,)`` in the
+        single-mode regime (``int``), ``mode_index`` unchanged in the multi-mode regime.
+        """
+        if isinstance(self.mode_index, tuple):
+            return self.mode_index
+        return (self.mode_index,)
+
+    @property
+    def _num_absorbed_modes(self) -> int:
+        """Number of modes this absorber targets (single-mode regime: 1)."""
+        return len(self._mode_indices_tuple)
+
+    @property
+    def _primary_index(self) -> int:
+        """Resolved primary-mode index: :attr:`primary_mode_index` when set,
+        otherwise the first entry of :attr:`_mode_indices_tuple` (``mode_index``
+        itself in the single-mode form).
+        """
+        if self.primary_mode_index is not None:
+            return self.primary_mode_index
+        return self._mode_indices_tuple[0]
 
     @classmethod
     def from_source(
@@ -396,7 +456,7 @@ class InternalAbsorber(Box):
     )
 
     grid_shift: int = Field(
-        0,
+        default=0,
         title="Absorber Shift",
         description="Displacement of absorber in the normal positive direction in number of cells. "
         "This could be used to conveniently place an absorber right behind a source: "
@@ -409,20 +469,6 @@ class InternalAbsorber(Box):
         description="Boundary specification for defining effective propagation index in the one-way wave equation.",
         discriminator=TYPE_TAG_STR,
     )
-
-    _plane_validator = assert_plane()
-
-    @field_validator("boundary_spec")
-    @classmethod
-    def _must_provide_permittivity(
-        cls, val: ModeABCBoundary | ABCBoundary
-    ) -> ModeABCBoundary | ABCBoundary:
-        """Validate that permittivity is provided for ABCBoundary."""
-        if isinstance(val, ABCBoundary) and val.permittivity is None:
-            raise ValidationError(
-                "Must provide 'permittivity' in 'ABCBoundary' when used in an internal absorber."
-            )
-        return val
 
     @cached_property
     def _dir_vector(self) -> tuple[float, float, float]:
@@ -602,7 +648,7 @@ class AbsorberParams(Tidy3dBaseModel):
     """
 
     sigma_order: NonNegativeInt = Field(
-        3,
+        default=3,
         title="Sigma Order",
         description=(
             "Order of the polynomial describing the absorber profile "
@@ -611,14 +657,14 @@ class AbsorberParams(Tidy3dBaseModel):
     )
 
     sigma_min: NonNegativeFloat = Field(
-        0.0,
+        default=0.0,
         title="Sigma Minimum",
         description="Minimum value of the absorber conductivity.",
         json_schema_extra={"units": PML_SIGMA},
     )
 
     sigma_max: NonNegativeFloat = Field(
-        1.5,
+        default=1.5,
         title="Sigma Maximum",
         description="Maximum value of the absorber conductivity.",
         json_schema_extra={"units": PML_SIGMA},
@@ -634,7 +680,7 @@ class PMLParams(AbsorberParams):
     """
 
     kappa_order: NonNegativeInt = Field(
-        3,
+        default=3,
         title="Kappa Order",
         description=(
             "Order of the polynomial describing the PML kappa profile "
@@ -642,12 +688,12 @@ class PMLParams(AbsorberParams):
         ),
     )
 
-    kappa_min: NonNegativeFloat = Field(0.0, title="Kappa Minimum")
+    kappa_min: NonNegativeFloat = Field(default=0.0, title="Kappa Minimum")
 
-    kappa_max: NonNegativeFloat = Field(1.5, title="Kappa Maximum")
+    kappa_max: NonNegativeFloat = Field(default=1.5, title="Kappa Maximum")
 
     alpha_order: NonNegativeInt = Field(
-        3,
+        default=3,
         title="Alpha Order",
         description=(
             "Order of the polynomial describing the PML alpha profile "
@@ -656,14 +702,14 @@ class PMLParams(AbsorberParams):
     )
 
     alpha_min: NonNegativeFloat = Field(
-        0.0,
+        default=0.0,
         title="Alpha Minimum",
         description="Minimum value of the PML alpha.",
         json_schema_extra={"units": PML_SIGMA},
     )
 
     alpha_max: NonNegativeFloat = Field(
-        1.5,
+        default=1.5,
         title="Alpha Maximum",
         description="Maximum value of the PML alpha.",
         json_schema_extra={"units": PML_SIGMA},
@@ -714,7 +760,7 @@ class AbsorberSpec(BoundaryEdge):
     )
 
     extrude_structures: bool = Field(
-        False,
+        default=False,
         title="Enable structure extrusion to PML",
         description="Automatically extrude structures into the absorbing region (e.g., PML or adiabatic absorber). "
         f"Any structure located within {CLIPPING_MARGIN} cells of a simulation boundary will be extended "
@@ -778,7 +824,7 @@ class PML(AbsorberSpec):
 
         .. TODO links to absorber boundaries
 
-        .. image:: ../../notebooks/img/diverged-fdtd-simulation.png
+        .. image:: ../../notebooks/DivergedFDTDSimulation/assets/diverged-fdtd-simulation.png
 
         Incorporating a dispersive material into the PML can also cause simulation divergence in certain scenarios [2]_.
         If your simulation lacks any structures inserted into the PML at an angle, but includes dispersive material
@@ -793,7 +839,7 @@ class PML(AbsorberSpec):
         evanescent fields from leaking into PML. In most cases, the evanescent field will naturally die off within
         half a wavelength, but in some instances, a larger distance may be required.
 
-        .. image:: ../../notebooks/img/diverged-fdtd-simulation1.png
+        .. image:: ../../notebooks/DivergedFDTDSimulation/assets/diverged-fdtd-simulation1.png
 
         For background on the PML formulation [1]_ and its stability with dispersive materials [2]_,
         see the references below.
@@ -843,14 +889,14 @@ class PML(AbsorberSpec):
     """
 
     num_layers: int = Field(
-        12,
+        default=12,
         title="Number of Layers",
         description="Number of layers of standard PML.",
         ge=1,
     )
 
     parameters: PMLParams = Field(
-        DefaultPMLParameters,
+        default=DefaultPMLParameters,
         title="PML Parameters",
         description="Parameters of the complex frequency-shifted absorption poles.",
     )
@@ -860,7 +906,7 @@ class PML(AbsorberSpec):
     )
 
     extrude_structures: bool = Field(
-        True,
+        default=True,
         title="Enable structure extrusion to PML",
         description="Automatically extrude structures into the absorbing region (e.g., PML or adiabatic absorber). "
         f"Any structure located within {CLIPPING_MARGIN} cells of a simulation boundary will be extended "
@@ -896,14 +942,14 @@ class StablePML(AbsorberSpec):
     """
 
     num_layers: int = Field(
-        40,
+        default=40,
         title="Number of Layers",
         description="Number of layers of 'stable' PML.",
         ge=1,
     )
 
     parameters: PMLParams = Field(
-        DefaultStablePMLParameters,
+        default=DefaultStablePMLParameters,
         title="Stable PML Parameters",
         description="'Stable' parameters of the complex frequency-shifted absorption poles.",
     )
@@ -913,7 +959,7 @@ class StablePML(AbsorberSpec):
     )
 
     extrude_structures: bool = Field(
-        True,
+        default=True,
         title="Enable structure extrusion to PML",
         description="Automatically extrude structures into the absorbing region (e.g., PML or adiabatic absorber). "
         f"Any structure located within {CLIPPING_MARGIN} cells of a simulation boundary will be extended "
@@ -964,14 +1010,14 @@ class Absorber(AbsorberSpec):
     """
 
     num_layers: int = Field(
-        40,
+        default=40,
         title="Number of Layers",
         description="Number of layers of absorber to add to + and - boundaries.",
         ge=1,
     )
 
     parameters: AbsorberParams = Field(
-        DefaultAbsorberParameters,
+        default=DefaultAbsorberParameters,
         title="Absorber Parameters",
         description="Adiabatic absorber parameters.",
     )
@@ -1045,28 +1091,15 @@ class Boundary(Tidy3dBaseModel):
     )
 
     @model_validator(mode="after")
-    def bloch_on_both_sides(self) -> Self:
-        """Error if a Bloch boundary is applied on only one side."""
-        num_bloch = isinstance(self.plus, BlochBoundary) + isinstance(self.minus, BlochBoundary)
-        if num_bloch == 1:
-            loc = "plus" if isinstance(self.plus, BlochBoundary) else "minus"
-            self._raise_validation_error_at_loc(
-                "Bloch boundaries must be applied either on both sides or on neither side.", loc
-            )
-        return self
+    def _validate_edges(self) -> Self:
+        """Check the pair of edges with the core boundary rules.
 
-    @model_validator(mode="after")
-    def periodic_with_pml(self) -> Self:
-        """Error if PBC is specified with a PML."""
-        num_pbc = isinstance(self.plus, Periodic) + isinstance(self.minus, Periodic)
-        num_pml = isinstance(
-            self.plus, (PML, StablePML, Absorber, ABCBoundary, ModeABCBoundary)
-        ) + isinstance(self.minus, (PML, StablePML, Absorber, ABCBoundary, ModeABCBoundary))
-        if num_pbc == 1 and num_pml == 1:
-            loc = "plus" if isinstance(self.plus, Periodic) else "minus"
-            self._raise_validation_error_at_loc(
-                "Cannot have both 'PML' and 'Periodic' along the same dimension.", loc
-            )
+        A thin check: building the ``BoundarySpec`` docstring during ``import tidy3d`` constructs
+        boundaries, so the construction path would load the moved schema at import.
+        """
+        from tidy3d.em.translate.components import _present
+
+        _present(self, validate_edges(self.plus, self.minus))
         return self
 
     @model_validator(mode="after")

@@ -7,7 +7,8 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from pydantic import Field, PositiveFloat, field_validator
+from flexcompute.em.numerical.raw import source_time as raw_source_time
+from pydantic import Field, PositiveFloat
 from pyroots import Brentq
 
 from tidy3d.components.base import cached_property
@@ -76,49 +77,6 @@ class SourceTime(AbstractTimeDependence):
             times, fmin, fmax, num_freqs=num_freqs, val=val, ax=ax
         )
 
-    @staticmethod
-    def _frequency_range_from_fft(dt: float, values: ArrayFloat1D, num_fwidth: float) -> FreqBound:
-        """Compute frequency range from FFT of a time-domain signal.
-
-        Returns ``(fmin, fmax)`` bounding all FFT bins whose amplitude exceeds
-        ``exp(-num_fwidth**2 / 2)`` of the peak value.  The lower bound is
-        nonzero when the signal has no DC content (e.g. a modulated carrier).
-
-        Parameters
-        ----------
-        dt : float
-            Uniform time step between samples.
-        values : np.ndarray
-            Real-valued signal samples.
-        num_fwidth : float
-            Number of equivalent bandwidths for the cutoff threshold.
-            Bins are kept where ``amplitude >= exp(-num_fwidth**2 / 2) * peak``.
-
-        Returns
-        -------
-        Tuple[float, float]
-            ``(fmin, fmax)`` frequency range.
-        """
-        if len(values) < 2:
-            raise SetupError("'values' must be an array with more than one element.")
-        if np.allclose(values, 0):
-            raise SetupError("'values' signal is all zeros; frequency range is undefined.")
-        spectrum = np.abs(np.fft.rfft(np.real(values)))
-        freqs = np.fft.rfftfreq(len(values), d=dt)
-        df = freqs[1] - freqs[0]
-
-        peak = np.max(spectrum)
-
-        cutoff = np.exp(-(num_fwidth**2) / 2)
-        above_cutoff = spectrum >= cutoff * peak
-
-        indices = np.where(above_cutoff)[0]
-        fmin = float(freqs[indices[0]])
-        fmax = float(freqs[indices[-1]])
-        # Ensure at least one frequency bin of bandwidth
-        fmax = max(fmax, fmin + df)
-        return (fmin, fmax)
-
     @abstractmethod
     def frequency_range(self, num_fwidth: float = DEFAULT_SIGMA) -> FreqBound:
         """Frequency range within plus/minus ``num_fwidth * fwidth`` of the central frequency."""
@@ -162,7 +120,7 @@ class Pulse(SourceTime, ABC):
     )
 
     offset: float = Field(
-        5.0,
+        default=5.0,
         title="Offset",
         description="Time delay of the maximum value of the "
         "pulse in units of 1 / (``2pi * fwidth``).",
@@ -214,7 +172,7 @@ class GaussianPulse(Pulse):
     """
 
     remove_dc_component: bool = Field(
-        True,
+        default=True,
         title="Remove DC Component",
         description="Whether to remove the DC component in the Gaussian pulse spectrum. "
         "If ``True``, the Gaussian pulse is modified at low frequencies to zero out the "
@@ -246,25 +204,19 @@ class GaussianPulse(Pulse):
     def amp_time(self, time: float | ArrayFloat1D) -> ArrayComplex1D:
         """Complex-valued source amplitude as a function of time."""
 
-        omega0 = 2 * np.pi * self.freq0
-        time_shifted = time - self.offset_time
+        from flexcompute.em.numerical.raw import source_time as source_time_numerics
 
-        offset = np.exp(1j * self.phase)
-        oscillation = np.exp(-1j * omega0 * time)
-        amp = np.exp(-(time_shifted**2) / 2 / self.twidth**2) * self.amplitude
-
-        pulse_amp = offset * oscillation * amp
-
-        # subtract out DC component
-        if self.remove_dc_component:
-            pulse_amp = pulse_amp * (1j * omega0 + time_shifted / self.twidth**2)
-            # normalize by peak frequency instead of omega0, as for small omega0, omega0 approaches 0 faster
-            pulse_amp /= 2 * np.pi * self.peak_frequency
-        else:
-            # 1j to make it agree in large omega0 limit
-            pulse_amp = pulse_amp * 1j
-
-        return np.atleast_1d(pulse_amp)
+        return source_time_numerics.gaussian_pulse_amp_time(
+            time,
+            freq0=self.freq0,
+            fwidth=self.fwidth,
+            offset_time=self.offset_time,
+            twidth=self.twidth,
+            amplitude=self.amplitude,
+            phase=self.phase,
+            peak_frequency=self.peak_frequency,
+            remove_dc_component=self.remove_dc_component,
+        )
 
     def end_time(self) -> float | None:
         """Time after which the source is effectively turned off / close to zero amplitude."""
@@ -427,10 +379,7 @@ class GaussianPulse(Pulse):
 
         # If remove_dc_component=True, the Gaussian pulse is distorted
         kwargs.update({"remove_dc_component": True})
-        log_ratio = np.log(fmax / fmin)
-        coeff = ((1 + log_ratio**2) ** 0.5 - 1) / 2.0
-        freq0 = freq_center - coeff / log_ratio * freq_range
-        fwidth = freq_range / log_ratio * coeff**0.5
+        freq0, fwidth = raw_source_time.gaussian_pulse_frequency_parameters(fmin, fmax)
         pulse = cls(freq0=freq0, fwidth=fwidth, **kwargs)
         if np.abs(pulse._rel_amp_freq(fmin)) < WARN_SOURCE_AMPLITUDE:
             log.warning(
@@ -457,16 +406,16 @@ class ContinuousWave(Pulse):
     def amp_time(self, time: float | ArrayFloat1D) -> ArrayComplex1D:
         """Complex-valued source amplitude as a function of time."""
 
-        twidth = 1.0 / (2 * np.pi * self.fwidth)
-        omega0 = 2 * np.pi * self.freq0
-        time_shifted = time - self.offset_time
+        from flexcompute.em.numerical.raw import source_time as source_time_numerics
 
-        const = 1.0
-        offset = np.exp(1j * self.phase)
-        oscillation = np.exp(-1j * omega0 * time)
-        amp = 1 / (1 + np.exp(-time_shifted / twidth)) * self.amplitude
-
-        return np.atleast_1d(const * offset * oscillation * amp)
+        return source_time_numerics.continuous_wave_amp_time(
+            time,
+            freq0=self.freq0,
+            fwidth=self.fwidth,
+            offset_time=self.offset_time,
+            amplitude=self.amplitude,
+            phase=self.phase,
+        )
 
     def end_time(self) -> float | None:
         """Time after which the source is effectively turned off / close to zero amplitude."""
@@ -508,13 +457,13 @@ class CustomSourceTime(Pulse):
     """
 
     offset: float = Field(
-        0.0,
+        default=0.0,
         title="Offset",
         description="Time delay of the envelope in units of 1 / (``2pi * fwidth``).",
     )
 
     source_time_dataset: TimeDataset | None = Field(
-        None,
+        default=None,
         title="Source time dataset",
         description="Dataset for storing the envelope of the custom source time. "
         "This envelope will be modulated by a complex exponential at frequency ``freq0``.",
@@ -522,21 +471,6 @@ class CustomSourceTime(Pulse):
 
     _no_nans_dataset = validate_no_nans("source_time_dataset")
     _source_time_dataset_none_warning = warn_if_dataset_none("source_time_dataset")
-
-    @field_validator("source_time_dataset")
-    @classmethod
-    def _validate_time_coords(cls, val: TimeDataset | None) -> TimeDataset | None:
-        """Time coordinates must have more than one point and be strictly increasing."""
-        if val is None:
-            return val
-        if val.values.size <= 1:
-            raise ValidationError("'CustomSourceTime' must have more than one time coordinate.")
-        times = val.values.coords["t"].values
-        if not np.all(np.diff(times) > 0):
-            raise ValidationError(
-                "'CustomSourceTime' time coordinates must be strictly monotonically increasing."
-            )
-        return val
 
     @classmethod
     def from_values(
@@ -618,31 +552,18 @@ class CustomSourceTime(Pulse):
         if self.source_time_dataset is None:
             raise SetupError("'source_time_dataset' must be provided to use this method.")
 
-        # make time a numpy array for uniform handling
-        times = np.atleast_1d(np.asarray(time))
-        data_times = self.data_times
+        from flexcompute.em.numerical.raw import source_time as source_time_numerics
 
-        # shift time
-        twidth = 1.0 / (2 * np.pi * self.fwidth)
-        time_shifted = times - self.offset * twidth
-
-        # mask times that are out of range
-        mask = (time_shifted < min(data_times)) | (time_shifted > max(data_times))
-
-        # get envelope
-        envelope = np.zeros(len(time_shifted), dtype=complex)
-        values = self.source_time_dataset.values
-        envelope[mask] = values.sel(t=time_shifted[mask], method="nearest").to_numpy()
-        if not all(mask):
-            envelope[~mask] = values.interp(t=time_shifted[~mask]).to_numpy()
-
-        # modulation, phase, amplitude
-        omega0 = 2 * np.pi * self.freq0
-        offset = np.exp(1j * self.phase)
-        oscillation = np.exp(-1j * omega0 * times)
-        amp = self.amplitude
-
-        return offset * oscillation * amp * envelope
+        return source_time_numerics.custom_source_time_amp_time(
+            time,
+            freq0=self.freq0,
+            fwidth=self.fwidth,
+            offset=self.offset,
+            amplitude=self.amplitude,
+            phase=self.phase,
+            data_times=self.data_times,
+            data_values=self.source_time_dataset.values.to_numpy(),
+        )
 
     def end_time(self) -> float | None:
         """Time after which the source is effectively turned off / close to zero amplitude."""
@@ -652,14 +573,9 @@ class CustomSourceTime(Pulse):
 
         data_array = self.source_time_dataset.values
 
-        t_coords = data_array.coords["t"]
-        source_is_non_zero = ~np.isclose(abs(data_array), 0)
-        t_non_zero = t_coords[source_is_non_zero]
-
-        if len(t_non_zero) == 0:
-            return None
-
-        return float(np.max(t_non_zero))
+        return raw_source_time.custom_source_end_time(
+            data_array.coords["t"], data_array.values, offset_time=self.offset_time
+        )
 
 
 class BroadbandPulse(SourceTime):
@@ -671,31 +587,19 @@ class BroadbandPulse(SourceTime):
         json_schema_extra={"units": HERTZ},
     )
     minimum_amplitude: float = Field(
-        0.3,
+        default=0.3,
         title="Minimum Amplitude",
         description="Minimum amplitude of the pulse relative to the peak amplitude in the frequency range.",
         gt=0.05,
         lt=0.5,
     )
     offset: float = Field(
-        0.0,
+        default=0.0,
         title="Offset",
         description="An automatic time delay of the peak value of the pulse has been applied under the hood "
         "to ensure smooth ramping up of the pulse at time = 0. This offfset is added on top of the automatic time delay "
         "in units of 1 / [``2pi * (freq_range[1] - freq_range[0])``].",
     )
-
-    @field_validator("freq_range")
-    @classmethod
-    def _validate_freq_range(cls, val: FreqBound) -> FreqBound:
-        """Validate that freq_range is positive and properly ordered."""
-        if val[0] <= 0 or val[1] <= 0:
-            raise ValidationError("Both elements of 'freq_range' must be positive.")
-        if val[1] <= val[0]:
-            raise ValidationError(
-                f"'freq_range[1]' ({val[1]}) must be greater than 'freq_range[0]' ({val[0]})."
-            )
-        return val
 
     @cached_property
     def _source(self) -> Any:

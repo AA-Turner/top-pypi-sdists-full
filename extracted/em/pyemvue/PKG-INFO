@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: pyemvue
-Version: 0.18.9
+Version: 0.19.0
 Summary: Unofficial library for interacting with the Emporia Vue energy monitor.
 Project-URL: Homepage, https://github.com/magico13/PyEmVue
 Project-URL: Issues, https://github.com/magico13/PyEmVue/issues
@@ -11,17 +11,24 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Home Automation
 Requires-Python: >=3.9
+Requires-Dist: aiohttp>=3.8.0
 Requires-Dist: pycognito>=2024.5.0
 Requires-Dist: python-dateutil>=2.8.2
 Requires-Dist: requests>=2.26.0
 Requires-Dist: typing-extensions>=4.0.1
+Provides-Extra: dev
+Requires-Dist: fastapi>=0.115; extra == 'dev'
+Requires-Dist: httpx>=0.27; extra == 'dev'
+Requires-Dist: pytest-asyncio>=0.24; extra == 'dev'
+Requires-Dist: pytest>=8.0; extra == 'dev'
+Requires-Dist: ruff>=0.4; extra == 'dev'
 Description-Content-Type: text/markdown
 
 # PyEmVue
 
 A Python Library for reading data from the Emporia Vue energy monitoring system.
 
-The library can be invoked directly to pull back some basic info but requires your email and password to be added to a keys.json file, which is then replaced with the access tokens.
+The library can be invoked directly to pull back some basic info. On first login with `token_storage_file='keys.json'`, your access tokens are saved to `keys.json` and automatically refreshed on subsequent runs (or you can pre-populate `keys.json` with your email and password):
 
 The backing API documentation can be [accessed here](https://github.com/magico13/PyEmVue/blob/master/api_docs.md)
 
@@ -109,6 +116,8 @@ device_gid channel_num name usage unit
 ### Log in with username/password
 
 ```python
+from pyemvue import PyEmVue
+
 vue = PyEmVue()
 vue.login(username='you@email.com', password='password', token_storage_file='keys.json')
 ```
@@ -118,6 +127,9 @@ vue.login(username='you@email.com', password='password', token_storage_file='key
 ### Log in with access tokens
 
 ```python
+import json
+from pyemvue import PyEmVue
+
 with open('keys.json') as f:
     data = json.load(f)
 
@@ -131,6 +143,8 @@ vue.login(id_token=data['id_token'],
 ### Get customer details
 
 ```python
+from pyemvue import PyEmVue
+
 vue = PyEmVue()
 vue.login(id_token='id_token',
     access_token='access_token',
@@ -144,19 +158,60 @@ Returns a Customer object with email address, name, customer_gid, and creation d
 ### Get devices
 
 ```python
+from pyemvue import PyEmVue
+
 vue = PyEmVue()
 vue.login(id_token='id_token',
     access_token='access_token',
     refresh_token='refresh_token')
 
-vue.get_devices()
+devices = vue.get_devices()
 ```
 
 Returns a list of VueDevices with device information, including device_gid and list of VueDeviceChannels associated with the device. VueDeviceChannels are passed to other methods to get information for the specific channel.
 
+### Get devices (V1 API)
+
+```python
+from pyemvue import PyEmVue
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
+# Returns modern VueDevice tree with physical hierarchy and active channel status
+devices = vue.get_devices_v1()
+for device in devices:
+    print(f'{device.device_gid}: {device.device_name} (Model: {device.model})')
+    for channel in device.channels:
+        # has_data indicates if a physical CT is connected or actively reporting
+        if channel.has_data:
+            print(f'  Channel {channel.channel_num}: {channel.name}')
+    for child in device.children:
+        print(f'  Nested Device: {child.device_gid} ({child.device_name})')
+```
+
+Returns a list of `VueDevice` objects directly from Emporia's `/v1/customers/devices` API. `get_devices_v1()` automatically resolves the physical electrical hierarchy (linking nested sub-panels and chargers via `device.children` and `device.parent_device_id`), populates device names, and sets `channel.has_data` to easily distinguish active CTs from unpopulated ports.
+
+### Get sites (locations)
+
+```python
+from pyemvue import PyEmVue
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
+sites = vue.get_sites()
+for site in sites:
+    print(f'Site {site.site_gid}: {site.display_name} ({site.time_zone}) - Rate: ${site.usage_cents_per_kwh}/kWh')
+```
+
+Returns a list of `VueSite` objects from `/v1/customers/sites`, representing configured customer locations, timezone, utility rate schedules, and associated device IDs.
+
 ### Get additional device properties
 
 ```python
+from pyemvue import PyEmVue
+
 vue = PyEmVue()
 vue.login(id_token='id_token',
     access_token='access_token',
@@ -187,9 +242,60 @@ Gets the usage for the given devices (specified by device_gid) over the provided
 - **scale**: The time scale to check the usage over.
 - **unit**: The unit of measurement.
 
+### Get usages for devices (V1 multi-device batch)
+
+```python
+from pyemvue import PyEmVue
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
+# Query instantaneous power across multiple monitors in a single batch call
+usages = vue.get_device_list_usage_v1(
+    device_gids=[1234, 2345],
+    instant=None,
+    scale='SECOND',
+    energy_unit='KILOWATT_HOURS'
+)
+
+for gid, device_usage in usages.items():
+    mains = device_usage.channels_by_id.get('Mains')
+    print(f'Device {gid} Mains: {mains.usage} kWh (Raw: {mains.raw_usage})')
+```
+
+Queries `GET /v1/customers/devices/usages` to retrieve power or energy for multiple devices in a single HTTP request. Channels can be indexed by channel number (`device_usage.channels['1']`) or by channel ID (`device_usage.channels_by_id['Branch_1']`).
+
+### Get split-phase voltage
+
+```python
+from pyemvue import PyEmVue
+from pyemvue.enums import Scale, Unit
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
+# Query instantaneous line voltage for split-phase services
+voltages = vue.get_device_list_usage(
+    deviceGids=[1234],
+    instant=None,
+    scale=Scale.SECOND.value,
+    unit=Unit.VOLTS.value
+)
+
+device = voltages[1234]
+print(f"Mains A: {device.channels['Mains_A'].usage} V")
+print(f"Mains B: {device.channels['Mains_B'].usage} V")
+```
+
+Returns instantaneous voltage readings using `Unit.VOLTS = "Voltage"`. On North American split-phase panels, `Mains_A` and `Mains_B` provide individual leg voltages (~120V) and combined line-to-line 240V circuits. On 3-phase installations (e.g. European/Australian 230V/400V wye or commercial delta), `Mains_A`, `Mains_B`, and `Mains_C` provide individual phase voltages.
+
 ### Get usage over time
 
 ```python
+import datetime
+from pyemvue import PyEmVue
+from pyemvue.enums import Scale, Unit
+
 vue = PyEmVue()
 vue.login(id_token='id_token',
     access_token='access_token',
@@ -217,6 +323,8 @@ Gets the usage in the scale and unit provided over the given time range. Returns
 ### Toggle outlets
 
 ```python
+from pyemvue import PyEmVue
+
 vue = PyEmVue()
 vue.login(id_token='id_token',
     access_token='access_token',
@@ -232,30 +340,118 @@ for outlet in outlets:
 
 The `get_outlets` call returns a list of outlets directly but it is also possible to get a full `VueDevice` for the outlet first through the `get_devices` call and access an `OutletDevice` through the `outlet` attribute off of the `VueDevice` (ie `device.outlet`).
 
-### Toggle EV Charger (EVSE)
+### Control EV Charger (EVSE)
+
+Emporia EV Chargers can be controlled via modern V1 endpoints:
 
 ```python
-vue = PyEmVue()
-vue.login(id_token='id_token',
-    access_token='access_token',
-    refresh_token='refresh_token')
+from pyemvue import PyEmVue
 
-chargers = vue.get_chargers()
-for charger in chargers:
-    vue.update_charger(outlet, on=(not charger.charger_on), charge_rate=charger.max_charging_rate)
-    # alternatively you can update the charger object first
-    charger.charger_on = not charger.charger_on
-    charger.charging_rate = 6
-    charger.max_charging_rate = 16
-    charger = vue.update_charger(charger)
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
+# Query live charging session telemetry
+status = vue.get_evse_control(device_id='<evse_id>')
+if status:
+    print(f'Status: {status.charger_status}, Active: {status.session_active}')
+    print(f'Energy Delivered: {status.energy_delivered} kWh, Cost: ${status.cost}')
+    print(f'Active Minutes: {status.active_charging_minutes}, Pilot Limit: {status.offered_amps} A')
+
+# Turn charger on/off via V1 control endpoint
+vue.set_evse_state(device_id='<evse_id>', enabled=True)
+
+# Set charging current limit in amps
+vue.set_evse_settings(device_id='<evse_id>', charge_rate_amps=32)
 ```
 
-The `get_chargers` call returns a list of chargers directly but it is also possible to get a full `VueDevice` for the charger first through the `get_devices` call and access a `ChargerDevice` through the `ev_charger` attribute off of the `VueDevice` (ie `device.ev_charger`).
+`get_evse_control()` queries `GET /v1/customers/evse/control` for live session metrics (accumulated kWh, session duration, utility billing cost, and pilot offered current). `set_evse_state()` and `set_evse_settings()` dispatch to `/v1/customers/evse/control` and `/v1/devices/evses/settings`.
+
+Legacy methods `update_charger()` and `get_chargers()` remain functional for backward compatibility but are **deprecated** (emitting `DeprecationWarning`); prefer `get_evses()`, `get_devices_status()`, `set_evse_state()`, and `set_evse_settings()` for new code:
+
+```python
+chargers = vue.get_chargers()
+for charger in chargers:
+    charger.charger_on = not charger.charger_on
+    charger.charging_rate = 16
+    vue.update_charger(charger)
+```
+
+When using `get_devices()` or `get_devices_v1()`, the canonical `EVSEDevice` model is exposed on `device.evse` (with `ChargerDevice` and `device.ev_charger` preserved as backward-compatible aliases).
+
+### Excess Solar Energy Management
+
+Manage Emporia's native surplus solar EV charging:
+
+```python
+from pyemvue import PyEmVue
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
+# Discover monitors with solar CTs eligible for excess generation control
+eg_monitors = vue.get_excess_generation_monitors()
+print('Eligible monitors:', [m.device_id for m in eg_monitors.monitors])
+print('Non-solar monitors:', eg_monitors.unavailable_monitors)
+
+# Query current excess solar configuration for a monitor
+config = vue.get_excess_generation(device_id='<monitor_id>')
+print('Active loads:', config.loads)
+print('Solar window:', config.solar_window)
+print('Sunrise / Sunset:', config.sunrise, config.sunset)
+
+# Configure controllable loads under excess solar
+vue.set_excess_generation(
+    device_id='<monitor_id>',
+    loads=[{'load_gid': 1001, 'enabled': True}],
+    solar_window=None
+)
+
+# Immediately override solar or scheduled throttling to charge at full power
+vue.post_evse_control(device_id='<evse_id>', command='CHARGE_AT_FULL_POWER')
+```
+
+Queries `GET /v1/customers/excess-generation` and `GET`/`POST /v1/customers/energy-monitor/excess-generation` to inspect eligible solar monitors, toggle surplus charging on assigned loads, and dispatch immediate `CHARGE_AT_FULL_POWER` overrides.
+
+### Peak Demand Management
+
+Query current-month measured peak demand and configure automated peak demand targets:
+
+```python
+from pyemvue import PyEmVue
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
+# Query current billing/calendar month 15-minute peak demand (kW)
+peak = vue.get_current_month_peak_demand(device_gid=1234)
+if peak:
+    print(f'Monthly Peak: {peak.peak_demand_kw} kW at {peak.peak_timestamp}')
+
+# Query current peak demand configuration for a monitor
+pd_config = vue.get_peak_demand_config(device_id='<monitor_id>')
+if pd_config:
+    print(f'Enabled: {pd_config.enabled}, Goal: {pd_config.demand_goal_kwatts} kW')
+
+# Update peak demand goal and managed loads
+vue.set_peak_demand_config(
+    device_id='<monitor_id>',
+    enabled=True,
+    demand_goal_kwatts=10.5,
+    loads=[{'load_gid': 1001, 'enabled': True}],
+)
+```
+
+Queries `GET /AppAPI?apiMethod=getCurrentMonthPeakDemand`, `GET /v1/customers/peak-demand`, and `GET`/`POST /v1/customers/energy-monitor/peak-demand`.
 
 ### Get Vehicles and Status (including battery charge level).
 Note: this call may take an extended amount of time depending on the vehicle, and may "wake" the vehicle to check status - be mindful of call volume, and aware of 10 second timeout that will hit if the vehicle doesn't reply in time (future may want to increase that).
 
 ```python
+from pyemvue import PyEmVue
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
 vehicles = vue.get_vehicles()
 print('List of Vehicles')
 for vehicle in vehicles:
@@ -266,6 +462,57 @@ for vehicle in vehicles:
     vehicleStatus = vue.get_vehicle_status(vehicle)
     print(f'\t{vehicleStatus.vehicle_gid} {vehicleStatus.vehicle_state} - Charging: {vehicleStatus.charging_state} Battery level: {vehicleStatus.battery_level}')
 ```
+
+## Migration Guide (`v0.18.x` / `v0.19.x`)
+
+This section documents breaking API changes introduced in `v0.18.x` and `v0.19.x` to help downstream scripts and integrations migrate cleanly.
+
+### 1. Removal of `Unit.WATTS` in Favor of `Unit.KWH`
+
+Emporia's usage endpoints return **energy** (`kWh`) accumulated over the requested `Scale` interval rather than instantaneous power (`Watts`). `Unit.WATTS` was removed from `pyemvue.enums.Unit` to reflect the underlying API semantics; passing `Unit.KWH.value` (`"KilowattHours"`) is now required.
+
+To convert `Unit.KWH` usage to average power (`kW` or `Watts`), multiply by the interval factor for the requested `Scale`:
+
+| `Scale` | Interval | `kWh` → `kW` Factor | `kWh` → `Watts` Factor |
+| :--- | :--- | :--- | :--- |
+| `Scale.SECOND` | 1 second | `usage * 3600` | `usage * 3600 * 1000` |
+| `Scale.MINUTE` | 1 minute | `usage * 60` | `usage * 60 * 1000` |
+| `Scale.MINUTES_15` | 15 minutes | `usage * 4` | `usage * 4 * 1000` |
+| `Scale.HOUR` | 1 hour | `usage * 1` | `usage * 1000` |
+
+```python
+from pyemvue import PyEmVue
+from pyemvue.enums import Scale, Unit
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password', token_storage_file='keys.json')
+
+devices = vue.get_devices()
+device_gids = [d.device_gid for d in devices]
+
+usages = vue.get_device_list_usage(
+    deviceGids=device_gids,
+    instant=None,
+    scale=Scale.MINUTE.value,
+    unit=Unit.KWH.value,
+)
+
+for gid, usage_device in usages.items():
+    for channel_num, channel in usage_device.channels.items():
+        if channel.usage is not None:
+            watts = channel.usage * 60 * 1000  # Scale.MINUTE -> average Watts
+            print(f'{gid} [{channel_num}] {channel.name}: {watts:.1f} W')
+```
+
+For instantaneous line voltage, use `Unit.VOLTS.value` (`"Voltage"`).
+
+### 2. `VueUsageDevice` & `VueDeviceChannelUsage` Return Structures
+
+`get_device_list_usage()` and `get_device_list_usage_v1()` return `dict[int, VueUsageDevice]` keyed by `device_gid`:
+- **`VueUsageDevice.channels`** is a `dict[str, VueDeviceChannelUsage]` keyed by `channel_num` (e.g. `"1,2,3"`, `"1"`, `"Mains_A"`), **not** a `list`.
+- **`VueUsageDevice.channels_by_id`** provides a `dict[str, VueDeviceChannelUsage]` keyed by V1 `channel_id` (e.g. `"Mains"`, `"Branch_1"`).
+- **`VueDeviceChannelUsage.nested_devices`** is a `dict[int, VueUsageDevice]` containing any sub-panels or smart plugs nested under that channel.
+- **`VueDeviceChannelUsage.usage`** may be `None` when a device or channel did not report data for the requested interval; always guard with `if channel.usage is not None:` before performing arithmetic.
 
 ### Disclaimer
 

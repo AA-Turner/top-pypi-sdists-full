@@ -1,13 +1,14 @@
 Metadata-Version: 2.4
 Name: phonopy
-Version: 4.11.0
+Version: 4.12.0
 Summary: This is the phonopy module.
-Author-Email: Atsushi Togo <atz.togo@gmail.com>
+Author-email: Atsushi Togo <atz.togo@gmail.com>
 License-Expression: BSD-3-Clause
-License-File: LICENSE
 Project-URL: Homepage, https://phonopy.github.io/phonopy/
 Project-URL: Repository, https://github.com/phonopy/phonopy
 Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+License-File: LICENSE
 Requires-Dist: numpy>=1.17.0
 Requires-Dist: PyYAML>=5.3
 Requires-Dist: matplotlib>=2.2.2
@@ -28,7 +29,7 @@ Provides-Extra: dev
 Requires-Dist: pytest; extra == "dev"
 Requires-Dist: ruff; extra == "dev"
 Requires-Dist: mypy; extra == "dev"
-Description-Content-Type: text/markdown
+Dynamic: license-file
 
 [![Version Badge](https://anaconda.org/conda-forge/phonopy/badges/version.svg)](https://anaconda.org/conda-forge/phonopy)
 [![Downloads Badge](https://anaconda.org/conda-forge/phonopy/badges/downloads.svg)](https://anaconda.org/conda-forge/phonopy)

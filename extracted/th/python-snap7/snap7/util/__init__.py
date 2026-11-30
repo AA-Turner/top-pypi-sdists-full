@@ -15,6 +15,7 @@ from .setters import (
     set_wchar,
     set_usint,
     set_sint,
+    set_s5time,
     set_time,
     set_lreal,
     set_lword,
@@ -30,6 +31,7 @@ from .setters import (
 )
 
 from .getters import (
+    BufferTooShortError,
     get_bool,
     get_fstring,
     get_string,
@@ -63,6 +65,7 @@ from .getters import (
 )
 
 __all__ = [
+    "BufferTooShortError",
     "get_bool",
     "get_real",
     "get_dword",
@@ -108,6 +111,7 @@ __all__ = [
     "set_wchar",
     "set_usint",
     "set_sint",
+    "set_s5time",
     "set_time",
     "set_bool",
     "set_fstring",

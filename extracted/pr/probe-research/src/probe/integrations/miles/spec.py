@@ -66,15 +66,17 @@ def build_run_spec(args, external_id: str) -> dict[str, Any]:
         if value := os.environ.get(env_name):
             links[link_name] = value
     links.update(_parse_links(getattr(args, "probe_links", None)))
+    # No default experiment: one holds only runs that answer one shared question, so an unnamed
+    # run is project-direct. The question rides only with a named one (it creates it if new).
+    experiment = getattr(args, "probe_experiment", None) or os.environ.get("PROBE_EXPERIMENT")
     spec = {
         "project": getattr(args, "probe_project", None) or os.environ.get("PROBE_PROJECT") or "miles",
-        # Not "miles": an experiment is a project row, and the two share one slug space.
-        "experiment": getattr(args, "probe_experiment", None) or os.environ.get("PROBE_EXPERIMENT") or "miles-runs",
+        "experiment": experiment,
         "question": getattr(
             args,
             "probe_question",
             "Capture Miles training, rollout, and evaluation telemetry.",
-        ),
+        ) if experiment else None,
         "name": _resolve_run_name(args, external_id),
         "source": "miles",
         "external_id": external_id,

@@ -112,7 +112,7 @@ from g4f.providers.any_model_map import (
 from g4f.config import AppConfig
 from g4f.client.factory import AbstractClientFactory
 from g4f import Provider
-from g4f.Provider import ProviderUtils, ProviderLoader
+from g4f.Provider import ProviderLoader
 
 from g4f.gui import get_gui_app
 from .stubs import (
@@ -604,7 +604,7 @@ async def lifespan(app: FastAPI):
         _terminate_shared_browser()
 
 
-_LOG_SKIP_PREFIXES = ("/images/", "/media/", "/thumbnail/", "/dist/", "/.well-known/")
+_LOG_SKIP_PREFIXES = ("/api/logs/", "/images/", "/media/", "/thumbnail/", "/dist/", "/.well-known/")
 _LOG_SKIP_EXACT = {"/api/logs", "/logs", "/favicon.ico"}
 
 from ..proxy.constants import (
@@ -616,7 +616,12 @@ from ..proxy.constants import (
 )
 
 def create_app():
-    app = FastAPI(lifespan=lifespan)
+    app = FastAPI(
+        lifespan=lifespan,
+        docs_url="/api-docs",
+        terms_of_service="/terms.html",
+        contact={"name": "G4F", "url": "https://g4f.dev"}
+    )
     add_request_sink(_record_outgoing_request)
 
     # CDP relay: let the g4f browser extension act as a CDP provider.
@@ -898,15 +903,7 @@ class ErrorResponse(Response):
         status_code: int = HTTP_500_INTERNAL_SERVER_ERROR,
     ):
         logger.exception(exception)
-        if isinstance(exception, ModelNotFoundError):
-            safe_message = "ModelNotFoundError: Model not found"
-        elif isinstance(exception, ProviderNotFoundError):
-            safe_message = "ProviderNotFoundError: Provider not found"
-        elif isinstance(exception, MissingAuthError):
-            safe_message = "MissingAuthError: Authentication required"
-        else:
-            safe_message = "Request execution failed"
-        return cls(format_exception(safe_message, config), status_code)
+        return cls(format_exception(exception, config), status_code)
 
     @classmethod
     def from_message(
@@ -3128,6 +3125,20 @@ class Api:
                 headers=response_headers,
             )
 
+def get_exception_message(e):
+    if not AppConfig.dev:
+        if isinstance(e, ModelNotFoundError):
+            message = "ModelNotFoundError: Model not found"
+        elif isinstance(e, ProviderNotFoundError):
+            message = "ProviderNotFoundError: Provider not found"
+        elif isinstance(e, MissingAuthError):
+            message = "MissingAuthError: Authentication required"
+        else:
+            message = "Request execution failed"
+    else:
+        message = f"{type(e).__name__}: {str(e)}" if isinstance(e, Exception) else str(e)
+    return message
+
 
 def format_exception(
     e: Union[Exception, str],
@@ -3141,20 +3152,9 @@ def format_exception(
             provider = config.provider
         if config.model is not None:
             model = config.model
-    if not AppConfig.dev:
-        if isinstance(e, ModelNotFoundError):
-            message = "ModelNotFoundError: Model not found"
-        elif isinstance(e, ProviderNotFoundError):
-            message = "ProviderNotFoundError: Provider not found"
-        elif isinstance(e, MissingAuthError):
-            message = "MissingAuthError: Authentication required"
-        else:
-            message = "Request execution failed"
-    else:
-        message = f"{type(e).__name__}: {str(e)}" if isinstance(e, Exception) else str(e)
     return json.dumps(
         {
-            "error": {"message": message},
+            "error": {"message": get_exception_message(e)},
             **filter_none(
                 model=model, provider=getattr(provider, "__name__", provider)
             ),

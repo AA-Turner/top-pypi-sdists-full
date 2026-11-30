@@ -217,8 +217,8 @@ def _left_out(
     """What an agent starts without here: what is not set up in this runtime's
     environment, and a skill whose optional secrets its sandbox may not hold.
 
-    ``fenced`` names the servers whose secrets are the demo account's own
-    alone on the visitors' runtime (`battle_books.owners_secrets_of`): theirs
+    ``fenced`` names the servers whose secrets are the platform account's own
+    alone on the Anonymous Shared Runtime (`battle_books.owners_secrets_of`): theirs
     count only when ``owners`` holds them, never from the environment.
     """
     from agent_runtimes.apps.principal import kernel_holds_owner_secrets
@@ -799,25 +799,25 @@ async def get_agent_spec(agent_id: str) -> dict[str, Any]:
 # ============================================================================
 
 
-def _test_jupyter_sandbox(jupyter_sandbox_url: str) -> tuple[bool, str | None]:
+def _test_jupyter_sandbox(
+    jupyter_sandbox_url: str, token: str | None
+) -> tuple[bool, str | None]:
     """
     Test connection to a Jupyter sandbox by pinging the server.
 
     Args:
-        jupyter_sandbox_url: The Jupyter server URL with optional token
+        jupyter_sandbox_url: The Jupyter server URL (a query string is dropped).
+        token: Its token, as the sandbox manager holds it (never the URL's).
 
     Returns:
         Tuple of (connected: bool, error_message: str | None)
     """
-    from urllib.parse import parse_qs, urlparse
+    from urllib.parse import urlparse
 
     import httpx
 
     try:
-        # Parse URL to extract base URL and token
         parsed = urlparse(jupyter_sandbox_url)
-        query_params = parse_qs(parsed.query)
-        token = query_params.get("token", [None])[0]
 
         # Reconstruct base URL without query params
         path = parsed.path
@@ -1362,7 +1362,7 @@ class CreateAgentRequest(BaseModel):
     )
     jupyter_sandbox: str | None = Field(
         default=None,
-        description="Jupyter server URL with token for code sandbox (e.g., http://localhost:8888?token=xxx). If provided, codemode will use Jupyter kernel instead of eval sandbox.",
+        description="Jupyter server URL for code sandbox (e.g., http://localhost:8888); its token is JUPYTER_TOKEN's, never read from the URL. If provided, codemode will use Jupyter kernel instead of eval sandbox.",
     )
     sandbox_variant: str | None = Field(
         default=None,
@@ -1521,7 +1521,7 @@ def _keep_app_recorder(
     keep_agent_recorder(agent_id, recorder)
     # The runtime knows the application this agent runs: what is asked of
     # "the runtime's application" — its feedback, its rules — is answered on
-    # a kept runtime too.
+    # an always-on runtime too.
     keep_running(agent_id, running_app)
     return recorder
 
@@ -1539,7 +1539,7 @@ async def _as_deployed(
     Whoever launched the runtime makes its agent, and it acts as the
     deployment's principal, so nothing they send makes it: not its Appspec, and
     no other field either, each of which would change what runs as the
-    principal. It is made as the keeper makes a kept deployment's
+    principal. It is made as the keeper makes an always-on deployment's
     (`deployment_runtime_payload`), from the version ai-agents answers, which it answers to
     whoever would be let open a session of the deployment.
 
@@ -2097,20 +2097,20 @@ async def create_agent(
                 Literal["local", "datalayer"], override_provider
             )
 
-        # On the visitors' runtime, an application's optional read connections
+        # On the Anonymous Shared Runtime, an application's optional read connections
         # in its owner's account to a server outside the gateway take their
-        # secrets from the demo account's own alone, for that account's
+        # secrets from the platform account's own alone, for that account's
         # deployment (`battle_books`): the Traveller's google-maps.
         from agent_runtimes.apps.battle_books import (
             owners_secret_servers,
             owners_secrets_of,
         )
-        from agent_runtimes.apps.visitors import visitors_runtime
+        from agent_runtimes.apps.anonymous_shared import anonymous_shared_runtime
 
         app_connections = (request.app_spec or {}).get("connections") or []
         owners_fenced = (
             owners_secret_servers(app_connections)
-            if visitors_runtime()
+            if anonymous_shared_runtime()
             else frozenset()
         )
         owners_env = (
@@ -2173,21 +2173,53 @@ async def create_agent(
             )
             from agent_runtimes.apps.plugins import register_app
 
+            from agentspecs.apps import effective_app
+
             try:
-                running_app = load_app(request.app_spec)
+                written_app = load_app(request.app_spec)
             except AppNotRunnable as refused:
                 raise HTTPException(
                     status_code=422,
                     detail={"problems": refused.problems},
                 ) from None
-            # Its own backend tools beside its agent's (the Online Shop's
-            # online-shop-* tools): a local process refuses an application
-            # with backend tools and sends it to a runtime, which brings them.
-            known_tools = {_ref_id_of(tool) for tool in request.backend_tools}
-            request.backend_tools = list(request.backend_tools) + [
-                str(tool)
-                for tool in running_app.backend_tools or []
-                if _ref_id_of(str(tool)) not in known_tools
+            # It runs as it is said over its agent (agentspecs'
+            # `effective_app`, the user, 29 November 2026): its agent's `ui`,
+            # tags and protocols and then its own, its agent's memory,
+            # presentation, goal and description where it says nothing, and
+            # what it says `null` reset.
+            running_app = effective_app(written_app)
+            # Its own skills and backend tools said over its agent's (the
+            # Online Shop's online-shop-* tools), as agentspecs resolves an
+            # application over its agent: its agent's first, then its own,
+            # each once (`merge_app_onto_agent`). A local process refuses an
+            # application with either and sends it to a runtime, which brings
+            # them. Not where the caller turned skills off; not what it
+            # declares optional and is not set up for.
+            from agentspecs.compose import merge_app_onto_agent
+
+            said = merge_app_onto_agent(
+                {
+                    "skills": [str(skill) for skill in request.skills],
+                    "backend_tools": [str(tool) for tool in request.backend_tools],
+                },
+                {
+                    # As written: the agent's are the request's, which the
+                    # caller may have narrowed.
+                    "skills": []
+                    if caller_disabled_skills
+                    else [str(skill) for skill in written_app.skills],
+                    "backend_tools": [str(tool) for tool in written_app.backend_tools],
+                },
+            )
+            request.skills = [
+                skill
+                for skill in said["skills"]
+                if not (left_out and _ref_id_of(skill) in left_out.skills)
+            ]
+            request.backend_tools = [
+                tool
+                for tool in said["backend_tools"]
+                if not (left_out and _ref_id_of(tool) in left_out.tools)
             ]
             # The runtime was launched for it and a secret it declares was not
             # given: refused in the sentence its launch was.
@@ -2206,16 +2238,16 @@ async def create_agent(
                 ensure_principal_token,
                 read_deployment_code,
             )
-            from agent_runtimes.apps.visitors import visitors_runtime
+            from agent_runtimes.apps.anonymous_shared import anonymous_shared_runtime
 
             serving_deployment = deployment_of(request.app_instance)
             # The version's own code is the deployment's, read from it: a request never brings code of its own (`app_code` is
             # refused by the request's model).
             served_code = None
-            # On the visitors' runtime nobody's principal acts: a visitor's
+            # On the Anonymous Shared Runtime nobody's principal acts: a visitor's
             # own token calls its models, and it reaches nothing of its
             # owner's.
-            if serving_deployment and not visitors_runtime():
+            if serving_deployment and not anonymous_shared_runtime():
                 creator = http_request.headers.get("Authorization", "")
                 bearer = (
                     creator[7:].strip()
@@ -2307,9 +2339,9 @@ async def create_agent(
                 for server in connected_server_ids(running_app)
             ]
             request.selected_mcp_servers = selected_mcp_servers
-            # It remembers what its Appspec says, never what its agent's spec
-            # does: per person and application, its Preview and its
-            # deployments together.
+            # It remembers what it says, else what its agent says
+            # (`effective_app`; `memory: null` remembers nothing): per person
+            # and application, its Preview and its deployments together.
             from agent_runtimes.apps.memory import agent_memory
 
             request.memory, request.memory_config = agent_memory(
@@ -2381,7 +2413,7 @@ async def create_agent(
                             logger.info(
                                 f"Starting Catalog MCP server '{server_id}' for agent {agent_id}"
                             )
-                            # The demo account's own secrets, for a server fenced to them.
+                            # The platform account's own secrets, for a server fenced to them.
                             owners_secrets = owners_env.get(server_id)
                             instance = await lifecycle_manager.start_server(
                                 server_id, catalog_server, extra_env=owners_secrets
@@ -2419,7 +2451,7 @@ async def create_agent(
 
                 # Validate the Jupyter connection by running a ping execution
                 jupyter_connected, jupyter_error = _test_jupyter_sandbox(
-                    request.jupyter_sandbox
+                    request.jupyter_sandbox, sandbox_manager.config.jupyter_token
                 )
                 if not jupyter_connected:
                     logger.error(
@@ -3043,7 +3075,7 @@ async def create_agent(
             usage_limits = apply_model_output_tokens_limit(usage_limits, request.model)
 
             agent_kwargs: dict[str, Any] = {
-                # The date per run: a kept runtime outlives the day it started.
+                # The date per run: an always-on runtime outlives the day it started.
                 "instructions": [final_system_prompt, today_instruction],
                 # Don't pass toolsets here - they'll be dynamically provided at run time
             }
@@ -3054,9 +3086,18 @@ async def create_agent(
             # Its spec's max_tokens and temperature, else the model's own output capacity: a provider's
             # default cut a long-thinking answer before it began (29 November 2026).
             model_settings = model_settings_from(
-                _spec_value("modelConfig", "model_config", "modelConfiguration", "model_configuration")
+                _spec_value(
+                    "modelConfig",
+                    "model_config",
+                    "modelConfiguration",
+                    "model_configuration",
+                )
                 or (
-                    getattr(get_library_agent_spec(request.agent_spec_id), "model_configuration", None)
+                    getattr(
+                        get_library_agent_spec(request.agent_spec_id),
+                        "model_configuration",
+                        None,
+                    )
                     if request.agent_spec_id
                     else None
                 ),
@@ -3152,7 +3193,7 @@ async def create_agent(
             )
             # The companies it works with as a personal agent, each the
             # gateway's `pap` toolset for it (ADR-1).
-            from agent_runtimes.apps.pap_connections import remember_agent
+            from agent_runtimes.apps.poppy_connections import remember_agent
 
             remember_agent(agent_id, running_app)
             # In whose name it reaches Gmail, with a token IAM mints per run
@@ -4410,12 +4451,12 @@ class ConfigureSandboxRequest(BaseModel):
         description=(
             "Optional Jupyter server URL for existing server mode. "
             "If omitted with variant='jupyter-server', a managed local Jupyter sandbox is used. "
-            "Can include token as query param: http://localhost:8888?token=xxx"
+            "Its token is jupyter_token, else JUPYTER_TOKEN's; never read from the URL."
         ),
     )
     jupyter_token: str | None = Field(
         default=None,
-        description="Jupyter server token (optional, overrides token in URL if provided)",
+        description="Jupyter server token (optional: unsaid, JUPYTER_TOKEN's)",
     )
 
 
@@ -4692,7 +4733,8 @@ class StartAgentMcpServersRequest(BaseModel):
     )
     jupyter_sandbox: str | None = Field(
         default=None,
-        description="Jupyter sandbox URL with token (e.g., http://127.0.0.1:8888?token=xxx). "
+        description="Jupyter sandbox URL (e.g., http://127.0.0.1:2300/<base url>), with no token: "
+        "the pod's Jupyter token is JUPYTER_TOKEN's (the runtime's Secret), never read from the URL. "
         "If provided, configures the code sandbox manager to use Jupyter for code execution.",
     )
     mcp_proxy_url: str | None = Field(
@@ -5264,6 +5306,8 @@ async def _setup_env_and_sandbox(
     sandbox_variant: str | None = None
     mcp_proxy_url: str | None = None
     if body.jupyter_sandbox:
+        from ..services.code_sandbox_manager import JupyterTokenMissing
+
         try:
             from ..services.code_sandbox_manager import get_code_sandbox_manager
 
@@ -5300,6 +5344,9 @@ async def _setup_env_and_sandbox(
                 sandbox_block["mcp_proxy_url"] = mcp_proxy_url
             existing_info["sandbox"] = sandbox_block
             request.app.state.startup_info = existing_info
+        except JupyterTokenMissing as missing:
+            # The pod's Jupyter cannot be used without its token: refused.
+            raise HTTPException(status_code=503, detail=str(missing)) from None
         except Exception as e:
             logger.warning(f"Failed to configure Jupyter sandbox: {e}")
 

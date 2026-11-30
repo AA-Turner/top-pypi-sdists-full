@@ -2,11 +2,44 @@ import json
 import sys
 import traceback
 import unicodedata
+from contextlib import contextmanager
+from contextvars import ContextVar
 from enum import IntEnum
 from datetime import datetime
+from typing import Iterator, Optional
 from typing_extensions import deprecated
 
 from fivetran_connector_sdk_common import constants
+
+# Label of the setup test currently executing, if any. Logs emitted while it is set carry
+# "test_name" in message_data. ContextVar is not inherited by threads the connector starts itself.
+_current_test_name: ContextVar[Optional[str]] = ContextVar("fivetran_current_test_name", default=None)
+
+
+@contextmanager
+def setup_test_log_context(test_name: Optional[str]) -> Iterator[None]:
+    """Tags every log emitted inside the block with the given setup test name (None = untagged)."""
+    token = _current_test_name.set(test_name)
+    try:
+        yield
+    finally:
+        _current_test_name.reset(token)
+
+
+def format_log_line(level_name: str, message: str, message_origin: str) -> str:
+    """Builds the JSON log line consumed by the platform.
+
+    message_data carries the structured fields stored in connector_sdk_log.message_data.
+    """
+    message_data = {"message": message, "message_origin": message_origin}
+    test_name = _current_test_name.get()
+    if test_name is not None:
+        message_data["test_name"] = test_name
+    return (
+        f'{{"level":"{level_name}", "message": {json.dumps(message)}, '
+        f'"message_origin": "{message_origin}", "message_data": {json.dumps(message_data)}}}'
+    )
+
 
 class Logging:
     class Level(IntEnum):
@@ -44,9 +77,7 @@ class Logging:
             message = Logging.get_formatted_log(message, prefix)
             print(Logging.colorize(f"{prefix}{message}", level))
         else:
-            escaped_message = json.dumps(message)
-            log_message = f'{{"level":"{level.name}", "message": {escaped_message}, "message_origin": "connector_sdk"}}'
-            print(log_message)
+            print(format_log_line(level.name, message, "connector_sdk"))
 
     @staticmethod
     def get_formatted_log(message, prefix):

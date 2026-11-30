@@ -4,8 +4,8 @@ its RTC is off or trained with a prefix cap. The rate reaches the deployment rec
 SDK reads it there: ``PresetUnits.action_hz`` is only what a row shows where the record names
 none. A create declares `--hz` only where the family's server takes it (``declared_rates``). Its
 CLI hooks (`deployments create`, the robot line, Detect's lines, `deployments rtc`) are this
-module's, from the facts its transport module declares; its sessions' contract is
-``dreamscale.policy.preset_deployment``'s.
+module's, from the facts its transport module declares, and so are its sessions' deployment
+block (``PresetSessionDeployment``) and contract (``preset_runtime_contract``).
 
 A base declares one ``PresetUnits`` and passes ``sections()`` to its ``DeployBase``; what it does
 beyond them (a `dreamscale run` runner, aliases, its own Detect lines) stays in its module.
@@ -19,9 +19,21 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from dreamscale.deploy_bases import Create, Detect, Rtc, Show, cli, cmd
+# The fastest any units family's deployment runs (π0.5's, GR00T's and ABC-VLA's MAX_HZ too).
+from dreamscale_core.deploy_errors import wrong_wire
+from dreamscale_core.reference_limits import MAX_HZ
+
+from dreamscale.deploy_bases import Create, Detect, Rtc, Show, cli, cmd, robot_presets
+from dreamscale.deploy_bases.session import (
+    build_runtime_contract,
+    check_rtc,
+    parse_deployment_core,
+)
+
+if TYPE_CHECKING:
+    from dreamscale.policy.deployment import PresetLayout
 
 
 @dataclass(frozen=True)
@@ -39,7 +51,7 @@ class PresetUnits:
     action_dim: int
     action_horizon: int
     # The family's usual rate: Detect's lines, and a row whose record names none. Never a limit
-    # on the rate a deployment runs at (its record's: dreamscale.policy.preset_deployment).
+    # on the rate a deployment runs at (its record's: PresetSessionDeployment).
     action_hz: float
     action_space: str
     joint_unit: str | None
@@ -421,3 +433,134 @@ class PresetUnits:
     def set_rtc(self, row, checkpoint_id, method, max_delay, client_factory, print_fn) -> dict:
         return cmd._set_prefix_rtc(row, checkpoint_id, method, max_delay, client_factory,
                                    print_fn, label=self.label)
+
+
+# --- sessions ---------------------------------------------------------------------------------
+# A base's ``dreamscale.policy.<family>_deployment`` module subclasses PresetSessionDeployment
+# with its ``units`` and binds preset_runtime_contract to it; its ``ExportedBase`` names both.
+# The session's deployment block must be the preset's robot exactly (its cameras, widths, units
+# and chunk), and its RTC off or trained within the checkpoint's prefixes. Its rate is the
+# block's own (the deployment record's, from the export or the create's declaration): the
+# session paces at it, whatever the family's usual rate.
+
+
+@dataclass(frozen=True)
+class PresetCamera:
+    key: str  # what the robot sends its frames under
+    feature: str  # the checkpoint camera it fills
+
+    @classmethod
+    def from_json(cls, data: Any) -> PresetCamera:
+        if not isinstance(data, dict) or set(data) != {"key", "feature"} or not all(
+            isinstance(value, str) and value for value in data.values()
+        ):
+            raise ValueError("a camera is its key and the checkpoint camera it fills")
+        return cls(data["key"], data["feature"])
+
+
+@dataclass(frozen=True)
+class PresetSessionDeployment:
+    units: ClassVar[PresetUnits]
+
+    id: str
+    preset: str
+    cameras: tuple[PresetCamera, ...]
+    state_dim: int
+    action_dim: int
+    action_horizon: int
+    executed_actions: int
+    action_hz: float
+    action_space: str
+    joint_unit: str | None
+    gripper_indices: tuple[int, ...]
+    gripper_unit: str | None
+    rtc_method: str
+    rtc_max_delay: int | None
+
+    @property
+    def camera_keys(self) -> tuple[str, ...]:
+        return tuple(camera.key for camera in self.cameras)
+
+    @property
+    def joints(self) -> bool:
+        return self.action_space == "absolute_joint_position"
+
+    @property
+    def robot(self) -> str | None:
+        """The SDK robot preset it drives, where a base declares that robot's layout."""
+        return self.preset if self.layout is not None else None
+
+    @property
+    def layout(self) -> PresetLayout | None:
+        """That robot's joint layout, units and observe helper (``robot_presets``)."""
+        return robot_presets().get(self.preset)
+
+    @property
+    def normalized_gripper_indices(self) -> tuple[int, ...]:
+        return self.gripper_indices if self.gripper_unit == "normalized_0_1" else ()
+
+    @classmethod
+    def unchecked(cls, data: Any) -> PresetSessionDeployment:
+        """The block's fields as the server sends them, refused only where it isn't the base's
+        or lacks one: its robot and RTC unchecked (``from_json`` checks them against the
+        preset, a base's custom robot against its own bounds)."""
+        return cls(**parse_deployment_core(
+            data, base_model=cls.units.name, label=cls.units.label,
+            keys=("preset", "action_horizon", "rtc_method"), camera=PresetCamera.from_json,
+            extra=lambda data: {
+                "joint_unit": data.get("joint_unit"),
+                "gripper_unit": data.get("gripper_unit"),
+                "gripper_indices": tuple(data.get("gripper_indices") or ()),
+                "rtc_max_delay": data.get("rtc_max_delay"),
+            },
+        ))
+
+    @classmethod
+    def from_json(cls, data: Any) -> PresetSessionDeployment:
+        units = cls.units
+        result = cls.unchecked(data)
+        robot = units.robot or units.preset_label
+        if (
+            result.preset != units.preset
+            or tuple((camera.key, camera.feature) for camera in result.cameras) != units.cameras
+            or any(type(value) is not int or value != expected for value, expected in (
+                (result.state_dim, units.state_dim), (result.action_dim, units.action_dim),
+                (result.action_horizon, units.action_horizon),
+            ))
+            or (result.action_space, result.joint_unit, result.gripper_unit) != (
+                units.action_space, units.joint_unit, units.gripper_unit)
+            or result.gripper_indices != units.gripper_indices
+            or type(result.executed_actions) is not int
+            or not 1 <= result.executed_actions <= units.action_horizon
+            # The record's rate, any the server accepted from 1 Hz (slower would stall the loop
+            # between rows) to MAX_HZ (faster would spin it).
+            or isinstance(result.action_hz, bool)
+            or not isinstance(result.action_hz, int | float)
+            or not math.isfinite(result.action_hz)
+            or not 1 <= result.action_hz <= MAX_HZ
+        ):
+            raise wrong_wire(units.label, robot)
+        trained = data.get("trained_rtc_max_delay")
+        check_rtc(units.label, result.rtc_method, result.rtc_max_delay, {
+            "trained": min(trained, units.max_trained_rtc_delay),
+        } if units.trained and type(trained) is int else {})
+        return result
+
+
+def preset_runtime_contract(cls: type[PresetSessionDeployment], resolved: Any,
+                            deployment: Any) -> Any:
+    """The session's contract: the deployment's sealed one, refused where the server's
+    resolved runtime differs from it."""
+    if not isinstance(deployment, cls):
+        deployment = cls.from_json(deployment)
+    layout = deployment.layout
+    return build_runtime_contract(
+        resolved, deployment, label=cls.units.label,
+        rtc_contract=cls.units.rtc_contract if deployment.rtc_method == "trained" else None,
+        hold_behavior="current_position" if deployment.joints else "wait",
+        joint_unit=deployment.joint_unit,
+        normalized_gripper_indices=deployment.normalized_gripper_indices,
+        **({"joint_groups": layout.joint_groups, "gripper_indices": layout.gripper_indices,
+            "startup_motion_delay_s": layout.startup_motion_delay_s}
+           if layout is not None and deployment.joints else {}),
+    )

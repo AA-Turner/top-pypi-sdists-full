@@ -15,7 +15,7 @@
 #define PIQP_MEX_SIGNATURE 0x271C1A7A
 
 #ifndef PIQP_VERSION
-#define PIQP_VERSION 0.8.0
+#define PIQP_VERSION 0.8.1
 #endif
 
 using Vec = Eigen::Matrix<double, Eigen::Dynamic, 1>;
@@ -405,7 +405,7 @@ octave_value run_jvp(Solver& solver, const octave_value_list& args)
     return octave_value(ov_struct);
 }
 
-DEFUN_DLD(piqp_oct, args, nargout, "")
+DEFUN_DLD(piqp_oct, args, nargout, "-*- texinfo -*-\n@deftypefn {} {} piqp_oct (@dots{})\nInternal MEX interface of PIQP. Use the @code{piqp} class instead.\n@end deftypefn")
 {
     if (args.length() < 1 || !args(0).is_string()) {
         error("First input should be a command string.");

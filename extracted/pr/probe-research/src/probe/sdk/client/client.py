@@ -26,6 +26,7 @@ from probe.sdk.client.resources.artifacts import ArtifactsMixin, ArtifactsResour
 from probe.sdk.client.resources.auth import AuthMixin, AuthResource
 from probe.sdk.client.resources.catalog import CatalogMixin, CatalogResource
 from probe.sdk.client.resources.charts import ChartsMixin, ChartsResource
+from probe.sdk.client.resources.agents import AgentsMixin
 from probe.sdk.client.resources.compute import ComputeMixin
 from probe.sdk.client.resources.decisions import DecisionsMixin
 from probe.sdk.client.resources.plans import PlansMixin
@@ -101,6 +102,7 @@ class Client(
     DecisionsMixin,
     PlansMixin,
     ComputeMixin,
+    AgentsMixin,
     ExperimentLocatorMixin,
     ExperimentsMixin,
     ExperimentAdminMixin,
@@ -412,9 +414,11 @@ class Client(
         is handed to `on_undelivered` when one is set (the CLI's).
 
         ``admitted=True``: if this write ends up journaled, the queue-length cap
-        and the free-space floor do not refuse it (`Journal.append_http`). Only
-        for a run's terminal status: its fail-open copy used to be refused by
-        the same full queue that made it fail open (review of #2014, H5b)."""
+        and the free-space floor do not refuse it, and it waits for the outbox's
+        append lock however long that takes instead of dropping past
+        `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` (`Journal.append_http`). Only for a run's
+        terminal status: its fail-open copy used to be refused by the same full
+        queue that made it fail open (review of #2014, H5b)."""
         return self._delivery.write(
             method, path, body, strict=strict, durable=durable, sync=sync, blocking=blocking,
             raise_permanent=raise_permanent, admitted=admitted,

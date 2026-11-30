@@ -1,0 +1,87 @@
+# `language: unsupported` is pre-commit 4.4.0's name for `language: system`.
+minimum_pre_commit_version: "4.4.0"
+# `make setup` installs both hook types; hooks without `stages` run at commit.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]  # keep Markdown hard line breaks
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+      - id: detect-private-key
+
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: a76b92851fc9eede9f9bc4073eb55202f34eb0df  # frozen: 0.39.0
+    hooks:
+      - id: check-github-workflows
+      - id: check-dependabot
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
+    hooks:
+      - id: actionlint
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: 06a39750ec31860bb44f2acf67182c40016cd1e7  # frozen: v1.32.0
+    hooks:
+      - id: zizmor
+
+  # Tools from uv.lock, so these hooks, the Makefile and CI run the same versions.
+  # --frozen: a hook never rewrites uv.lock. --force-exclude: ruff's excludes hold
+  # even for the paths pre-commit names explicitly.
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen --group lint ruff check --fix --force-exclude
+        language: unsupported
+        types_or: [python, pyi, jupyter, pyproject]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen --group lint ruff format --force-exclude
+        language: unsupported
+        types_or: [python, pyi, jupyter, markdown]
+        require_serial: true
+      - id: codespell
+        name: codespell
+        # the whole tree, so it reads the same skip list as `make spell_check`
+        entry: uv run --frozen --group codespell codespell --toml pyproject.toml
+        language: unsupported
+        types: [text]
+        pass_filenames: false
+      - id: python-versions
+        name: python versions agree
+        # .python-version, the lowest classifier and the requires-python floor
+        entry: uv run --frozen python scripts/python_versions.py --check
+        language: unsupported
+        files: ^(pyproject\.toml|\.python-version)$
+        pass_filenames: false
+      - id: uv-lock
+        name: uv lock --check
+        entry: uv lock --check
+        language: unsupported
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+      - id: action-pin-comments
+        name: action pins name a full release
+        # A major-only comment names a tag upstream moves, and Dependabot bumps
+        # such a pin's SHA without its comment.
+        entry: 'uses:\s+\S+@[0-9a-f]{40}(?!\s+#\s*v?\d+\.\d+\.\d+\s*$)'
+        language: pygrep
+        files: ^\.github/workflows/.*\.ya?ml$
+      - id: mypy
+        name: mypy
+        entry: uv run --frozen --group typing mypy .
+        language: unsupported
+        types_or: [python, pyi]
+        pass_filenames: false
+        stages: [pre-push]

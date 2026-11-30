@@ -29,9 +29,11 @@ from mpp._parsing import (
 from mpp.errors import (
     BadRequestError,
     CredentialReplayedError,
+    InsufficientBalanceError,
     InternalPaymentError,
     InvalidChallengeError,
     InvalidPayloadError,
+    LegacyUnicodeEscapedChallengeError,
     MalformedCredentialError,
     NoMethodFoundError,
     PaymentActionRequiredError,
@@ -42,6 +44,7 @@ from mpp.errors import (
     PaymentOutcomeUnknownError,
     PaymentRequiredError,
     PaymentSimulationError,
+    SpendingLimitExceededError,
     VerificationFailedError,
 )
 from mpp.events import (
@@ -299,6 +302,10 @@ class Challenge:
     # echoes it unchanged (clients MUST NOT modify opaque). Used only while it
     # still decodes to opaque; otherwise the canonical encoding is used.
     _opaque_b64: str | None = field(default=None, repr=False, compare=False)
+    # Set by the header parser when a bound parameter held a \uXXXX escape: the value
+    # read differs from the one the issuer bound, so clients refuse to pay it. Never
+    # serialized.
+    _legacy_unicode_escape: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         # A locally constructed challenge emits the canonical spelling. The parser keeps a
@@ -617,9 +624,11 @@ __all__ = [
     "CredentialReplayedError",
     "EventDispatcher",
     "Expires",
+    "InsufficientBalanceError",
     "InternalPaymentError",
     "InvalidChallengeError",
     "InvalidPayloadError",
+    "LegacyUnicodeEscapedChallengeError",
     "MalformedCredentialError",
     "MemoryStore",
     "Method",
@@ -640,6 +649,7 @@ __all__ = [
     "PaymentRequiredError",
     "PaymentSimulationError",
     "Receipt",
+    "SpendingLimitExceededError",
     "Store",
     "VerificationFailedError",
     "WILDCARD_EVENT",

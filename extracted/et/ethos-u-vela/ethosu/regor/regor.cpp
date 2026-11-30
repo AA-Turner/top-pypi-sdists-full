@@ -33,6 +33,7 @@
 #include "tflite/tflite_mapping.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -77,6 +78,7 @@ struct Memories
 };
 
 std::unordered_map<int, std::unique_ptr<Compiler>> s_contextMap;
+std::atomic<int> s_nextContextId{0};
 std::mutex s_contextMutex;
 
 Compiler *GetContext(regor_context_t ctx)
@@ -245,7 +247,8 @@ DLL_EXPORT int regor_create(regor_context_t *ctx, const char *archName)
     if ( arch )
     {
         std::lock_guard<std::mutex> lock(s_contextMutex);
-        *ctx = regor_context_t(s_contextMap.size() + 1);
+        const auto nextId = s_nextContextId.fetch_add(1, std::memory_order_relaxed) + 1;
+        *ctx = regor_context_t(nextId);
         s_contextMap[*ctx] = std::make_unique<Compiler>(arch);
         return 1;
     }

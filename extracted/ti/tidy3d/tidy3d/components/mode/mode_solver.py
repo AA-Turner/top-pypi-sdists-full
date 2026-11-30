@@ -6,11 +6,13 @@ from __future__ import annotations
 
 from functools import wraps
 from math import isclose
-from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar, get_args
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 import numpy as np
 import xarray as xr
-from pydantic import Field, field_validator, model_validator
+from flexcompute.em.numerical.raw import grid as grid_numerics
+from flexcompute.em.numerical.raw import mode as mode_numerics
+from pydantic import Field, field_validator
 
 from tidy3d._runtime import always_validate
 from tidy3d.components.base import (
@@ -42,23 +44,17 @@ from tidy3d.components.eme.data.sim_data import EMESimulationData
 from tidy3d.components.eme.simulation import EMESimulation
 from tidy3d.components.geometry.base import Box
 from tidy3d.components.geometry.utils import (
-    SnapBehavior,
-    SnapLocation,
-    SnappingSpec,
-    find_snap_location,
-    snap_box_to_grid,
+    filter_intersecting_geometries,
 )
-from tidy3d.components.material.tensor_rotation import (
-    bend_axis_global_axis,
-    medium_is_rotation_invariant,
-    rotation_matrix_about_local_axis,
+from tidy3d.components.grid.snapping import (
+    find_snap_location,
 )
 from tidy3d.components.medium import (
-    AnisotropicMedium,
     FullyAnisotropicMedium,
-    IsotropicUniformMediumType,
     LossyMetalMedium,
+    Medium,
 )
+from tidy3d.components.medium.protected import assert_no_protected_media
 from tidy3d.components.microwave.data.dataset import (
     TransmissionLineDataset,
     TransmissionLineTerminalDataset,
@@ -71,25 +67,31 @@ from tidy3d.components.microwave.path_integrals.factory import (
     make_path_integrals,
     make_path_integrals_for_terminal,
 )
-from tidy3d.components.microwave.path_integrals.mode_plane_analyzer import ModePlaneAnalyzer
 from tidy3d.components.monitor import ModeMonitor, ModeSolverMonitor
 from tidy3d.components.scene import Scene
 from tidy3d.components.simulation import Simulation
 from tidy3d.components.source.field import ModeSource
+from tidy3d.components.structure import Structure
 from tidy3d.components.subpixel_spec import SurfaceImpedance
 from tidy3d.components.types import ArrayComplex3D, Direction, EMField, FreqArray
 from tidy3d.components.types.base import TYPE_TAG_STR, discriminated_union
 from tidy3d.components.types.mode_spec import ModeSpecType
-from tidy3d.components.validators import (
-    validate_colocated_integration,
-    validate_freqs_min,
-    validate_freqs_not_empty,
-)
 from tidy3d.components.viz import make_ax, plot_params_pml
-from tidy3d.config import config
 from tidy3d.constants import C_0, fp_eps
 from tidy3d.exceptions import SetupError, ValidationError
 from tidy3d.log import log
+
+from .geometry import (
+    bend_axis_3d_from_plane_and_mode_spec,
+    rotation_kwargs,
+    rotation_translate_kwargs,
+    snapped_mode_domain,
+    solver_symmetry,
+)
+from .geometry import (
+    rotation_validation_freqs as get_rotation_validation_freqs,
+)
+from .validation import make_rotated_structures
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -110,7 +112,6 @@ if TYPE_CHECKING:
     from tidy3d.components.mode_spec import ModeSpec
     from tidy3d.components.monitor import AbstractModeMonitor
     from tidy3d.components.source.time import SourceTime
-    from tidy3d.components.structure import Structure
     from tidy3d.components.types import (
         ArrayComplex4D,
         ArrayFloat1D,
@@ -118,11 +119,11 @@ if TYPE_CHECKING:
         Ax,
         Axis,
         Axis2D,
+        Bound,
         BoundOptional,
         EpsSpecType,
         PlotScale,
         Symmetry,
-        TensorReal,
     )
     from tidy3d.components.types.monitor_data import ModeSolverDataType
 from tidy3d.packaging import (
@@ -149,19 +150,26 @@ MODE_MONITOR_NAME = "<<<MODE_SOLVER_MONITOR>>>"
 # Warning for field intensity at edges over total field intensity larger than this value
 FIELD_DECAY_CUTOFF = 1e-2
 
-# Maximum allowed size of the field data produced by the mode solver
-MAX_MODES_DATA_SIZE_GB = 20
-
 
 MODE_SIMULATION_TYPE = discriminated_union(Simulation | EMESimulation)
 MODE_SIMULATION_DATA_TYPE = discriminated_union(SimulationData | EMESimulationData)
 MODE_PLANE_TYPE = discriminated_union(Box | ModeSource | ModeMonitor | ModeSolverMonitor)
 
+MODE_SOLVER_DEPRECATION_MESSAGE = (
+    "Running a 'ModeSolver' is deprecated; 'ModeSolver' and 'plugins.mode.web' will be removed "
+    "from the public API in Tidy3D 3.0. Use 'ModeSimulation' instead, for example "
+    "'ModeSimulation.from_simulation(simulation, plane=..., mode_spec=..., freqs=...)', "
+    "and run it with 'web.run(...)' or 'run_local()'."
+)
+
+
+def warn_mode_solver_deprecated() -> None:
+    """Warn once that running a :class:`.ModeSolver` directly is deprecated."""
+    log.warning(MODE_SOLVER_DEPRECATION_MESSAGE, log_once=True)
+
+
 # When using ``angle_rotation`` without a bend, use a very large effective radius
 EFFECTIVE_RADIUS_FACTOR = 10_000
-
-# Log a warning when the PML covers more than this portion of the mode plane in any axis
-WARN_THICK_PML_PERCENT = 50
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -226,21 +234,21 @@ class ModeSolver(Tidy3dBaseModel):
     )
 
     direction: Direction = Field(
-        "+",
+        default="+",
         title="Propagation direction",
         description="Direction of waveguide mode propagation along the axis defined by its normal "
         "dimension.",
     )
 
     colocate: bool = Field(
-        True,
+        default=True,
         title="Colocate fields",
         description="Toggle whether fields should be colocated to grid cell boundaries (i.e. "
         "primal grid nodes). Default is ``True``.",
     )
 
     use_colocated_integration: bool = Field(
-        True,
+        default=True,
         title="Use Colocated Integration",
         description="Only takes effect when ``colocate=False``. If ``True``, dot products "
         "and overlap integrals still use fields interpolated to grid cell boundaries "
@@ -249,30 +257,19 @@ class ModeSolver(Tidy3dBaseModel):
         "fields to Yee cell positions for integration.",
     )
 
-    _colocated_integration_validator = validate_colocated_integration()
-
     conjugated_dot_product: bool = Field(
-        True,
+        default=True,
         title="Conjugated Dot Product",
         description="Use conjugated or non-conjugated dot product for mode decomposition.",
     )
 
     fields: tuple[EMField, ...] = Field(
-        ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"],
+        default=["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"],
         title="Field Components",
         description="Collection of field components to store in the monitor. Note that some "
         "methods like ``flux``, ``dot`` require all tangential field components, while others "
         "like ``mode_area`` require all E-field components.",
     )
-
-    @model_validator(mode="after")
-    def _validate_mode_spec(self) -> Self:
-        """Validate that num_modes is an integer."""
-        if not isinstance(self.mode_spec.num_modes, int):
-            self._raise_validation_error_at_loc(
-                ValidationError("num_modes must be an integer."), "mode_spec"
-            )
-        return self
 
     @field_validator("simulation")
     @classmethod
@@ -295,240 +292,10 @@ class ModeSolver(Tidy3dBaseModel):
             raise ValidationError(f"ModeSolver plane must be planar, given size={val}")
         return val
 
-    _freqs_not_empty = validate_freqs_not_empty()
-    _freqs_lower_bound = validate_freqs_min()
-
-    @model_validator(mode="after")
-    def plane_in_sim_bounds(self) -> Self:
-        """Check that the plane is at least partially inside the simulation bounds."""
-        sim_box = Box(size=self.simulation.size, center=self.simulation.center)
-        if not sim_box.intersects(self.plane):
-            self._raise_validation_error_at_loc(
-                SetupError("'ModeSolver.plane' must intersect 'ModeSolver.simulation'."),
-                "plane",
-            )
-        return self
-
-    @model_validator(mode="after")
-    def _warn_plane_crosses_symmetry(self) -> Self:
-        """Warn if the mode plane crosses the symmetry plane of the underlying simulation but
-        the centers do not match."""
-        for dim in range(3):
-            if self.simulation.symmetry[dim] != 0:
-                crosses_symmetry = (
-                    self.plane.bounds[0][dim] < self.simulation.center[dim]
-                    and self.plane.bounds[1][dim] > self.simulation.center[dim]
-                )
-                if crosses_symmetry:
-                    if not isclose(self.plane.center[dim], self.simulation.center[dim]):
-                        log.warning(
-                            f"The original simulation is symmetric along {'xyz'[dim]} direction. "
-                            "The mode simulation region does cross the symmetry plane but is "
-                            "not symmetric with respect to it. To preserve correct symmetry, "
-                            "the requested simulation region will be expanded by the solver."
-                        )
-        return self
-
-    @model_validator(mode="after")
-    def _validate_warn_thick_pml(self) -> Self:
-        """Warn if the pml covers a significant portion of the mode plane."""
-        self._warn_thick_pml(simulation=self.simulation, plane=self.plane, mode_spec=self.mode_spec)
-        self._validate_rotate_structures()
-        return self
-
-    @model_validator(mode="after")
-    def _validate_bend_radius(self) -> Self:
-        """Validate that the bend radius is not too small."""
-        sim_box = Box(size=self.simulation.size, center=self.simulation.center)
-        self._validate_mode_plane_radius(self.mode_spec, self.plane, sim_box)
-        return self
-
-    @model_validator(mode="after")
-    def _validate_rotate_structures_after(self) -> Self:
-        self._validate_rotate_structures()
-        return self
-
-    @model_validator(mode="after")
-    def _validate_num_grid_points(self) -> Self:
-        """Upper bound on mode plane grid points.
-
-        ARPACK subspace x eigenvector size must fit in a 32-bit integer.
-        Tensorial problems build a 4N x 4N matrix (vs 2N x 2N for scalar),
-        so the dimension factor is doubled.
-        """
-        num_cells, _, num_modes = self._num_cells_freqs_modes
-        matrix_dim_factor = 4 if self._is_tensorial else 2
-        if num_cells * (20 + 2 * num_modes) * matrix_dim_factor > 2**32 - 1:
-            self._raise_validation_error_at_loc(
-                SetupError(
-                    "Too many grid points on the modal plane. Please reduce the modal plane size, apply a coarser grid, "
-                    "or reduce the number of modes."
-                ),
-                "plane",
-            )
-        return self
-
-    @classmethod
-    def _warn_thick_pml(
-        cls,
-        simulation: Simulation,
-        plane: Box,
-        mode_spec: ModeSpec,
-        msg_prefix: str = "'ModeSolver'",
-    ) -> None:
-        """Warn if the pml covers a significant portion of the mode plane."""
-        coord_0, coord_1 = cls._plane_grid(simulation=simulation, plane=plane)
-        num_cells = [len(coord_0), len(coord_1)]
-        effective_num_pml = cls._effective_num_pml(
-            simulation=simulation, plane=plane, mode_spec=mode_spec
-        )
-        for i in (0, 1):
-            if 2 * effective_num_pml[i] > (WARN_THICK_PML_PERCENT / 100) * num_cells[i]:
-                log.warning(
-                    f"{msg_prefix}: "
-                    f"The mode solver pml in tangential axis '{i}' "
-                    f"covers more than '{WARN_THICK_PML_PERCENT}%' of the "
-                    "mode plane cells. Consider using a larger mode plane "
-                    "or smaller 'num_pml'."
-                )
-
-    @staticmethod
-    def _mode_plane(plane: Box, sim_geom: Box) -> Box:
-        """Intersect the mode plane with the sim geometry to get the effective
-        mode plane."""
-        mode_plane_bnds = plane.bounds_intersection(plane.bounds, sim_geom.bounds)
-        return Box.from_bounds(*mode_plane_bnds)
-
-    @classmethod
-    def _validate_mode_plane_radius(cls, mode_spec: ModeSpec, plane: Box, sim_geom: Box) -> None:
-        """Validate that the radius of a mode spec with a bend is not smaller than half the size of
-        the plane along the radial direction."""
-
-        if not mode_spec.bend_radius:
-            return
-
-        mode_plane = cls._mode_plane(plane=plane, sim_geom=sim_geom)
-        # radial axis is the plane axis that is not the bend axis
-        _, plane_axs = mode_plane.pop_axis([0, 1, 2], mode_plane.size.index(0.0))
-        radial_ax = plane_axs[(mode_spec.bend_axis + 1) % 2]
-
-        if np.abs(mode_spec.bend_radius) <= mode_plane.size[radial_ax] / 2 + fp_eps:
-            raise ValueError(
-                "Mode solver bend radius is smaller than half the mode plane size "
-                "along the radial axis, which can produce wrong results."
-            )
-
-    def _validate_rotate_structures(self) -> None:
-        """Validate that structures can be rotated if angle_rotation is True."""
-        if np.abs(self.mode_spec.angle_theta) > 0 and self.mode_spec.angle_rotation:
-            self._validate_plane_rotation_media(
-                mediums=self._intersecting_media,
-                rotate_kwargs=self._rotation_kwargs,
-                freqs=self._sampling_freqs,
-            )
-            _ = self._make_rotated_structures(
-                structures=Scene.intersecting_structures(self.plane, self.simulation.structures),
-                translate_kwargs=self._rotation_translate_kwargs,
-                rotate_kwargs=self._rotation_kwargs,
-                freqs=self._sampling_freqs,
-            )
-
-    @staticmethod
-    def _medium_supports_plane_rotation(
-        medium: object, rotation_matrix: TensorReal, freqs: FreqArray
-    ) -> bool:
-        """Whether ``medium`` is supported by angled-plane structure rotation."""
-        is_uniform_isotropic = isinstance(medium, get_args(IsotropicUniformMediumType))
-        is_rotation_invariant_anisotropic = isinstance(
-            medium, AnisotropicMedium | FullyAnisotropicMedium
-        ) and medium_is_rotation_invariant(
-            medium=medium, rotation_matrix=rotation_matrix, freqs=freqs
-        )
-        return is_uniform_isotropic or is_rotation_invariant_anisotropic
-
-    @classmethod
-    def _validate_plane_rotation_media(
-        cls,
-        mediums: list[object],
-        rotate_kwargs: dict[str, float | Axis],
-        freqs: FreqArray,
-    ) -> None:
-        """Reject angled-plane rotations through unsupported intersecting media."""
-        rotation_matrix = rotation_matrix_about_local_axis(
-            axis=rotate_kwargs["axis"], angle=rotate_kwargs["angle"]
-        )
-        if all(
-            cls._medium_supports_plane_rotation(
-                medium=medium,
-                rotation_matrix=rotation_matrix,
-                freqs=freqs,
-            )
-            for medium in mediums
-        ):
-            return
-
-        raise SetupError(  # post-init-tidy3d-error: ignore
-            "'angle_rotation' set to True but the mode solver plane intersects an unsupported "
-            "medium. Only uniform isotropic media and rotation-invariant anisotropic media are "
-            "supported for the plane rotation."
-        )
-
-    @staticmethod
-    def _make_rotated_structures(
-        structures: list[Structure],
-        translate_kwargs: dict[str, float],
-        rotate_kwargs: dict[str, float | Axis],
-        freqs: FreqArray,
-    ) -> list[Structure]:
-        try:
-            rotated_structures = []
-            rotation_matrix = rotation_matrix_about_local_axis(
-                axis=rotate_kwargs["axis"], angle=rotate_kwargs["angle"]
-            )
-            for structure in structures:
-                medium = structure.medium
-                if not ModeSolver._medium_supports_plane_rotation(
-                    medium=medium,
-                    rotation_matrix=rotation_matrix,
-                    freqs=freqs,
-                ):
-                    raise NotImplementedError(
-                        "Mode solver plane intersects an unsupported medium. "
-                        "Only uniform isotropic media and rotation-invariant anisotropic "
-                        "media are supported for the plane rotation."
-                    )
-
-                # Rotate and apply translations
-                geometry = structure.geometry
-                geometry = (
-                    geometry.translated(**{key: -val for key, val in translate_kwargs.items()})
-                    .rotated(**rotate_kwargs)
-                    .translated(**translate_kwargs)
-                )
-
-                rotated_structures.append(structure.updated_copy(geometry=geometry))
-
-            return rotated_structures
-        except Exception as e:
-            raise SetupError(  # post-init-tidy3d-error: ignore
-                f"'angle_rotation' set to True but could not rotate structures: {e!s}"
-            ) from e
-
     @staticmethod
     def _rotation_validation_freqs(mode_object: ModeSource | AbstractModeMonitor) -> FreqArray:
         """Frequencies relevant to validating structure rotations for ``angle_rotation``."""
-        if isinstance(mode_object, ModeSource):
-            freqs = np.asarray(mode_object.frequency_grid, dtype=float)
-        else:
-            freqs = np.asarray(mode_object.freqs, dtype=float)
-        return np.asarray(
-            mode_object.mode_spec._sampling_freqs_mode_solver(freqs=freqs), dtype=float
-        )
-
-    @classmethod
-    def _validate_microwave_mode_spec(cls, mode_spec: MicrowaveModeSpec, plane: Box) -> None:
-        """Validate that the microwave mode spec is correctly setup."""
-        mode_spec._check_path_integrals_within_box(plane)
+        return get_rotation_validation_freqs(mode_object)
 
     @cached_property
     def normal_axis(self) -> Axis:
@@ -548,21 +315,10 @@ class ModeSolver(Tidy3dBaseModel):
 
         return idx_plane.index(self.normal_axis)
 
-    @staticmethod
-    def _solver_symmetry(simulation: Simulation, plane: Box) -> tuple[Symmetry, Symmetry]:
-        """Get symmetry for solver for propagation along self.normal axis."""
-        normal_axis = plane.size.index(0.0)
-        mode_symmetry = list(simulation.symmetry)
-        for dim in range(3):
-            if not isclose(simulation.center[dim], plane.center[dim]):
-                mode_symmetry[dim] = 0
-        _, solver_sym = plane.pop_axis(mode_symmetry, axis=normal_axis)
-        return tuple(solver_sym)
-
     @cached_property
     def solver_symmetry(self) -> tuple[Symmetry, Symmetry]:
         """Get symmetry for solver for propagation along self.normal axis."""
-        return self._solver_symmetry(simulation=self.simulation, plane=self.plane)
+        return solver_symmetry(simulation=self.simulation, plane=self.plane)
 
     @classmethod
     def _get_output_grid(
@@ -593,7 +349,7 @@ class ModeSolver(Tidy3dBaseModel):
 
         span_inds = simulation._discretize_inds_monitor(plane, colocate=False)
         normal_axis = plane.size.index(0.0)
-        solver_symmetry = cls._solver_symmetry(simulation=simulation, plane=plane)
+        mode_symmetry = solver_symmetry(simulation=simulation, plane=plane)
 
         # Remove extension along monitor normal
         if not keep_additional_layers:
@@ -608,7 +364,7 @@ class ModeSolver(Tidy3dBaseModel):
         # Truncate to symmetry quadrant if symmetry present
         if truncate_symmetry:
             _, plane_inds = Box.pop_axis([0, 1, 2], normal_axis)
-            for dim, sym in enumerate(solver_symmetry):
+            for dim, sym in enumerate(mode_symmetry):
                 if sym != 0:
                     span_inds[plane_inds[dim], 0] += np.diff(span_inds[plane_inds[dim]])[0] // 2
 
@@ -638,13 +394,7 @@ class ModeSolver(Tidy3dBaseModel):
         Snapping is disabled on the normal axis and degenerate axes
         (``num_cells <= 1``, arising from 2D simulations).
         """
-        behavior = [SnapBehavior.Off] * 3
-        location = [SnapLocation.Boundary] * 3
-        for ax in range(3):
-            if ax != normal_axis and grid.num_cells[ax] > 1:
-                behavior[ax] = SnapBehavior.Expand
-        snap_spec = SnappingSpec(location=tuple(location), behavior=tuple(behavior))
-        return snap_box_to_grid(grid, box, snap_spec)
+        return snapped_mode_domain(grid=grid, box=box, normal_axis=normal_axis)
 
     @staticmethod
     def _snapped_mode_domain_to_grid_inds(
@@ -825,18 +575,20 @@ class ModeSolver(Tidy3dBaseModel):
         Note
         ----
         By default, this method does not use subpixel averaging, which may reduce accuracy.
-        For better accuracy, either use the remote mode solver via ``tidy3d.web.run(...)``
-        or install ``tidy3d-extras`` (``pip install "tidy3d[extras]"``) and set
+        For better accuracy, either run a :class:`.ModeSimulation` with the remote mode solver
+        via ``tidy3d.web.run(...)`` or install ``tidy3d-extras`` (``pip install "tidy3d[extras]"``) and set
         ``config.simulation.use_local_subpixel = True``. See
         :attr:`SimulationConfig.use_local_subpixel \
 <tidy3d.config.sections.SimulationConfig.use_local_subpixel>`
         for details.
         """
+        warn_mode_solver_deprecated()
+        assert_no_protected_media(self, "local ModeSolver.solve()")
         # only warn if tidy3d-extras local subpixel is not enabled
         if not tidy3d_extras["use_local_subpixel"]:
             log.warning(
-                "Use the remote mode solver with subpixel averaging for better accuracy through "
-                "'tidy3d.web.run(...)' or the deprecated 'tidy3d.plugins.mode.web.run(...)'. "
+                "For better accuracy, use the remote mode solver with subpixel averaging by "
+                "running a 'ModeSimulation' with 'web.run(...)'. "
                 "Alternatively, you can install the package 'tidy3d-extras' using "
                 "'pip install \"tidy3d[extras]\"' and set 'config.simulation.use_local_subpixel=True'.",
                 log_once=True,
@@ -860,14 +612,30 @@ class ModeSolver(Tidy3dBaseModel):
             plane=self.plane,
         )
 
+    @cached_property
+    def _grid_snapped_untruncated(self) -> Grid:
+        """``grid_snapped`` spanning both halves of every symmetry plane.
+
+        The output grid is truncated to the symmetry quadrant, which is the right domain to record
+        on but the wrong one to describe the result: symmetry expansion mirrors the quadrant back
+        out, and needs the untruncated coordinates to mirror onto.
+        """
+        return self._grid_snapped(
+            simulation=self.simulation,
+            plane=self.plane,
+            truncate_symmetry=False,
+        )
+
     @classmethod
-    def _grid_snapped(cls, simulation: Simulation, plane: Box) -> Grid:
+    def _grid_snapped(
+        cls, simulation: Simulation, plane: Box, truncate_symmetry: bool = True
+    ) -> Grid:
         """Grid snapped to the plane normal and to simulation 0-sized dims if any."""
         mode_grid = cls._get_output_grid(
             simulation=simulation,
             plane=plane,
             keep_additional_layers=False,
-            truncate_symmetry=True,
+            truncate_symmetry=truncate_symmetry,
         )
 
         # snap to plane center along normal direction
@@ -885,6 +653,7 @@ class ModeSolver(Tidy3dBaseModel):
         ModeSolverDataType
             A mode solver data type object containing the effective index and mode fields.
         """
+        assert_no_protected_media(self, "local ModeSolver.data_raw")
 
         if self.mode_spec.angle_rotation and np.abs(self.mode_spec.angle_theta) > 0:
             return self.rotated_mode_solver_data
@@ -945,17 +714,7 @@ class ModeSolver(Tidy3dBaseModel):
         """Converts the 2D bend axis into its corresponding 3D axis for a bend structure.
         For a straight waveguide, the rotated axis is equivalent to the bend axis
         and can be determined using angle_phi."""
-        return self._bend_axis_3d_from_plane_and_mode_spec(self.plane, self.mode_spec)
-
-    @staticmethod
-    def _bend_axis_3d_from_plane_and_mode_spec(plane: Box, mode_spec: ModeSpecType) -> Axis:
-        """3D bend axis used by the angled-mode rotation for ``plane`` and ``mode_spec``."""
-        normal_axis = plane.size.index(0.0)
-        if mode_spec.bend_axis is not None:
-            return bend_axis_global_axis(normal_axis=normal_axis, bend_axis=mode_spec.bend_axis)
-        _, idx_plane = plane.pop_axis((0, 1, 2), axis=normal_axis)
-        rotation_axis_index = int(abs(np.cos(mode_spec.angle_phi)))
-        return idx_plane[rotation_axis_index]
+        return bend_axis_3d_from_plane_and_mode_spec(self.plane, self.mode_spec)
 
     @cached_property
     def rotated_mode_solver_data(self) -> ModeSolverData:
@@ -998,8 +757,11 @@ class ModeSolver(Tidy3dBaseModel):
         for _ in solver.freqs:
             eps_spec.append("tensorial_complex")
         # finite grid corrections
+        # These corrections describe interpolation on the original simulation grid, so they must
+        # be computed against it. The reduced copy is a mode-solve optimization and its narrower
+        # grid is not the grid the resulting data is compared on.
         grid_factors, relative_grid_distances = solver._grid_correction(
-            simulation=solver.simulation,
+            simulation=self.simulation,
             plane=solver.plane,
             mode_spec=solver.mode_spec,
             n_complex=n_complex,
@@ -1058,7 +820,7 @@ class ModeSolver(Tidy3dBaseModel):
         """Rotate the structures intersecting with modal plane by angle theta
         if bend_correction is enabeled for bend simulations."""
         structs_in = Scene.intersecting_structures(self.plane, self.simulation.structures)
-        return self._make_rotated_structures(
+        return make_rotated_structures(
             structures=structs_in,
             translate_kwargs=self._rotation_translate_kwargs,
             rotate_kwargs=self._rotation_kwargs,
@@ -1068,44 +830,12 @@ class ModeSolver(Tidy3dBaseModel):
     @cached_property
     def _rotation_translate_kwargs(self) -> dict[str, float]:
         """Translations applied before and after rotating structures for ``angle_rotation``."""
-        return self._rotation_translate_kwargs_for_plane_and_mode_spec(self.plane, self.mode_spec)
-
-    @classmethod
-    def _rotation_translate_kwargs_for_plane_and_mode_spec(
-        cls, plane: Box, mode_spec: ModeSpecType
-    ) -> dict[str, float]:
-        """Translations applied before and after rotating structures for ``angle_rotation``."""
-        bend_axis_3d = cls._bend_axis_3d_from_plane_and_mode_spec(plane, mode_spec)
-        _, (idx_u, idx_v) = plane.pop_axis((0, 1, 2), axis=bend_axis_3d)
-        translate_coords = [0.0, 0.0, 0.0]
-        translate_coords[idx_u] = plane.center[idx_u]
-        translate_coords[idx_v] = plane.center[idx_v]
-        return dict(zip("xyz", translate_coords))
+        return rotation_translate_kwargs(plane=self.plane, mode_spec=self.mode_spec)
 
     @cached_property
     def _rotation_kwargs(self) -> dict[str, float | Axis]:
         """Rotation applied to intersecting structures for ``angle_rotation``."""
-        return self._rotation_kwargs_for_plane_and_mode_spec(self.plane, self.mode_spec)
-
-    @classmethod
-    def _rotation_kwargs_for_plane_and_mode_spec(
-        cls, plane: Box, mode_spec: ModeSpecType
-    ) -> dict[str, float | Axis]:
-        """Rotation applied to intersecting structures for ``angle_rotation``."""
-        normal_axis = plane.size.index(0.0)
-        bend_axis_3d = cls._bend_axis_3d_from_plane_and_mode_spec(plane, mode_spec)
-        angle_theta = mode_spec.angle_theta
-        angle_phi = mode_spec.angle_phi
-        theta_map = {
-            (0, 2): -angle_theta * np.cos(angle_phi),
-            (0, 1): angle_theta * np.sin(angle_phi),
-            (1, 2): angle_theta * np.cos(angle_phi),
-            (1, 0): -angle_theta * np.sin(angle_phi),
-            (2, 1): -angle_theta * np.cos(angle_phi),
-            (2, 0): angle_theta * np.sin(angle_phi),
-        }
-        theta = theta_map.get((normal_axis, bend_axis_3d), 0.0)
-        return {"angle": theta, "axis": bend_axis_3d}
+        return rotation_kwargs(plane=self.plane, mode_spec=self.mode_spec)
 
     @cached_property
     def rotated_bend_center(self) -> list:
@@ -1342,6 +1072,12 @@ class ModeSolver(Tidy3dBaseModel):
 
     #     return rotated_data_arrays
 
+    @staticmethod
+    def _wrapped_angle_difference(theta: ArrayFloat1D, reference: float) -> ArrayFloat1D:
+        """Return the shortest signed angular displacement from ``reference``."""
+        delta = theta - reference
+        return np.arctan2(np.sin(delta), np.cos(delta))
+
     def _mode_rotation(
         self,
         solver_ref_data_cylindrical: dict[
@@ -1386,7 +1122,7 @@ class ModeSolver(Tidy3dBaseModel):
             theta = np.arctan2(pts[idx_v], pts[idx_u])
             axial = pts[idx_w]
 
-            theta_rel = theta - self.theta_reference
+            theta_rel = self._wrapped_angle_difference(theta, self.theta_reference)
 
             cos_theta = pts[idx_u] / rho
             sin_theta = pts[idx_v] / rho
@@ -1653,8 +1389,11 @@ class ModeSolver(Tidy3dBaseModel):
             data_dict[field_name] = scalar_field_data
 
         # finite grid corrections
+        # These corrections describe interpolation on the original simulation grid, so they must
+        # be computed against it. The reduced copy is a mode-solve optimization and its narrower
+        # grid is not the grid the resulting data is compared on.
         grid_factors, relative_grid_distances = solver._grid_correction(
-            simulation=solver.simulation,
+            simulation=self.simulation,
             plane=solver.plane,
             mode_spec=solver.mode_spec,
             n_complex=index_data,
@@ -1668,83 +1407,6 @@ class ModeSolver(Tidy3dBaseModel):
             monitor=mode_solver_monitor,
             symmetry=solver.simulation.symmetry,
             symmetry_center=solver.simulation.center,
-            grid_expanded=grid_expanded,
-            grid_primal_correction=grid_factors[0],
-            grid_dual_correction=grid_factors[1],
-            grid_distances_primal=relative_grid_distances[0],
-            grid_distances_dual=relative_grid_distances[1],
-            eps_spec=eps_spec,
-            **data_dict,
-        )
-
-        return mode_solver_data
-
-    def _data_on_yee_grid_relative(self, basis: ModeSolverData) -> ModeSolverData:
-        """Solve for all modes, and construct data with fields on the Yee grid."""
-        if basis.monitor.colocate:
-            raise ValidationError("Relative mode solver 'basis' must have 'colocate=False'.")
-        _, _solver_coords = self.plane.pop_axis(
-            self._solver_grid.boundaries.to_list, axis=self.normal_axis
-        )
-
-        basis_fields = []
-        for freq_ind in range(len(basis.n_complex.f)):
-            basis_fields_freq = {}
-            for field_name in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"):
-                basis_fields_freq[field_name] = self._trim_output_field_to_solver_grid(
-                    basis.field_components[field_name].isel(f=freq_ind).to_numpy()
-                )
-            basis_fields.append(basis_fields_freq)
-
-        # Compute and store the modes at all frequencies
-        n_complex, fields, eps_spec = self._solve_all_freqs_relative(
-            coords=_solver_coords,
-            symmetry=self.solver_symmetry,
-            basis_fields=basis_fields,
-        )
-        fields = self._pad_solver_fields_to_output_grid(fields)
-
-        # start a dictionary storing the data arrays for the ModeSolverData
-        index_data = ModeIndexDataArray(
-            np.stack(n_complex, axis=0),
-            coords={
-                "f": list(self.freqs),
-                "mode_index": np.arange(self.mode_spec.num_modes),
-            },
-        )
-        data_dict = {"n_complex": index_data}
-
-        # Construct the field data on Yee grid
-        for field_name in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"):
-            xyz_coords = self.grid_snapped[field_name].to_list
-            scalar_field_data = ScalarModeFieldDataArray(
-                np.stack([field_freq[field_name] for field_freq in fields], axis=-2),
-                coords={
-                    "x": xyz_coords[0],
-                    "y": xyz_coords[1],
-                    "z": xyz_coords[2],
-                    "f": list(self.freqs),
-                    "mode_index": np.arange(self.mode_spec.num_modes),
-                },
-            )
-            data_dict[field_name] = scalar_field_data
-
-        # finite grid corrections
-        grid_factors, relative_grid_distances = self._grid_correction(
-            simulation=self.simulation,
-            plane=self.plane,
-            mode_spec=self.mode_spec,
-            n_complex=index_data,
-            direction=self.direction,
-        )
-
-        # make mode solver data on the Yee grid
-        mode_solver_monitor = self.to_mode_solver_monitor(name=MODE_MONITOR_NAME, colocate=False)
-        grid_expanded = self.simulation.discretize_monitor(mode_solver_monitor)
-        mode_solver_data = ModeSolverData(
-            monitor=mode_solver_monitor,
-            symmetry=self.simulation.symmetry,
-            symmetry_center=self.simulation.center,
             grid_expanded=grid_expanded,
             grid_primal_correction=grid_factors[0],
             grid_dual_correction=grid_factors[1],
@@ -1875,7 +1537,7 @@ class ModeSolver(Tidy3dBaseModel):
 
     def _generate_transmission_line_data(
         self, mode_solver_data: MicrowaveModeSolverData
-    ) -> TransmissionLineDataset:
+    ) -> TransmissionLineDataset | None:
         """Generate transmission line data from mode solver data using path integrals.
 
         Parameters
@@ -1885,23 +1547,28 @@ class ModeSolver(Tidy3dBaseModel):
 
         Returns
         -------
-        TransmissionLineDataset
+        TransmissionLineDataset | None
             Dataset containing characteristic impedance, voltage coefficients, and current coefficients.
+            Modes whose impedance specification is None contain NaN values.
+            Returns None when all impedance specifications are None.
         """
         voltage_integrals, current_integrals = self._make_path_integrals()
+        if len(voltage_integrals) == 1 and self.mode_spec.num_modes > 1:
+            voltage_integrals = voltage_integrals * self.mode_spec.num_modes
+            current_integrals = current_integrals * self.mode_spec.num_modes
+        active_modes = [
+            i
+            for i in range(self.mode_spec.num_modes)
+            if voltage_integrals[i] is not None or current_integrals[i] is not None
+        ]
+        if not active_modes:
+            return None
         # Need to operate on the full symmetry expanded fields
         mode_solver_data_expanded = mode_solver_data.symmetry_expanded_copy
         Z0_list = []
         V_list = []
         I_list = []
-        if len(voltage_integrals) == 1 and self.mode_spec.num_modes > 1:
-            voltage_integrals = voltage_integrals * self.mode_spec.num_modes
-            current_integrals = current_integrals * self.mode_spec.num_modes
-        for mode_index in range(self.mode_spec.num_modes):
-            vi = voltage_integrals[mode_index]
-            ci = current_integrals[mode_index]
-            if vi is None and ci is None:
-                continue
+        for mode_index in active_modes:
             impedance_calc = ImpedanceCalculator(
                 voltage_integral=voltage_integrals[mode_index],
                 current_integral=current_integrals[mode_index],
@@ -1913,11 +1580,13 @@ class ModeSolver(Tidy3dBaseModel):
             Z0_list.append(Z0)
             V_list.append(voltage)
             I_list.append(current)
-        all_mode_Z0 = xr.concat(Z0_list, dim="mode_index")
+        # Keep modes with None specifications aligned for later reordering and interpolation.
+        mode_indices = mode_solver_data.n_complex.mode_index
+        all_mode_Z0 = xr.concat(Z0_list, dim="mode_index").reindex(mode_index=mode_indices)
         all_mode_Z0 = _make_impedance_data_array(all_mode_Z0)
-        all_mode_V = xr.concat(V_list, dim="mode_index")
+        all_mode_V = xr.concat(V_list, dim="mode_index").reindex(mode_index=mode_indices)
         all_mode_V = _make_voltage_data_array(all_mode_V)
-        all_mode_I = xr.concat(I_list, dim="mode_index")
+        all_mode_I = xr.concat(I_list, dim="mode_index").reindex(mode_index=mode_indices)
         all_mode_I = _make_current_data_array(all_mode_I)
         return TransmissionLineDataset(
             Z0=all_mode_Z0, voltage_coeffs=all_mode_V, current_coeffs=all_mode_I
@@ -2195,6 +1864,8 @@ class ModeSolver(Tidy3dBaseModel):
     ) -> MicrowaveModeSolverData:
         """Calculate and add microwave data to ``mode_solver_data`` which uses the path specifications."""
         mw_data = self._generate_transmission_line_data(mode_solver_data)
+        if mw_data is None:
+            return mode_solver_data
         return mode_solver_data.updated_copy(transmission_line_data=mw_data)
 
     def _add_microwave_terminal_data(
@@ -2204,7 +1875,7 @@ class ModeSolver(Tidy3dBaseModel):
         mw_data = self._generate_transmission_line_terminal_data(mode_solver_data)
         return mode_solver_data.updated_copy(transmission_line_terminal_data=mw_data)
 
-    @cached_property
+    @property
     def data(self) -> ModeSolverDataType:
         """:class:`.ModeSolverData` containing the field and effective index data.
 
@@ -2213,8 +1884,13 @@ class ModeSolver(Tidy3dBaseModel):
         ModeSolverDataType
             A mode solver data type object containing the effective index and mode fields.
         """
-        mode_solver_data = self.data_raw
-        return mode_solver_data.symmetry_expanded_copy
+        warn_mode_solver_deprecated()
+        return self._data
+
+    @cached_property
+    def _data(self) -> ModeSolverDataType:
+        """Symmetry-expanded data, without the deprecation warning, for internal callers."""
+        return self.data_raw.symmetry_expanded_copy
 
     @cached_property
     def sim_data(self) -> MODE_SIMULATION_DATA_TYPE:
@@ -2225,7 +1901,7 @@ class ModeSolver(Tidy3dBaseModel):
         SimulationData
             :class:`.SimulationData` object containing the effective index and mode fields.
         """
-        monitor_data = self.data
+        monitor_data = self._data
         new_monitors = (*self.simulation.monitors, monitor_data.monitor)
         new_simulation = self.simulation.copy(update={"monitors": new_monitors})
         if isinstance(new_simulation, Simulation):
@@ -2239,13 +1915,22 @@ class ModeSolver(Tidy3dBaseModel):
             "'AbstractSimulationData' type."
         )
 
+    @supports_local_subpixel
     def _get_epsilon(self, freq: float) -> ArrayComplex4D:
         """Compute the epsilon tensor in the plane. Order of components is xx, xy, xz, yx, etc."""
-        eps_keys = ["Ex", "Exy", "Exz", "Eyx", "Ey", "Eyz", "Ezx", "Ezy", "Ez"]
-        eps_tensor = [
-            self.simulation.epsilon_on_grid(self._solver_grid, key, freq) for key in eps_keys
-        ]
-        return np.stack(eps_tensor, axis=0)
+        # Ordinary isotropic media have exactly zero off-diagonal components.
+        # Converted 2D materials and lumped elements must keep the general path.
+        # The decorator resolves the flag for direct calls; subpixel interfaces can be nondiagonal.
+        diagonal_only = (
+            not tidy3d_extras["use_local_subpixel"]
+            and type(self.simulation.medium) is Medium
+            and all(type(structure.medium) is Medium for structure in self.simulation.structures)
+            and not self.simulation._contains_converted_volumetric_structures
+        )
+        return mode_numerics.epsilon_tensor(
+            lambda key: self.simulation.epsilon_on_grid(self._solver_grid, key, freq),
+            diagonal_only=diagonal_only,
+        )
 
     @staticmethod
     def _tensorial_material_profile_modal_plane_tranform(
@@ -2336,38 +2021,6 @@ class ModeSolver(Tidy3dBaseModel):
             eps_spec.append(eps_spec_freq)
         return n_complex, fields, eps_spec
 
-    @supports_local_subpixel
-    def _solve_all_freqs_relative(
-        self,
-        coords: tuple[ArrayFloat1D, ArrayFloat1D],
-        symmetry: tuple[Symmetry, Symmetry],
-        basis_fields: list[dict[str, ArrayComplex4D]],
-    ) -> tuple[list[float], list[dict[str, ArrayComplex4D]], list[EpsSpecType]]:
-        """Call the mode solver at all requested frequencies."""
-        if tidy3d_extras["use_local_subpixel"]:
-            subpixel_ms = tidy3d_extras["mod"].SubpixelModeSolver.from_mode_solver(self)
-            return subpixel_ms._solve_all_freqs_relative(
-                coords=coords,
-                symmetry=symmetry,
-                basis_fields=basis_fields,
-            )
-
-        fields = []
-        n_complex = []
-        eps_spec = []
-        for freq, basis_fields_freq in zip(self.freqs, basis_fields):
-            n_freq, fields_freq, eps_spec_freq = self._solve_single_freq_relative(
-                freq=freq,
-                coords=coords,
-                symmetry=symmetry,
-                basis_fields=basis_fields_freq,
-            )
-            fields.append(fields_freq)
-            n_complex.append(n_freq)
-            eps_spec.append(eps_spec_freq)
-
-        return n_complex, fields, eps_spec
-
     @staticmethod
     def _postprocess_solver_fields(
         solver_fields: ArrayComplex4D,
@@ -2416,70 +2069,6 @@ class ModeSolver(Tidy3dBaseModel):
             mode_spec=self.mode_spec,
             symmetry=symmetry,
             direction=self.direction,
-            precision=self._precision,
-            plane_center=self.plane_center_tangential(self.plane),
-        )
-
-        fields = self._postprocess_solver_fields(
-            solver_fields, self.normal_axis, self.plane, self.mode_spec, coords
-        )
-        return n_complex, fields, eps_spec
-
-    @classmethod
-    def _rotate_field_coords_inverse(
-        cls, field: FIELD, normal_axis: Axis, plane: MODE_PLANE_TYPE
-    ) -> FIELD:
-        """Move the propagation axis to the z axis in the array."""
-        f_x, f_y, f_z = np.moveaxis(field, source=1 + normal_axis, destination=3)
-        f_n, f_ts = plane.pop_axis((f_x, f_y, f_z), axis=normal_axis)
-        return np.stack(plane.unpop_axis(f_n, f_ts, axis=2), axis=0)
-
-    @classmethod
-    def _postprocess_solver_fields_inverse(
-        cls, fields: dict[str, ArrayComplex4D], normal_axis: Axis, plane: MODE_PLANE_TYPE
-    ) -> ArrayComplex4D:
-        """Convert ``fields`` to ``solver_fields``. Doesn't change gauge."""
-        E = [fields[key] for key in ("Ex", "Ey", "Ez")]
-        H = [fields[key] for key in ("Hx", "Hy", "Hz")]
-
-        (Ex, Ey, Ez) = cls._rotate_field_coords_inverse(E, normal_axis=normal_axis, plane=plane)
-        (Hx, Hy, Hz) = cls._rotate_field_coords_inverse(H, normal_axis=normal_axis, plane=plane)
-
-        # apply -1 to H fields if a reflection was involved in the rotation
-        if normal_axis == 1:
-            Hx *= -1
-            Hy *= -1
-            Hz *= -1
-
-        solver_fields = np.stack((Ex, Ey, Ez, Hx, Hy, Hz), axis=0)
-        return solver_fields
-
-    def _solve_single_freq_relative(
-        self,
-        freq: float,
-        coords: tuple[ArrayFloat1D, ArrayFloat1D],
-        symmetry: tuple[Symmetry, Symmetry],
-        basis_fields: dict[str, ArrayComplex4D],
-    ) -> tuple[float, dict[str, ArrayComplex4D], EpsSpecType]:
-        """Call the mode solver at a single frequency.
-        Modes are computed as linear combinations of ``basis_fields``.
-        """
-
-        if not LOCAL_SOLVER_IMPORTED:
-            raise ImportError(IMPORT_ERROR_MSG)
-
-        solver_basis_fields = self._postprocess_solver_fields_inverse(
-            fields=basis_fields, normal_axis=self.normal_axis, plane=self.plane
-        )
-
-        solver_fields, n_complex, eps_spec = compute_modes(
-            eps_cross=self._solver_eps(freq),
-            coords=coords,
-            freq=freq,
-            mode_spec=self.mode_spec,
-            symmetry=symmetry,
-            direction=self.direction,
-            solver_basis_fields=solver_basis_fields,
             precision=self._precision,
             plane_center=self.plane_center_tangential(self.plane),
         )
@@ -2698,27 +2287,15 @@ class ModeSolver(Tidy3dBaseModel):
 
         def find_closest_distances_to_grid_points(
             normal_pos: float, grid_coords: ArrayFloat1D
-        ) -> tuple[float, float]:
-            """Find the closest points to the normal position in the grid coordinates."""
+        ) -> list[float]:
+            """Signed offsets from the plane to its adjacent grid pair.
 
-            if grid_coords.size == 1:
-                return [float(grid_coords.data[0] - normal_pos)]
-
-            distances = grid_coords.data - normal_pos
-            # First, find the signed distance to the closest grid point
-            closest_distance_ind = np.argmin(np.abs(distances))
-            closest_distance = distances[closest_distance_ind]
-
-            # Then, if the closest distance is positive, take the previous point, otherwise take the next point
-            if closest_distance > 0:
-                first_dist = distances[closest_distance_ind - 1]
-                second_dist = distances[closest_distance_ind]
-            else:
-                first_dist = distances[closest_distance_ind]
-                second_dist = distances[closest_distance_ind + 1]
-
-            # Return the two closest points
-            return [first_dist, second_dist]
+            The pure pair selection -- closest point, side choice, and the in-range clamp
+            for near-boundary planes -- is shared in ``flexcompute.em.numerical.raw.grid``; an
+            unbracketed clamped pair is detected and declined in
+            ``_grid_correction_factors``.
+            """
+            return list(grid_numerics.closest_adjacent_grid_offsets(grid_coords.data, normal_pos))
 
         primal_closest_distances = find_closest_distances_to_grid_points(normal_pos, normal_primal)
         dual_closest_distances = find_closest_distances_to_grid_points(normal_pos, normal_dual)
@@ -2756,15 +2333,61 @@ class ModeSolver(Tidy3dBaseModel):
         return self.simulation.scene.intersecting_media(self.plane, total_structures)
 
     @cached_property
+    def _subpixel_classification_media(self) -> list:
+        """Media in the region subpixel averaging can draw into the mode plane.
+
+        The plane's own cell plus one layer either side along the normal - exactly the
+        region ``_get_output_grid(keep_additional_layers=True)`` preserves "to ensure
+        there is enough data for subpixel". Material classification keys off this rather
+        than the bare plane intersection, because a conductor or fully anisotropic medium
+        one cell off-plane still enters the plane's subpixel-averaged tensor and so must
+        still drive precision and solver selection.
+
+        This is the same region ``reduced_simulation_copy`` spans, reached from the grid
+        directly: extracting a sub-simulation to answer the same question costs a full
+        ``Simulation.subsection`` per plane, and for an ``EMESimulation`` an EME-to-FDTD
+        conversion on top of it.
+        """
+        extended_grid = self._get_output_grid(
+            simulation=self.simulation,
+            plane=self.plane,
+            keep_additional_layers=True,
+            truncate_symmetry=False,
+        )
+        grids_1d = extended_grid.boundaries
+        region = Box.from_bounds(
+            rmin=(grids_1d.x[0], grids_1d.y[0], grids_1d.z[0]),
+            rmax=(grids_1d.x[-1], grids_1d.y[-1], grids_1d.z[-1]),
+        )
+        total_structures = [self.simulation.scene.background_structure]
+        total_structures += list(self.simulation.volumetric_structures)
+        # Not ``Scene.intersecting_media``: that helper tests only a volume's bounding
+        # surfaces, so a body wholly inside this neighbourhood without touching a face
+        # would be missed. Use the same predicate ``reduced_simulation_copy`` culled with -
+        # ``subsection(remove_outside_structures=True)`` prunes through
+        # ``filter_intersecting_geometries`` - so the media set matches what that copy
+        # would have contained, rather than a conservative approximation of it.
+        pruned = filter_intersecting_geometries(
+            [structure.geometry for structure in total_structures], region
+        )
+        return {
+            structure.medium
+            for structure, geometry in zip(total_structures, pruned)
+            if geometry is not None
+        }
+
+    @cached_property
     def _has_fully_anisotropic_media(self) -> bool:
-        """Check if there are any fully anisotropic media in the plane of the mode."""
-        if np.any(
-            [isinstance(mat, FullyAnisotropicMedium) for mat in self.simulation.scene.mediums]
-        ):
-            for int_mat in self._intersecting_media:
-                if isinstance(int_mat, FullyAnisotropicMedium):
-                    return True
-        return False
+        """Check for fully anisotropic optical media in the mode plane.
+
+        Deliberately the bare plane intersection, matching the pre-existing behaviour and
+        ``_has_complex_eps`` beside it. Only ``_contain_good_conductor`` keyed off the wider
+        subpixel neighbourhood before this change, so only it keeps that region.
+        """
+        return any(
+            isinstance(Structure._get_optical_medium(medium), FullyAnisotropicMedium)
+            for medium in self._intersecting_media
+        )
 
     @cached_property
     def _has_complex_eps(self) -> bool:
@@ -2801,14 +2424,16 @@ class ModeSolver(Tidy3dBaseModel):
         """Whether modal plane might contain structures made of good conductors with large permittivity
         or permeability values.
         """
-        sim = self.reduced_simulation_copy.simulation
-        apply_sibc = isinstance(sim._subpixel.lossy_metal, SurfaceImpedance)
-        for medium in sim.scene.mediums:
-            if medium.is_pec:
+        apply_sibc = isinstance(self.simulation._subpixel.lossy_metal, SurfaceImpedance)
+        for medium in self._subpixel_classification_media:
+            optical_medium = Structure._get_optical_medium(medium)
+            if optical_medium is None:
+                continue
+            if optical_medium.is_pec:
                 return True
-            if medium.is_pmc:
+            if optical_medium.is_pmc:
                 return True
-            if apply_sibc and isinstance(medium, LossyMetalMedium):
+            if apply_sibc and isinstance(optical_medium, LossyMetalMedium):
                 return True
         return False
 
@@ -3103,7 +2728,7 @@ class ModeSolver(Tidy3dBaseModel):
 
         sim_data = self.sim_data
         return sim_data.plot_field(
-            field_monitor_name=self.data.monitor.name,
+            field_monitor_name=self._data.monitor.name,
             field_name=field_name,
             val=val,
             scale=scale,
@@ -3401,7 +3026,7 @@ class ModeSolver(Tidy3dBaseModel):
         to the mode plane.
         """
         # Get the mode plane normal axis, center, and limits.
-        solver_symmetry = cls._solver_symmetry(simulation=simulation, plane=plane)
+        mode_symmetry = solver_symmetry(simulation=simulation, plane=plane)
         coord_0, coord_1 = cls._plane_grid(simulation=simulation, plane=plane)
 
         # Number of PML layers in ModeSpec.
@@ -3415,7 +3040,7 @@ class ModeSolver(Tidy3dBaseModel):
         if num_pml_0 > 0:
             pml_thick_0_plus = coord_0[-1] - coord_0[-num_pml_0 - 1]
             pml_thick_0_minus = coord_0[num_pml_0] - coord_0[0]
-            if solver_symmetry[0] != 0:
+            if mode_symmetry[0] != 0:
                 pml_thick_0_minus = pml_thick_0_plus
 
         pml_thick_1_plus = 0
@@ -3423,7 +3048,7 @@ class ModeSolver(Tidy3dBaseModel):
         if num_pml_1 > 0:
             pml_thick_1_plus = coord_1[-1] - coord_1[-num_pml_1 - 1]
             pml_thick_1_minus = coord_1[num_pml_1] - coord_1[0]
-            if solver_symmetry[1] != 0:
+            if mode_symmetry[1] != 0:
                 pml_thick_1_minus = pml_thick_1_plus
 
         return ((pml_thick_0_plus, pml_thick_0_minus), (pml_thick_1_plus, pml_thick_1_minus))
@@ -3553,58 +3178,27 @@ class ModeSolver(Tidy3dBaseModel):
 
         return a_center, h_lim, v_lim, t_axes
 
-    def _validate_modes_size(self) -> None:
-        """Make sure that the total size of the modes fields is not too large."""
-        if config.simulation.skip_size_checks:
-            return
-
-        monitor = self.to_mode_solver_monitor(name=MODE_MONITOR_NAME)
-        num_cells = self.simulation._monitor_num_cells(monitor)
-        # size in GB
-        total_size = monitor._storage_size_solver(num_cells=num_cells, tmesh=[]) / 1e9
-        if total_size > MAX_MODES_DATA_SIZE_GB:
-            raise SetupError(
-                f"Mode solver has {total_size:.2f}GB of estimated storage, "
-                f"a maximum of {MAX_MODES_DATA_SIZE_GB:.2f}GB is allowed. Consider making the "
-                "mode plane smaller, or decreasing the resolution or number of requested "
-                "frequencies or modes."
-            )
-
-    def _validate_auto_impedance_spec(self) -> None:
-        """Raise error if the microwave mode specification with ``AutoImpedanceSpec`` will
-        fail to instantiate."""
-        if not self._has_microwave_mode_spec:
-            return
-        self.mode_spec._validate_auto_impedance_setup(
-            center=self.plane.center,
-            size=self.plane.size,
-            colocate=self.colocate,
-            volumetric_structures=self.simulation.volumetric_structures,
-            grid=self.simulation.grid,
-            symmetry=self.simulation.symmetry,
-            simulation_geometry=self.simulation.simulation_geometry,
-            label=" for mode solver",
-            interior_disjoint_geometries=ModePlaneAnalyzer.apply_interior_disjoint_geometries(
-                self.simulation.structure_priority_mode
-            ),
-        )
-
     def validate_pre_upload(self) -> None:
         """Validate the fully initialized mode solver is ok for upload to our servers."""
-        self._validate_modes_size()
-        self._validate_auto_impedance_spec()
+        from tidy3d.em.translate.mode_solver.validation import validate_pre_upload
+
+        validate_pre_upload(self)
 
     @cached_property
     def reduced_simulation_copy(self) -> Self:
         """Strip objects not used by the mode solver from simulation object.
         This might significantly reduce upload time in the presence of custom mediums.
         """
+        return self._reduced_simulation_copy()
+
+    def _reduced_simulation_copy(self, additional_bounds: tuple[Bound, ...] = ()) -> Self:
+        """Strip objects outside the mode domain and additional requested output bounds."""
 
         # for now, we handle EME simulation by converting to FDTD simulation
         # because we can't take planar subsection of an EME simulation.
         # eventually, we will convert to ModeSimulation
         if isinstance(self.simulation, EMESimulation):
-            return self.as_fdtd_mode_solver.reduced_simulation_copy
+            return self.as_fdtd_mode_solver._reduced_simulation_copy(additional_bounds)
 
         # we preserve extra cells along the normal direction to ensure there is enough data for
         # subpixel
@@ -3619,6 +3213,8 @@ class ModeSolver(Tidy3dBaseModel):
             rmin=(grids_1d.x[0], grids_1d.y[0], grids_1d.z[0]),
             rmax=(grids_1d.x[-1], grids_1d.y[-1], grids_1d.z[-1]),
         )
+        for bounds in additional_bounds:
+            new_sim_box = Box.from_bounds(*Box.bounds_union(new_sim_box.bounds, bounds))
 
         # remove PML, Absorers, etc, to avoid unnecessary cells
         bspec = self.simulation.boundary_spec
@@ -3705,7 +3301,7 @@ class ModeSolver(Tidy3dBaseModel):
             of a remote mode solver run.
         """
         self._cached_properties["data_raw"] = data
-        self._cached_properties.pop("data", None)
+        self._cached_properties.pop("_data", None)
         self._cached_properties.pop("sim_data", None)
 
     def plot_3d(self, width: int = 800, height: int = 800) -> None:

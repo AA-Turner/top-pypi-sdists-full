@@ -337,6 +337,21 @@ class Evaluator(Model):
         return self
 
 
+MAX_REPETITIONS = 20
+RepetitionCount = Annotated[StrictInt, Field(ge=1, le=MAX_REPETITIONS)]
+
+
+class RepetitionSettings(Model):
+    """A count for every row, with per-row overrides keyed by dataset row id."""
+
+    default: RepetitionCount | None = None
+    rows: dict[str, RepetitionCount] = Field(default_factory=dict)
+
+
+Repetitions = Union[RepetitionCount, RepetitionSettings]
+"""How often each row runs: one count for every row, or a default with per-row overrides."""
+
+
 class EvalSuite(Model):
     @field_validator("concurrency", mode="before")
     @classmethod
@@ -351,6 +366,8 @@ class EvalSuite(Model):
     trace_wait_ms: StrictFloat = Field(default=60000, ge=0)
     eval_wait_ms: StrictFloat = Field(default=600000, ge=0)
     eval_poll_interval_ms: StrictFloat = Field(default=2000, gt=0)
+    repetitions: Repetitions | None = None
+    """Run rows more than once (1 to 20). Retries (`attempt`) stay inside one repetition."""
     run: Callable[[JsonValue], Any] | None = Field(default=None, exclude=True)
     agent: Any = Field(default=None, exclude=True)
 
@@ -397,11 +414,79 @@ class VerdictAssessment(Model):
 
 
 class RowResult(ReplayRow):
+    """One run of a dataset row. `id` is the run's own key, unique in the suite run."""
+
+    dataset_row_id: str | None = None
+    """The dataset row this run belongs to; equals `id` for a row's first run."""
+    repetition: StrictInt = Field(default=0, ge=0)
+    """Zero-based index among the row's planned runs."""
     attempt: StrictInt = Field(default=0, ge=0)
     status: Literal["pending", "done", "missing"]
     trace_id: str | None = None
     error: str | None = None
     verdicts: list[VerdictAssessment] = Field(default_factory=list)
+
+
+class RepetitionSummary(Model):
+    """How one evaluator did across the repetitions of each row.
+
+    Only a verdict of fail is a fail. A run the evaluator errored on is counted in
+    `grader_errors`; it, an ungraded run and a run with no trace to grade are left
+    out of the three shares.
+    """
+
+    evaluator: str
+    rows: StrictInt = Field(ge=0)
+    """Rows with at least one passed or failed run."""
+    runs: StrictInt = Field(ge=0)
+    average: float | None = Field(...)
+    """Share of runs that passed."""
+    pass_at_k: float | None = Field(...)
+    """Share of rows where at least one run passed."""
+    pass_pow_k: float | None = Field(...)
+    """Share of rows where every run passed."""
+    grader_errors: StrictInt = Field(ge=0)
+
+
+def summarize_repetitions(rows: list[RowResult]) -> list[RepetitionSummary]:
+    by_evaluator: dict[str, dict[str, list[bool]]] = {}
+    grader_errors: dict[str, int] = {}
+    for row in rows:
+        for verdict in row.verdicts:
+            if verdict.state in ("measurement", "ungraded"):
+                continue
+            by_row = by_evaluator.setdefault(verdict.evaluator, {})
+            if verdict.state == "errored":
+                grader_errors[verdict.evaluator] = grader_errors.get(verdict.evaluator, 0) + 1
+                continue
+            by_row.setdefault(row.dataset_row_id or row.id, []).append(
+                verdict.state == "passed"
+            )
+
+    def share(count: int, total: int) -> float | None:
+        return None if total == 0 else count / total
+
+    summaries = []
+    for evaluator, by_row in by_evaluator.items():
+        grouped = list(by_row.values())
+        runs = [passed for row in grouped for passed in row]
+        summaries.append(
+            RepetitionSummary(
+                evaluator=evaluator,
+                rows=len(grouped),
+                runs=len(runs),
+                average=share(sum(runs), len(runs)),
+                pass_at_k=share(sum(any(row) for row in grouped), len(grouped)),
+                pass_pow_k=share(sum(all(row) for row in grouped), len(grouped)),
+                grader_errors=grader_errors.get(evaluator, 0),
+            )
+        )
+    return summaries
+
+
+def count_agent_errors(rows: list[RowResult]) -> int:
+    """Runs that ended with an error and no trace to grade."""
+    return sum(row.status == "missing" and row.error is not None for row in rows)
 
 
 class SuiteResult(Model):
@@ -413,6 +498,10 @@ class SuiteResult(Model):
     traces_expired: bool
     evaluators: list[dict[str, Any]]
     rows: list[RowResult]
+    repetitions: list[RepetitionSummary] | None = None
+    """Present when a row ran more than once: average, pass@k and pass^k per evaluator."""
+    agent_errors: StrictInt | None = None
+    """Present with `repetitions`: runs that ended with an error and no trace to grade."""
 
     @property
     def passed(self) -> bool:

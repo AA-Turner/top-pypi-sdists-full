@@ -36,7 +36,8 @@ class TestScanNowStatusActor(unittest.TestCase):
         if include_optional:
             return ScanNowStatusActor(
                 type = '',
-                name = ''
+                name = '',
+                id = ''
             )
         else:
             return ScanNowStatusActor(

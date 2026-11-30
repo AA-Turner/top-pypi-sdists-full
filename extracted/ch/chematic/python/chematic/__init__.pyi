@@ -103,6 +103,29 @@ def write_cml_named_checked(mol: Mol, atom_ids: Iterable[str], coordinates: Opti
     Source-only types, partial charges and metadata are outside this graph API.
     """
 
+CheckedConformerOutcome = Literal[
+    "converged", "not_converged", "line_search_failed", "embedded_retained", "mmff_unavailable"
+]
+
+
+class CheckedConformerRow(TypedDict):
+    status: int
+    outcome: CheckedConformerOutcome
+    minimized: bool
+    energy: float | None
+    coordinates: list[list[float]]
+    force_field_error: str | None
+
+
+class CheckedEnsembleReport(TypedDict):
+    conformers: list[CheckedConformerRow]
+    embedded: int
+    force_field_error: str | None
+    stereo_violated: int | None
+    stereo_unevaluable: int | None
+    invalid_coordinates: int | None
+
+
 class SmartsParityOk(TypedDict):
     status: Literal["ok"]
     reason: None
@@ -208,6 +231,62 @@ class MolecularForceField:
     def set_position_(
         self, atom_index: int, position: list[float]
     ) -> MolecularForceField: ...
+
+    def add_fixed_point(self, atom_index: int) -> None:
+        """Keep an atom in place during minimization (RDKit ``AddFixedPoint``)."""
+        ...
+
+    def add_distance_constraint(
+        self,
+        idx1: int,
+        idx2: int,
+        relative: bool,
+        min_len: float,
+        max_len: float,
+        force_constant: float,
+    ) -> None:
+        """Flat-bottom distance restraint, RDKit ``MMFFAddDistanceConstraint`` order."""
+        ...
+
+    def add_angle_constraint(
+        self,
+        idx1: int,
+        idx2: int,
+        idx3: int,
+        relative: bool,
+        min_angle_deg: float,
+        max_angle_deg: float,
+        force_constant: float,
+    ) -> None:
+        """Flat-bottom angle restraint (vertex ``idx2``), bounds within 0..180 degrees."""
+        ...
+
+    def add_torsion_constraint(
+        self,
+        idx1: int,
+        idx2: int,
+        idx3: int,
+        idx4: int,
+        relative: bool,
+        min_dihedral_deg: float,
+        max_dihedral_deg: float,
+        force_constant: float,
+    ) -> None:
+        """Flat-bottom dihedral restraint; bounds wrap through 180 degrees."""
+        ...
+
+    def add_position_constraint(
+        self, idx: int, max_displ: float, force_constant: float
+    ) -> None:
+        """Restrain an atom to within ``max_displ`` Å of its current position."""
+        ...
+
+    @property
+    def fixed_points(self) -> list[int]: ...
+
+    def restraint_counts(self) -> dict[str, int]: ...
+
+    def clear_restraints(self) -> None: ...
 
     def energy(self) -> float: ...
 
@@ -390,13 +469,67 @@ class Mol:
         use_macrocycle_14_config: bool = True,
         enforce_chirality: bool = True,
         ignore_smoothing_failures: bool = False,
+        prune_rms_thresh: float = -1.0,
+        use_symmetry_for_pruning: bool = True,
     ) -> list[list[list[float]]]:
         """RDKit 2026.09.1's ``AllChem.EmbedMultipleConfs`` with ETKDGv3
         defaults on this explicit-hydrogen molecule. Failed attempts are
         omitted; reusable setup is shared across conformers. Seed zero uses
         attempts 0, 2, 3, ... to fix RDKit #9738 while preserving the first
         single-conformer result. Positive seeds retain their existing schedule.
-        Different seeds do not guarantee different shapes."""
+        Different seeds do not guarantee different shapes. A positive
+        ``prune_rms_thresh`` drops conformers within that heavy-atom RMS of an
+        earlier kept one, as RDKit's ``pruneRmsThresh``."""
+        ...
+
+    def rdkit_prune_conformers_by_rms(
+        self,
+        conformers: list[list[list[float]]],
+        threshold: float,
+        *,
+        use_symmetry: bool = True,
+    ) -> list[int]:
+        """Indices kept by RDKit's ``pruneRmsThresh`` rule, in input order."""
+        ...
+
+    def rdkit_embed_with_coord_map(
+        self,
+        coord_map: dict[int, tuple[float, float, float]],
+        *,
+        random_seed: int = 42,
+        max_iterations: int = 0,
+        enforce_chirality: bool = True,
+        ignore_smoothing_failures: bool = False,
+    ) -> list[list[float]]:
+        """RDKit's ``EmbedMolecule(mh, coordMap=...)``: ETKDGv3 coordinates in
+        which mapped atoms keep their pairwise distances. Not superimposed on
+        the map. Several fragments raise ``ValueError``."""
+        ...
+
+    def rdkit_embed_multiple_confs_with_coord_map(
+        self,
+        num_confs: int,
+        coord_map: dict[int, tuple[float, float, float]],
+        *,
+        random_seed: int = 42,
+        max_iterations: int = 0,
+        enforce_chirality: bool = True,
+        ignore_smoothing_failures: bool = False,
+    ) -> list[list[list[float]]]:
+        """RDKit's ``EmbedMultipleConfs(mh, num_confs, coordMap=...)``."""
+        ...
+
+    def rdkit_constrained_embed(
+        self,
+        coord_map: dict[int, tuple[float, float, float]],
+        *,
+        use_tethers: bool = True,
+        random_seed: int = 2342,
+        max_iterations: int = 0,
+    ) -> tuple[list[list[float]], float]:
+        """RDKit's ``AllChem.ConstrainedEmbed``: embed with ``coord_map``,
+        superimpose on the targets, UFF clean-up, superimpose again. Returns
+        ``(coords, rms)``."""
         ...
 
     def rdkit_embed_multiple_confs_mmff(
@@ -468,8 +601,47 @@ class Mol:
         stereo-checked embedded coordinates unoptimized, with status ``-1``
         and ``nan`` energy, and emits a ``RuntimeWarning`` naming the
         force-field error. ``mmff_unavailable="error"`` raises ``ValueError``
-        as before 1.2.8.
+        as before 1.2.8. Status ``-1`` alone does not say why: a minimizer
+        line-search failure also returns ``-1`` (with a finite energy). Use
+        :meth:`etkdg_embed_multiple_confs_mmff_corrected_report` to get a
+        named outcome per conformer.
         """
+        ...
+
+    def etkdg_embed_multiple_confs_mmff_corrected_report(
+        self,
+        num_confs: int,
+        *,
+        random_seed: int = 42,
+        max_iterations: int = 0,
+        max_mmff_iters: int = 200,
+        repair_mmff_iters: int = 0,
+    ) -> CheckedEnsembleReport:
+        """Same ensemble as :meth:`etkdg_embed_multiple_confs_mmff_corrected`,
+        with a named ``outcome`` per conformer and no warning or exception
+        when MMFF94 cannot be set up.
+
+        ``outcome`` is ``"converged"`` (status 0, an MMFF94 minimum),
+        ``"not_converged"`` (status 1, minimized but not confirmed),
+        ``"line_search_failed"`` (status -1 with an energy),
+        ``"embedded_retained"`` (status 1, minimization broke declared stereo
+        so the embedded coordinates are kept; energy evaluated there) or
+        ``"mmff_unavailable"`` (status -1, MMFF94 setup failed; ``energy`` is
+        ``None``). ``minimized`` is true only for the first three.
+        """
+        ...
+
+    def etkdg_embed_multiple_confs_mixed_checked_report(
+        self,
+        num_confs: int,
+        *,
+        random_seed: int = 42,
+        max_iterations: int = 0,
+        max_mmff_iters: int = 200,
+        repair_mmff_iters: int = 0,
+    ) -> CheckedEnsembleReport:
+        """Mixed checked ensemble with a named ``outcome`` per conformer; see
+        :meth:`etkdg_embed_multiple_confs_mmff_corrected_report`."""
         ...
 
     def etkdg_embed_multiple_confs_mmff_compatible_checked(
@@ -3063,6 +3235,13 @@ class Mol:
         ...
 
     @property
+    def bottcher_complexity(self) -> float:
+        """Böttcher molecular complexity C_m (J. Chem. Inf. Model. 2016, 56, 462)."""
+        ...
+    def bottcher_complexity_terms(self) -> list[dict[str, Any]]:
+        """Per-heavy-atom Böttcher terms (atom, d, e, s, v, b, complexity, symmetric)."""
+        ...
+    @property
     def bertz_ct(self) -> float:
         """Bertz complexity index — information-theoretic graph complexity."""
         ...
@@ -5086,6 +5265,43 @@ class SubstructLibrary:
     def count_matches(self, query: str | Mol, use_chirality: bool = False) -> int: ...
     def has_match(self, query: str | Mol, use_chirality: bool = False) -> bool: ...
 
+class SmartsSet:
+    """SMARTS patterns compiled once and matched against many molecules
+    (reaction-template applicability, structural alerts).
+
+    ``get_matches(mol)`` equals
+    ``[i for i, p in enumerate(patterns) if mol.has_substructure(p)]``,
+    computed with exact feature screens and shared per-molecule work."""
+
+    def __init__(
+        self, patterns: Iterable[str], use_chirality: bool = False, use_isotopes: bool = True
+    ) -> None: ...
+    def __len__(self) -> int: ...
+    def get_matches(self, mol: Mol) -> list[int]: ...
+    def has_match(self, mol: Mol) -> bool: ...
+    def screen(self, mol: Mol) -> list[int]: ...
+    def get_matches_many(
+        self, mols: Iterable[Mol], n_threads: Optional[int] = None
+    ) -> list[list[int]]: ...
+    def get_matches_smiles(
+        self, smiles: Iterable[str], n_threads: Optional[int] = None
+    ) -> list[Optional[list[int]]]: ...
+
+class SaltRemover:
+    """``rdkit.Chem.SaltRemover.SaltRemover``: removes whole fragments that
+    match salt SMARTS, applied in definition order (RDKit ``Salts.txt``
+    format; ``None`` = RDKit's default list). ``strip_mol_with_deleted`` also
+    reports how many fragments each pattern removed."""
+
+    def __init__(self, defn_data: Optional[str] = None, use_chirality: bool = False) -> None: ...
+    @property
+    def salts(self) -> list[tuple[str, str]]: ...
+    def strip_mol(self, mol: Mol, dont_remove_everything: bool = False) -> Mol: ...
+    def strip_mol_with_deleted(
+        self, mol: Mol, dont_remove_everything: bool = False
+    ) -> tuple[Mol, list[dict[str, Any]]]: ...
+    def __len__(self) -> int: ...
+
 class TautomerQuery:
     """``rdTautomerQuery.TautomerQuery``: matches when any tautomer of the
     query matches (molecule-query semantics, query-atom order). Tautomers
@@ -5093,8 +5309,10 @@ class TautomerQuery:
 
     def __init__(self, query: Mol) -> None: ...
     def tautomers(self) -> list[Mol]: ...
-    def substruct_matches(self, target: Mol, max_matches: int = 1000) -> list[list[int]]: ...
-    def is_substruct_of(self, target: Mol) -> bool: ...
+    def substruct_matches(
+        self, target: Mol, max_matches: int = 1000, use_chirality: bool = False
+    ) -> list[list[int]]: ...
+    def is_substruct_of(self, target: Mol, use_chirality: bool = False) -> bool: ...
 
 def find_mcs(
     mols: list[Mol],
@@ -6063,11 +6281,11 @@ def rdkit_detect_chemistry_problems(smiles: str) -> list[tuple[str, list[int]]]:
     ...
 
 def rdkit_reaction_to_smarts(reaction_smarts: str) -> str:
-    """``ReactionToSmarts(ReactionFromSmarts(s))`` (RDKit 2026.03.1)."""
+    """``ReactionToSmarts(ReactionFromSmarts(s))`` (RDKit 2026.09.2)."""
     ...
 
 def rdkit_smarts_to_smarts(smarts: str) -> str:
-    """``Chem.MolToSmarts(Chem.MolFromSmarts(s))`` (RDKit 2026.03.1)."""
+    """``Chem.MolToSmarts(Chem.MolFromSmarts(s))`` (RDKit 2026.09.2)."""
     ...
 
 def explain_rdkit_atom_code(code: int) -> tuple[str, int, int]:
@@ -6393,6 +6611,72 @@ def project_pdbqt_isotopes(mol: Mol, coords: Sequence[Sequence[float]], charges:
     """
     ...
 
+
+class AnnotatedMol:
+    """Molecule with properties, conformers, S-groups and source indices that
+    survive every edit, including identity renumbering. Edits return a new
+    object and an outcome dict with ``atom_map``, ``bond_map`` (old index ->
+    new index or ``None``) and ``dropped_sgroups``; the receiver is unchanged.
+    """
+    def __init__(self, mol: Mol, input: int = 0) -> None: ...
+    @property
+    def mol(self) -> Mol: ...
+    @property
+    def atom_count(self) -> int: ...
+    @property
+    def bond_count(self) -> int: ...
+    @property
+    def properties(self) -> list[tuple[str, str]]: ...
+    def get_property(self, key: str) -> str | None: ...
+    def set_property(self, key: str, value: str) -> None: ...
+    def atom_properties(self, idx: int) -> list[tuple[str, str]]: ...
+    def set_atom_property(self, idx: int, key: str, value: str) -> None: ...
+    def bond_properties(self, idx: int) -> list[tuple[str, str]]: ...
+    def set_bond_property(self, idx: int, key: str, value: str) -> None: ...
+    def add_conformer(
+        self, points: Sequence[tuple[float, float, float]], is_3d: bool = True
+    ) -> int: ...
+    @property
+    def conformers(self) -> list[tuple[bool, list[tuple[float, float, float]]]]: ...
+    def add_sgroup(
+        self,
+        kind: str,
+        atoms: Sequence[int],
+        bonds: Sequence[int] = ...,
+        parent: int | None = None,
+        fields: Sequence[tuple[str, str]] = ...,
+    ) -> int: ...
+    @property
+    def sgroups(
+        self,
+    ) -> list[tuple[str, list[int], list[int], int | None, list[tuple[str, str]]]]: ...
+    def atom_source(self, idx: int) -> tuple[int, int] | None: ...
+    def bond_source(self, idx: int) -> tuple[int, int] | None: ...
+    def renumber_atoms(self, order: Sequence[int]) -> tuple[AnnotatedMol, dict[str, Any]]: ...
+    def remove_atoms(
+        self, atoms_to_remove: Sequence[int]
+    ) -> tuple[AnnotatedMol, dict[str, Any]]: ...
+    def remove_bonds(self, bonds: Sequence[int]) -> tuple[AnnotatedMol, dict[str, Any]]: ...
+    def extract_atoms(
+        self, atoms_to_keep: Sequence[int]
+    ) -> tuple[AnnotatedMol, dict[str, Any]]: ...
+    def insert_molecule(self, other: AnnotatedMol) -> tuple[AnnotatedMol, dict[str, Any]]: ...
+    def replace_atom_element(self, idx: int, symbol: str) -> AnnotatedMol: ...
+    @staticmethod
+    def from_molblock(text: str, input: int = 0) -> AnnotatedMol: ...
+    def to_molblock(self, v3000: bool = False) -> tuple[str, list[str]]: ...
+    @staticmethod
+    def from_sdf(text: str) -> list[AnnotatedMol]: ...
+    @staticmethod
+    def to_sdf(
+        docs: Sequence[AnnotatedMol], v3000: bool = False
+    ) -> tuple[str, list[tuple[int, str]]]: ...
+    @staticmethod
+    def from_cdxml(text: str) -> list[AnnotatedMol]: ...
+    def to_cdxml(self) -> tuple[str, list[str]]: ...
+    def sgroup_index_fields(
+        self, sgroup: int
+    ) -> list[tuple[str, list[int | None], list[int | None], str]]: ...
 
 class RWMol:
     """Independent editable graph; Clear also resets title and properties."""

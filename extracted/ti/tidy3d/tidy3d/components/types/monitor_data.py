@@ -12,6 +12,8 @@ from tidy3d.components.data.monitor_data import (
     FieldProjectionAngleData,
     FieldProjectionCartesianData,
     FieldProjectionKSpaceData,
+    FieldStructureData,
+    FieldStructureTimeData,
     FieldTimeData,
     FluxData,
     FluxTimeData,
@@ -23,6 +25,7 @@ from tidy3d.components.data.monitor_data import (
     PointCloudFieldData,
     PointCloudPermittivityData,
     SurfaceFieldData,
+    SurfaceFieldStructureData,
     SurfaceFieldTimeData,
 )
 from tidy3d.components.microwave.data.monitor_data import MicrowaveModeData, MicrowaveModeSolverData
@@ -32,6 +35,8 @@ ModeDataType = ModeData | MicrowaveModeData
 ModeSolverDataType = ModeSolverData | MicrowaveModeSolverData
 MonitorDataTypes = (
     FieldData,
+    FieldStructureData,
+    FieldStructureTimeData,
     FieldTimeData,
     PermittivityData,
     MediumData,
@@ -53,10 +58,13 @@ MonitorDataTypes = (
     PointCloudFieldData,
     PointCloudPermittivityData,
     SurfaceFieldData,
+    SurfaceFieldStructureData,
     SurfaceFieldTimeData,
 )
 MonitorDataType = (
     FieldData
+    | FieldStructureData
+    | FieldStructureTimeData
     | FieldTimeData
     | PermittivityData
     | MediumData
@@ -78,5 +86,6 @@ MonitorDataType = (
     | PointCloudFieldData
     | PointCloudPermittivityData
     | SurfaceFieldData
+    | SurfaceFieldStructureData
     | SurfaceFieldTimeData
 )

@@ -89,13 +89,14 @@ def sync_detailed(
     that user's webhook secret. Every delivery GitHub can send for a
     repository webhook (a new pull request, a closed issue, a status or
     check-run update, even the `ping` event GitHub sends when the
-    webhook is first created) means the same thing here — something
-    changed, refresh — so nothing about the payload itself is parsed.
+    webhook is first created) refreshes the repository it names, except
+    one whose signed body shows nothing on the board can have changed
+    (a push to a branch nothing shown uses, say; see docs/webhooks.md).
 
     Args:
         webhook_token (str):
         body (ReceiveGitHubWebhookBody): GitHub's own event payload — its shape isn't ours to
-            describe, and nothing here reads it.
+            describe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -132,13 +133,14 @@ def sync(
     that user's webhook secret. Every delivery GitHub can send for a
     repository webhook (a new pull request, a closed issue, a status or
     check-run update, even the `ping` event GitHub sends when the
-    webhook is first created) means the same thing here — something
-    changed, refresh — so nothing about the payload itself is parsed.
+    webhook is first created) refreshes the repository it names, except
+    one whose signed body shows nothing on the board can have changed
+    (a push to a branch nothing shown uses, say; see docs/webhooks.md).
 
     Args:
         webhook_token (str):
         body (ReceiveGitHubWebhookBody): GitHub's own event payload — its shape isn't ours to
-            describe, and nothing here reads it.
+            describe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,13 +172,14 @@ async def asyncio_detailed(
     that user's webhook secret. Every delivery GitHub can send for a
     repository webhook (a new pull request, a closed issue, a status or
     check-run update, even the `ping` event GitHub sends when the
-    webhook is first created) means the same thing here — something
-    changed, refresh — so nothing about the payload itself is parsed.
+    webhook is first created) refreshes the repository it names, except
+    one whose signed body shows nothing on the board can have changed
+    (a push to a branch nothing shown uses, say; see docs/webhooks.md).
 
     Args:
         webhook_token (str):
         body (ReceiveGitHubWebhookBody): GitHub's own event payload — its shape isn't ours to
-            describe, and nothing here reads it.
+            describe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -213,13 +216,14 @@ async def asyncio(
     that user's webhook secret. Every delivery GitHub can send for a
     repository webhook (a new pull request, a closed issue, a status or
     check-run update, even the `ping` event GitHub sends when the
-    webhook is first created) means the same thing here — something
-    changed, refresh — so nothing about the payload itself is parsed.
+    webhook is first created) refreshes the repository it names, except
+    one whose signed body shows nothing on the board can have changed
+    (a push to a branch nothing shown uses, say; see docs/webhooks.md).
 
     Args:
         webhook_token (str):
         body (ReceiveGitHubWebhookBody): GitHub's own event payload — its shape isn't ours to
-            describe, and nothing here reads it.
+            describe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

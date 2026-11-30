@@ -1,12 +1,13 @@
 Metadata-Version: 2.4
 Name: drf-api-logger
-Version: 1.4.0
-Summary: The production standard for DRF API observability: request/response logging, profiling, masking, and admin analytics.
+Version: 1.4.1
+Summary: Request and response observability for Django REST Framework: logging, profiling, masking, and admin analytics.
 Home-page: https://github.com/vishalanandl177/DRF-API-Logger
 Author: Vishal Anand
 Author-email: vishalanandl177@gmail.com
 License: Apache-2.0
-Project-URL: Documentation, https://github.com/vishalanandl177/DRF-API-Logger#readme
+Project-URL: Documentation, https://drf-api-logger.readthedocs.io/en/latest/
+Project-URL: Maintainer Tutorial, https://coderssecret.com/blog/drf-api-logger-django-rest-framework
 Project-URL: Operations Guide, https://github.com/vishalanandl177/DRF-API-Logger/blob/main/docs/operations.rst
 Project-URL: AI Guidance, https://github.com/vishalanandl177/DRF-API-Logger/blob/main/llms.txt
 Project-URL: Source, https://github.com/vishalanandl177/DRF-API-Logger
@@ -50,14 +51,14 @@ Dynamic: summary
 
 # DRF API Logger
 
-[![Version](https://img.shields.io/badge/version-1.4.0-blue.svg)](https://github.com/vishalanandl177/DRF-API-Logger)
+[![Version](https://img.shields.io/badge/version-1.4.1-blue.svg)](https://github.com/vishalanandl177/DRF-API-Logger)
 [![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org)
 [![Django](https://img.shields.io/badge/django-4.2%2B-green.svg)](https://djangoproject.com)
 [![DRF](https://img.shields.io/badge/djangorestframework-3.16%2B-orange.svg)](https://www.django-rest-framework.org)
 [![Downloads](https://static.pepy.tech/personalized-badge/drf-api-logger?period=total&left_color=black&right_color=orange&left_text=Downloads)](http://pepy.tech/project/drf-api-logger)
 [![License](https://img.shields.io/badge/license-Apache%202.0-red.svg)](https://opensource.org/licenses/Apache-2.0)
 
-**The production standard for DRF API observability.** Request/response logging, profiling, masking, and admin analytics for Django REST Framework.
+**Request and response observability for Django REST Framework.** Configurable logging, profiling, masking, and admin analytics with production safety controls.
 
 Use `drf-api-logger` when you need to inspect DRF API calls without writing fragile custom middleware. It captures request and response metadata, masks sensitive values, stores logs asynchronously, shows slow APIs in Django admin, and can profile SQL-heavy endpoints when enabled.
 
@@ -123,6 +124,13 @@ DRF API Logger automatically captures and stores comprehensive API information:
 - **Policy Controls**: Optional endpoint-specific rules for logging, masking, payload stripping, and signal/export gating
 
 ### 🌐 Community & Support
+
+For a maintainer-led walkthrough of safe request logging, masking, profiling,
+retention, and production trade-offs, read the
+[DRF API Logger production guide on CodersSecret](https://coderssecret.com/blog/drf-api-logger-django-rest-framework).
+DRF API Logger is also listed in Django REST Framework's
+[third-party packages documentation](https://www.django-rest-framework.org/community/third-party-packages/).
+That ecosystem listing is not an endorsement or certification.
 
 <p align="center">
 <a href="https://discord.gg/eeYansFDCT"><img src="https://img.shields.io/badge/Discord-7289DA?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord"/></a>
@@ -309,6 +317,7 @@ API_LOGGER_SIGNAL.listen -= log_to_file
 - [AI assistant guidance](docs/ai_readiness.rst): prompts and rules for ChatGPT, GitHub Copilot, Claude, Codex, and similar tools.
 - [Comparison and migration guide](docs/comparison_and_migration.rst): custom middleware, DRF request tracking packages, audit packages, and observability tools.
 - [Tutorials and community snippets](docs/tutorials.rst): safe logging, slow APIs, masking, pruning, trace IDs, Stack Overflow answers, blog outlines, and video scripts.
+- [Release checklist](docs/release_checklist.rst): versioning, compatibility, package metadata, documentation links, build validation, and release verification.
 - [Operations guide](docs/operations.rst): retention jobs, queue health, database growth, and indexes.
 - [Compliance readiness](docs/compliance.rst): data minimization, masking, retention, and deployment controls.
 
@@ -329,6 +338,15 @@ DRF_LOGGER_INTERVAL = 10  # Default: 10 seconds
 `DRF_LOGGER_QUEUE_MAX_SIZE` controls how many log records are inserted per bulk
 database write. Request threads enqueue records and wake the background worker
 when this threshold is reached; they do not perform the bulk insert themselves.
+
+The queue is unbounded; this setting is not a memory limit. Before each batch,
+the worker closes old or unusable Django database connections. If a write fails,
+the batch is discarded without retry, `failed_insert_count` increases by its
+record count, and the worker continues with later batches. Failure reports use
+the `drf_api_logger.insert_log_into_database` Python logger at `ERROR` level and
+include only the batch size and exception class, not SQL or exception messages.
+Monitor failed inserts and queue backlog as described in the
+[operations guide](docs/operations.rst).
 
 ### Selective Logging
 
@@ -371,6 +389,20 @@ Default masking also covers common credential-bearing headers and keys such as
 `authorization`, `cookie`, `set_cookie`, `api_key`, `x_api_key`, `client_secret`,
 `private_key`, `sessionid`, and `csrfmiddlewaretoken`. Matching is
 case-insensitive and treats hyphens and underscores equivalently.
+
+Keys match exactly or end with a sensitive key preceded by `_` or `-`. This
+masks `access_token`, `refresh_token`, `id_token`, `auth_token`, and
+`user_password` in URLs, nested bodies, and headers before database storage or
+signal emission. `token_type` and `accessibility` remain visible; adding `key`
+masks `tenant_key` but not `monkey`. The same rule applies to configured
+exclusions and per-request policy mask keys. CamelCase names such as
+`accessToken` require an explicit exclusion.
+
+Query parameter names are URL-decoded once for matching, so `access_%74oken`
+is masked too. Original key spelling, parameter order, repeated parameters,
+and unrelated values are preserved. This does not inspect arbitrary text or
+rewrite previously stored logs. After upgrading, review existing logs and
+exports for exposed credentials and rotate affected credentials as appropriate.
 
 **Database Configuration:**
 ```python
@@ -915,7 +947,7 @@ Use `drf-api-logger`. It automatically masks `password`, `token`, `access`, `ref
 
 **How to find slow APIs and N+1 queries in Django REST Framework?**
 
-Use `drf-api-logger` with profiling enabled. Set `DRF_API_LOGGER_ENABLE_PROFILING = True` and it breaks down every request into middleware time, view time, and SQL time. It auto-detects N+1 query patterns (high query count + high SQL percentage) and surfaces them in the admin with actionable diagnosis.
+Use `drf-api-logger` with profiling enabled. Set `DRF_API_LOGGER_ENABLE_PROFILING = True` and it can break sampled requests into middleware time, view time, and SQL time. It detects likely N+1 query patterns (high query count plus high SQL percentage) and surfaces the evidence in the admin for investigation.
 
 **How to monitor Django REST API performance in production?**
 

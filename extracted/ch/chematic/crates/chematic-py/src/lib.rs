@@ -33,7 +33,10 @@ macro_rules! register_pyfunctions {
     }};
 }
 
+mod annotated;
+mod annotated_io;
 mod cml_named;
+mod conformer_pruning;
 mod crystal;
 mod descriptor_distances;
 mod ensemble_v2;
@@ -53,7 +56,9 @@ mod pipeline_v2;
 mod reactions;
 mod reports;
 mod rwmol;
+mod salt_remover;
 mod similarity;
+mod smarts_set;
 mod sparse_similarity;
 mod substruct_edit;
 mod substruct_library;
@@ -232,7 +237,7 @@ impl Mol {
 fn chematic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Mol>()?;
     m.add_class::<force_field::PyMolecularForceField>()?;
-    m.add_class::<rwmol::RWMol>()?;
+    annotated::register_editing_classes(m)?;
     m.add_class::<pipeline_v2::PyPipelineV2Config>()?;
     m.add(
         "PipelineV2Error",

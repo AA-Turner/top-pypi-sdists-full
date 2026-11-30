@@ -127,8 +127,9 @@ def sync_detailed(
 
      Reads what POST /api/v1/pull-requests/rerun-checks reads and restarts
     nothing: on GitHub the failed check runs on the head commit, each mapped
-    to its workflow run; on Forgejo the failed Actions runs on the head
-    commit, after the same version check. The bulk "Rerun failed checks"
+    to its workflow run; on Forgejo the Actions runs on the head
+    commit and the jobs of the cancelled ones that can still count, after the same version check. The
+    bulk "Rerun failed checks"
     control asks it for each failing row, to sort them before it sends a
     request.
 
@@ -182,8 +183,9 @@ def sync(
 
      Reads what POST /api/v1/pull-requests/rerun-checks reads and restarts
     nothing: on GitHub the failed check runs on the head commit, each mapped
-    to its workflow run; on Forgejo the failed Actions runs on the head
-    commit, after the same version check. The bulk "Rerun failed checks"
+    to its workflow run; on Forgejo the Actions runs on the head
+    commit and the jobs of the cancelled ones that can still count, after the same version check. The
+    bulk "Rerun failed checks"
     control asks it for each failing row, to sort them before it sends a
     request.
 
@@ -232,8 +234,9 @@ async def asyncio_detailed(
 
      Reads what POST /api/v1/pull-requests/rerun-checks reads and restarts
     nothing: on GitHub the failed check runs on the head commit, each mapped
-    to its workflow run; on Forgejo the failed Actions runs on the head
-    commit, after the same version check. The bulk "Rerun failed checks"
+    to its workflow run; on Forgejo the Actions runs on the head
+    commit and the jobs of the cancelled ones that can still count, after the same version check. The
+    bulk "Rerun failed checks"
     control asks it for each failing row, to sort them before it sends a
     request.
 
@@ -287,8 +290,9 @@ async def asyncio(
 
      Reads what POST /api/v1/pull-requests/rerun-checks reads and restarts
     nothing: on GitHub the failed check runs on the head commit, each mapped
-    to its workflow run; on Forgejo the failed Actions runs on the head
-    commit, after the same version check. The bulk "Rerun failed checks"
+    to its workflow run; on Forgejo the Actions runs on the head
+    commit and the jobs of the cancelled ones that can still count, after the same version check. The
+    bulk "Rerun failed checks"
     control asks it for each failing row, to sort them before it sends a
     request.
 

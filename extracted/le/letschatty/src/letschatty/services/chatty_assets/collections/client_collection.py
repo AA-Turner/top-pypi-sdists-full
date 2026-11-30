@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from ....models.data_base.asset_collection import AssetCollection
 from ....models.chat.chat_client_preview import ChatClientPreview
 from ....models.chat.client import Client
+from ....models.instagram.identity import InstagramIdentity
 from ....models.chat.no_contactar import NoContactar
 from ....models.chat.marcas_de_meta import MarcaDeMeta, TipoDeMarca
 from ....models.data_base.mongo_connection import MongoConnection
@@ -79,9 +80,13 @@ class ClientCollection(AssetCollection[Client, None]):  # type: ignore[type-var]
         include_deleted: bool = False,
         parent_bsuid: Optional[str] = None,
         bsuids: Sequence[str] = (),
+        instagram: Optional[InstagramIdentity] = None,
     ) -> Optional[Client]:
         """La persona por teléfono, después por BSUID y después por BSUID padre. El teléfono gana:
         es la identidad de siempre y es igual en todos los portfolios.
+
+        Instagram (TDD §5, B1): con `instagram`, también por (cuenta, IGSID) — el IGSID es de la cuenta que
+        recibió el mensaje. Sin `instagram`, las búsquedas son las de siempre.
 
         A BSUID is looked up in the per-portfolio list (`bsuids.bsuid`) and in the legacy scalar
         `user_id` (documents written before the multi-account migration).
@@ -98,6 +103,9 @@ class ClientCollection(AssetCollection[Client, None]):  # type: ignore[type-var]
             lookups.append({"user_id": bsuid})
         if parent_bsuid:
             lookups.append({"parent_bsuids": parent_bsuid})
+        if instagram is not None:
+            # Both fields of `uniq_company_ig_account_igsid`, so the lookup uses that index.
+            lookups.append({"instagram.account_id": instagram.account_id, "instagram.igsid": instagram.igsid})
         for lookup in lookups:
             query: Dict[str, Any] = {"company_id": company_id, **lookup}
             if not include_deleted:
@@ -120,14 +128,14 @@ class ClientCollection(AssetCollection[Client, None]):  # type: ignore[type-var]
         # default account's): without them a phone-less contact never matched and the insert hit the
         # unique `bsuids.bsuid` index, losing the message (dev 2026-10-12).
         bsuids = [entry.bsuid for entry in person.bsuids]
-        existing = await self.find_by_identity(person.company_id, waid=person.waid, user_id=person.user_id, parent_bsuid=parent, bsuids=bsuids)
+        existing = await self.find_by_identity(person.company_id, waid=person.waid, user_id=person.user_id, parent_bsuid=parent, bsuids=bsuids, instagram=person.instagram)
         if existing is not None:
             return await self._attach_missing_bsuids(existing, person)
         try:
             await self.insert(person)
             return person
         except DuplicateKeyError:
-            holder = await self.find_by_identity(person.company_id, waid=person.waid, user_id=person.user_id, include_deleted=True, parent_bsuid=parent, bsuids=bsuids)
+            holder = await self.find_by_identity(person.company_id, waid=person.waid, user_id=person.user_id, include_deleted=True, parent_bsuid=parent, bsuids=bsuids, instagram=person.instagram)
             if holder is None:
                 raise
             if holder.deleted_at is not None:
@@ -166,6 +174,8 @@ class ClientCollection(AssetCollection[Client, None]):  # type: ignore[type-var]
         """
         if not fields:
             return []
+        if "instagram" in fields:
+            raise ValueError("The Instagram identity is written with set_instagram (dates as dates), not update_person")
         now = _now()
         try:
             result = await self.collection.update_one({"_id": ObjectId(client_id)}, person_update(fields, now))
@@ -199,6 +209,27 @@ class ClientCollection(AssetCollection[Client, None]):  # type: ignore[type-var]
         chat_ids = await self.chat_ids_of(client_id)
         if chat_ids:
             await self.chats.update_many({"client_id": client_id}, on_chats)
+        return chat_ids
+
+    async def set_instagram(self, client_id: StrObjectId, identity: InstagramIdentity) -> List[StrObjectId]:
+        """Writes the person's Instagram identity (account + IGSID, username, profile date) in `clients` and in the
+        preview of all their chats, dates as dates (`to_document`), like `set_no_contactar`. The only way to write
+        it: `update_person` and `Chat.set_person_field` refuse it (they would write the model unserialized).
+
+        Raises `IdentityAlreadyTaken` when that (account, IGSID) is already another person's. Returns the ids of
+        the chats touched."""
+        now = _now()
+        document = identity.to_document()
+        try:
+            result = await self.collection.update_one(
+                {"_id": ObjectId(client_id)}, {"$set": {"instagram": document, "updated_at": now}})
+        except DuplicateKeyError as error:
+            raise IdentityAlreadyTaken(f"El IGSID {identity.igsid} ya es de otra persona (persona {client_id})") from error
+        if result.matched_count == 0:
+            raise NotFoundError(f"No client {client_id}")
+        chat_ids = await self.chat_ids_of(client_id)
+        if chat_ids:
+            await self.chats.update_many({"client_id": client_id}, {"$set": {"client.instagram": document, "updated_at": now}})
         return chat_ids
 
     async def set_marca_de_meta(self, client_id: StrObjectId, tipo: TipoDeMarca,
@@ -270,6 +301,8 @@ class ClientCollection(AssetCollection[Client, None]):  # type: ignore[type-var]
         Es el único caso en que el `client_id` de un chat cambia.
         """
         keep, drop = await self.get_by_id(keep_id), await self.get_by_id(drop_id)
+        # Before any write: two different Instagram identities refuse the merge (InstagramIdentitiesConflict).
+        instagram = InstagramIdentity.merged(keep.instagram, drop.instagram)
         merged_form = {**drop.lead_form_data, **keep.lead_form_data}
         filled = {
             name: getattr(drop, name)
@@ -290,17 +323,22 @@ class ClientCollection(AssetCollection[Client, None]):  # type: ignore[type-var]
         # The dropped person releases every identity first: the unique indexes would reject keep's update otherwise.
         await self.collection.update_one(
             {"_id": ObjectId(drop_id)},
-            {"$set": {"deleted_at": now, "updated_at": now}, "$unset": {"waid": "", "user_id": "", "bsuids": "", "parent_bsuids": ""}},
+            {"$set": {"deleted_at": now, "updated_at": now},
+             "$unset": {"waid": "", "user_id": "", "bsuids": "", "parent_bsuids": "", "instagram": ""}},
         )
         await self.collection.update_one({"_id": ObjectId(keep_id)}, {"$set": {**filled, **identity, "lead_form_data": merged_form, "updated_at": now}})
         merged = await self.get_by_id(keep_id)
-        preview = {f"client.{k}": v for k, v in merged.preview().model_dump().items() if k not in ("no_contactar", "marcas_de_meta")}
+        preview = {f"client.{k}": v for k, v in merged.preview().model_dump().items()
+                   if k not in ("no_contactar", "marcas_de_meta", "instagram")}
         update: Dict[str, Any] = {"$set": {"client_id": keep_id, **preview, "updated_at": now}}
         if merged.no_contactar is not None:
             update["$set"]["client.no_contactar"] = merged.no_contactar.model_dump()
         else:
             # Never a `null`: the inbox counts "marked" as `client.no_contactar: {$exists: true}`.
             update["$unset"] = {"client.no_contactar": ""}
+        # Instagram: only when one of the two has it (dates as dates). Neither → the update is exactly the WhatsApp one.
+        if instagram is not None:
+            update["$set"]["client.instagram"] = instagram.to_document()
         if merged.marcas_de_meta:
             update["$set"]["client.marcas_de_meta"] = {tipo: marca.model_dump() for tipo, marca in merged.marcas_de_meta.items()}
         else:
@@ -325,7 +363,10 @@ def _latest_no_contactar(keep: Client, drop: Client) -> Optional[NoContactar]:
 
 
 def _merged_identity(keep: Client, drop: Client) -> Dict[str, Any]:
-    """The per-portfolio identities of a merge: keep's BSUID wins in a portfolio both have."""
+    """The per-portfolio identities of a merge: keep's BSUID wins in a portfolio both have.
+
+    Instagram: the one of the two that has it (`InstagramIdentity.merged`; two different ones were refused before
+    any write). If only drop has it, keep takes it (drop released it first: unique index)."""
     bsuids = {entry.portfolio_id: entry for entry in drop.bsuids}
     bsuids.update({entry.portfolio_id: entry for entry in keep.bsuids})
     parents = list(dict.fromkeys([*keep.parent_bsuids, *drop.parent_bsuids]))
@@ -334,4 +375,6 @@ def _merged_identity(keep: Client, drop: Client) -> Dict[str, Any]:
         identity["bsuids"] = [entry.model_dump() for entry in bsuids.values()]
     if parents:
         identity["parent_bsuids"] = parents
+    if keep.instagram is None and drop.instagram is not None:
+        identity["instagram"] = drop.instagram.to_document()
     return identity

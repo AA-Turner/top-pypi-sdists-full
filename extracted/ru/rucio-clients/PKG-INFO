@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rucio-clients
-Version: 41.5.3
+Version: 42.0.0
 Summary: Rucio client package
 Author-email: Rucio <rucio-contact@cern.ch>
 Maintainer-email: Rucio <rucio-contact@cern.ch>
@@ -34,11 +34,8 @@ Requires-Dist: typing_extensions
 Provides-Extra: ssh
 Requires-Dist: paramiko; extra == "ssh"
 Provides-Extra: kerberos
-Requires-Dist: kerberos; extra == "kerberos"
-Requires-Dist: pykerberos; extra == "kerberos"
-Requires-Dist: requests-kerberos; extra == "kerberos"
+Requires-Dist: requests-kerberos>=0.15.0; extra == "kerberos"
 Provides-Extra: swift
-Requires-Dist: python-swiftclient; extra == "swift"
 Provides-Extra: argcomplete
 Requires-Dist: argcomplete; extra == "argcomplete"
 Provides-Extra: sftp

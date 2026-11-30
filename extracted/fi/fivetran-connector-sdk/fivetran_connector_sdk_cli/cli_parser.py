@@ -61,6 +61,9 @@ def _add_force(subparser):
 def _add_yes(subparser):
     subparser.add_argument("--yes", action="store_true", help="Automatically answers yes to all confirmation prompts")
 
+def _add_start_sync(subparser):
+    subparser.add_argument("--start-sync", action="store_true", help="Starts the sync after the connection is created or updated")
+
 def _add_state(subparser, hidden=False):
     subparser.add_argument("--state", type=str, action=_NonEmptyAction, default=None, metavar="<state>",
                            help=argparse.SUPPRESS if hidden else "Path to state JSON file")
@@ -157,11 +160,11 @@ def _add_deploy_package_id(subparser, hidden=False):
 
 def _add_options_file(subparser):
     subparser.add_argument("--options-file", type=str, action=_NonEmptyAction, default=None, metavar="<options-file>",
-                           help="Path to a local deployment options file that holds your deployment settings")
+                           help="Path to a local options file that holds your deployment settings")
 
 def _add_profile(subparser):
     subparser.add_argument("--profile", type=str, action=_NonEmptyAction, default="default", metavar="<profile>",
-                           help="Profile to use from the deployment options file. Defaults to 'default'")
+                           help="Profile to use from the options file. Defaults to 'default'")
 
 def _add_non_interactive(subparser):
     subparser.add_argument("--non-interactive", action="store_true", help="Automatically accepts the default choice for all confirmation prompts")
@@ -256,6 +259,7 @@ def _create_argument_parser():
     _add_force(deploy_subparser)
     _add_non_interactive(deploy_subparser)
     _add_yes(deploy_subparser)
+    _add_start_sync(deploy_subparser)
 
     _add_package_command(subparsers)
 

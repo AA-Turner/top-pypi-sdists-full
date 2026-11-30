@@ -39,10 +39,10 @@ def sync_detailed(
 ) -> Response[Any]:
     """get the caller's IP address
 
-     The address of the client making the request, as Windmill resolves it for per-IP checks such
-    as token IP allowlists: forwarding headers are believed only from the proxies in
-    TRUSTED_PROXIES. Behind a proxy that is not listed, this is the proxy's address. Empty when
-    the server cannot tell.
+     The address of the client making the request, as token IP allowlists see it: forwarding
+    headers are believed only from the proxies in TRUSTED_PROXIES, or, when it is unset, from
+    loopback and the private ranges, never from Cloudflare. Behind a proxy that is not trusted,
+    this is the proxy's address. Empty when the server cannot tell.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -67,10 +67,10 @@ async def asyncio_detailed(
 ) -> Response[Any]:
     """get the caller's IP address
 
-     The address of the client making the request, as Windmill resolves it for per-IP checks such
-    as token IP allowlists: forwarding headers are believed only from the proxies in
-    TRUSTED_PROXIES. Behind a proxy that is not listed, this is the proxy's address. Empty when
-    the server cannot tell.
+     The address of the client making the request, as token IP allowlists see it: forwarding
+    headers are believed only from the proxies in TRUSTED_PROXIES, or, when it is unset, from
+    loopback and the private ranges, never from Cloudflare. Behind a proxy that is not trusted,
+    this is the proxy's address. Empty when the server cannot tell.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

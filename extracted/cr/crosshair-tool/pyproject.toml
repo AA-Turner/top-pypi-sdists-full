@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crosshair-tool"
-version = "0.0.114"
+version = "0.0.115"
 description = "Analyze Python code for correctness using symbolic execution."
 readme = "README.md"
 license = { text = "MIT" }
@@ -33,7 +33,7 @@ classifiers = [
 dependencies = [
     "packaging",
     "typing-inspect>=0.7.1",
-    "typing_extensions>=3.10.0",
+    "typing_extensions>=4.11.0",
     "z3-solver>=4.13.0.0",
     "importlib_metadata>=4.0.0; python_version < '3.10'",
     "pygls>=1.0.0",
@@ -60,7 +60,8 @@ dev = [
     "sphinx>=3.4.3",
     "sphinx-rtd-theme>=0.5.1",
     "rst2pdf>=0.102",
-    "z3-solver==5.3.3.0",
+    # 5.3.3.0 slows some IEEE float queries several-fold; dependabot skips it.
+    "z3-solver==5.4.1.0",
 ]
 
 [project.urls]

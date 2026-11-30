@@ -1,5 +1,5 @@
 //
-// SPDX-FileCopyrightText: Copyright 2024 Arm Limited and/or its affiliates <open-source-office@arm.com>
+// SPDX-FileCopyrightText: Copyright 2024,2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 //
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -33,7 +33,6 @@ class TosaReader
 public:
     TosaReader() {}
 
-    static void LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuilder> &builders);
     static void LoadGraphs(const void *input, size_t size, std::list<GraphBuilder> &builders);  // From buffer
 };
 

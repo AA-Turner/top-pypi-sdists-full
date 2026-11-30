@@ -285,6 +285,13 @@ bool Compiler::Compile()
         return false;
     }
 
+    // The persistent region base address is only passed on by the raw output format
+    if ( _schedulerOptions.separatePersistentRegion && _compilerOptions.outputFormat != OutputFormat::Raw )
+    {
+        SetLastError("separate_persistent_region requires the Raw output format");
+        return false;
+    }
+
     // If no graphs defined (nothing already loaded) then create a network from the graph builders
     if ( _graphs.empty() )
     {
@@ -397,11 +404,12 @@ void Compiler::RecordNPUOp(const NPUOperation &npuOp, const CmdRanges &cmdRanges
         opMap.emplace(scheduleOp->Uid(), scheduleOp.get());
 
         // Add subOps to DB
-        for ( auto &subOp : scheduleOp->SubOps() )
-        {
-            opMap.emplace(subOp->Uid(), subOp.get());
-            _optDb->AddSubOp(scheduleOp->Uid(), subOp->Uid());
-        }
+        scheduleOp->ForEachOp(
+            [&](SchedulerOperation *subOp)
+            {
+                opMap.emplace(subOp->Uid(), subOp);
+                _optDb->AddSubOp(scheduleOp->Uid(), subOp->Uid());
+            });
     }
 
     // Record command stream op ranges for this NPU op
@@ -413,11 +421,11 @@ void Compiler::RecordNPUOp(const NPUOperation &npuOp, const CmdRanges &cmdRanges
             SchedulerOperation *scheduleOp = opMap.at(std::get<0>(cmd));
             assert(scheduleOp);
             auto op = static_cast<Operation *>(scheduleOp->_srcKey);
-            _optDb->AddCommand(op->Uid(), streamId, std::get<2>(cmd) - 1, std::get<0>(cmd));
+            _optDb->AddCommand(op->Uid(), streamId, std::get<2>(cmd) - 1, std::get<0>(cmd), std::get<3>(cmd));
         }
         catch ( const std::out_of_range & )
         {
-            _optDb->AddCommand(INVALID_UID, streamId, std::get<2>(cmd) - 1, std::get<0>(cmd));
+            _optDb->AddCommand(INVALID_UID, streamId, std::get<2>(cmd) - 1, std::get<0>(cmd), std::get<3>(cmd));
         }
     }
 }
@@ -425,18 +433,11 @@ void Compiler::RecordNPUOp(const NPUOperation &npuOp, const CmdRanges &cmdRanges
 std::vector<std::unique_ptr<Graph>>
 Compiler::CompileGraphs(IncrementalLinearAllocator &readOnlyAllocator, std::vector<TensorAddressMap> &tensorAddressMaps)
 {
-    // Generated a graph name -> graph mapping
-    std::unordered_map<std::string, Graph *> graphsMap;
-    for ( const auto &graph : _graphs )
-    {
-        graphsMap[graph->Name()] = graph.get();
-    }
-
     // Compile graphs, starting with the entry point
     std::vector<std::unique_ptr<Graph>> newGraphs;
     if ( _entryPoint )
     {
-        auto compiledGraphTree = CompileGraph(_entryPoint, graphsMap, readOnlyAllocator);
+        auto compiledGraphTree = CompileGraph(_entryPoint, readOnlyAllocator);
         if ( !compiledGraphTree )
         {
             return {};
@@ -451,14 +452,14 @@ Compiler::CompileGraphs(IncrementalLinearAllocator &readOnlyAllocator, std::vect
     }
 
     // Iterate the graphs and look for graphs we haven't reached
-    for ( auto &graph : _graphs )
+    for ( int i = 0; i < int(_graphs.size()); ++i )
     {
-        if ( graph.get() == _entryPoint || graph->Notation() != GraphNotation::TFLite ) continue;
+        auto *graph = _graphs[i].get();
+        if ( graph == _entryPoint || graph->Notation() != GraphNotation::TFLite ) continue;
 
         if ( _compiledGraphs.count(graph->Uid()) == 0 )
         {
-            std::unordered_map<std::string, Graph *> emptyGraphsMap;
-            auto compiled = CompileGraph(graph.get(), emptyGraphsMap, readOnlyAllocator);
+            auto compiled = CompileGraph(graph, readOnlyAllocator);
             if ( !compiled )
             {
                 return {};
@@ -532,8 +533,7 @@ static void MapPersistent(const Graph *graph, std::unordered_map<std::string, Un
 }
 
 // Compiled a graph and its subgraphs
-std::unique_ptr<CompiledGraph> Compiler::CompileGraph(
-    Graph *graph, std::unordered_map<std::string, Graph *> &graphs, IncrementalLinearAllocator &readOnlyAllocator)
+std::unique_ptr<CompiledGraph> Compiler::CompileGraph(Graph *graph, IncrementalLinearAllocator &readOnlyAllocator)
 {
     LOG_TRACE1("Compiling graph {}\n", graph->Name());
 
@@ -560,7 +560,7 @@ std::unique_ptr<CompiledGraph> Compiler::CompileGraph(
     {
         // Create both the specific pre-optimiser and the general post-optimiser
         auto graphOptimisers = GraphOptimiser::MakeGraphOptimiser(
-            graph->Notation(), _architecture.get(), _graphOptimiserOptions, _optDb.get());
+            graph->Notation(), _architecture.get(), _graphOptimiserOptions, _optDb.get(), _graphs);
 
         // Run the graph optimisers
         for ( const auto &optimiser : graphOptimisers )
@@ -578,7 +578,8 @@ std::unique_ptr<CompiledGraph> Compiler::CompileGraph(
     MapPersistent(graph, _variableNameToEquivalenceID, _tensorToEquivalenceID);
 
     // Pack/linearise graph Operations into SchedulerOperations
-    SchedulerPacking packing(_architecture.get(), _schedulerOptions.disabled.All(SchedulerFeature::Grouping), _tensorToEquivalenceID);
+    SchedulerPacking packing(_architecture.get(), _schedulerOptions.disabled.All(SchedulerFeature::Grouping),
+        _tensorToEquivalenceID, _schedulerOptions.separatePersistentRegion);
     auto scheduleOps = packing.Process(graph);
 
     // List of compiled graphs
@@ -595,27 +596,27 @@ std::unique_ptr<CompiledGraph> Compiler::CompileGraph(
             auto *attr = op->Attribute<cond_attr_t>();
             auto *attrInt = op->Attribute<internal_if_attr_t>();
 
-            auto *thenGraph = graphs.at(attr->then_branch);
+            auto *thenGraph = GetGraph(attr->then_branch.c_str());
 
             // Map subgraph input/output tensor -> eqID
             mapInputs(thenGraph, op.get(), _tensorToEquivalenceID, 1);
             mapOutputs(thenGraph, op.get(), _tensorToEquivalenceID, 0);
 
             // Compile the "then" branch
-            auto thenGraphCompiled = CompileGraph(thenGraph, graphs, readOnlyAllocator);
+            auto thenGraphCompiled = CompileGraph(thenGraph, readOnlyAllocator);
             if ( !thenGraphCompiled ) return nullptr;
             auto thenPeak = thenGraphCompiled->schedule->memoryUsage.at(_architecture->FeatureMapMemory());
             attrInt->then_graph = thenGraphCompiled.get();
             compiledSubgraphs.push_back(std::move(thenGraphCompiled));
 
-            auto *elseGraph = graphs.at(attr->else_branch);
+            auto *elseGraph = GetGraph(attr->else_branch.c_str());
 
             // Map subgraph input/output tensor -> eqID
             mapInputs(elseGraph, op.get(), _tensorToEquivalenceID, 1);
             mapOutputs(elseGraph, op.get(), _tensorToEquivalenceID, 0);
 
             // Compile the "else" branch
-            auto elseGraphCompiled = CompileGraph(elseGraph, graphs, readOnlyAllocator);
+            auto elseGraphCompiled = CompileGraph(elseGraph, readOnlyAllocator);
             if ( !elseGraphCompiled ) return nullptr;
             auto elsePeak = elseGraphCompiled->schedule->memoryUsage.at(_architecture->FeatureMapMemory());
             attrInt->else_graph = elseGraphCompiled.get();
@@ -628,26 +629,26 @@ std::unique_ptr<CompiledGraph> Compiler::CompileGraph(
             auto *attr = op->Attribute<while_attr_t>();
             auto *attrInt = op->Attribute<internal_while_attr_t>();
 
-            auto *condGraph = graphs.at(attr->cond_branch);
+            auto *condGraph = GetGraph(attr->cond_branch.c_str());
 
             // Map subgraph input tensor -> eqID
             mapInputs(condGraph, op.get(), _tensorToEquivalenceID, 0);
 
             // Compile the "cond" branch
-            auto condGraphCompiled = CompileGraph(condGraph, graphs, readOnlyAllocator);
+            auto condGraphCompiled = CompileGraph(condGraph, readOnlyAllocator);
             if ( !condGraphCompiled ) return nullptr;
             auto condPeak = condGraphCompiled->schedule->memoryUsage.at(_architecture->FeatureMapMemory());
             attrInt->cond_graph = condGraphCompiled.get();
             compiledSubgraphs.push_back(std::move(condGraphCompiled));
 
-            auto *bodyGraph = graphs.at(attr->body_branch);
+            auto *bodyGraph = GetGraph(attr->body_branch.c_str());
 
             // Map subgraph input/output tensor -> eqID
             mapInputs(bodyGraph, op.get(), _tensorToEquivalenceID, 0);
             mapOutputs(bodyGraph, op.get(), _tensorToEquivalenceID, 0);
 
             // Compile the "body" branch
-            auto bodyGraphCompiled = CompileGraph(bodyGraph, graphs, readOnlyAllocator);
+            auto bodyGraphCompiled = CompileGraph(bodyGraph, readOnlyAllocator);
             if ( !bodyGraphCompiled ) return nullptr;
             auto bodyPeak = bodyGraphCompiled->schedule->memoryUsage.at(_architecture->FeatureMapMemory());
             attrInt->body_graph = bodyGraphCompiled.get();
@@ -686,7 +687,11 @@ std::unique_ptr<CompiledGraph> Compiler::CompileGraph(
         _optDb->AddAllocations(schedule->stagingLRGraph.get());
     }
 
-    scheduler.AllocateReadOnlyAddresses(schedule.get(), readOnlyAllocator);
+    scheduler.AllocateReadOnlyAddresses(schedule.get(), readOnlyAllocator, _architecture->ReadonlyMemory());
+
+    // Persistent tensors are allocated in their own region
+    IncrementalLinearAllocator persistentAllocator("persistent NPU tensors");
+    scheduler.AllocateReadOnlyAddresses(schedule.get(), persistentAllocator, _architecture->PersistentMemory());
 
     // Calculate full network performance
     if ( _compilerOptions.perfReport )
@@ -756,28 +761,20 @@ std::unique_ptr<CompiledGraph> Compiler::CompileGraph(
             // Update tensor address map
             for ( auto &schedOp : npuOp->Operations() )
             {
-                for ( auto [usage, schedConn] : schedOp->inputs.pairs() )
-                {
-                    if ( IsIFM(usage) ) collectInput(schedConn);
-                }
-
-                for ( auto [usage, schedConn] : schedOp->outputs.pairs() )
-                {
-                    if ( IsOFM(usage) ) collectOutput(schedConn);
-                }
-
-                for ( auto &subOp : schedOp->SubOps() )
-                {
-                    for ( auto [usage, schedConn] : subOp->inputs.pairs() )
+                schedOp->ForEachOp(
+                    [&](SchedulerOperation *op)
                     {
-                        if ( IsIFM(usage) ) collectInput(schedConn);
-                    }
+                        for ( auto [usage, schedConn] : op->inputs.pairs() )
+                        {
+                            if ( IsIFM(usage) ) collectInput(schedConn);
+                        }
 
-                    for ( auto [usage, schedConn] : subOp->outputs.pairs() )
-                    {
-                        if ( IsOFM(usage) ) collectOutput(schedConn);
-                    }
-                }
+                        for ( auto [usage, schedConn] : op->outputs.pairs() )
+                        {
+                            if ( IsOFM(usage) ) collectOutput(schedConn);
+                        }
+                    },
+                    SchedulerOperation::AllOps);
             }
         }
     }

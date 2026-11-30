@@ -264,10 +264,10 @@ bool EthosU55Constraints::SupportsRescale(DataType fromType, DataType toType)
 
 static const std::array<DataType, 5> s_validAddOfmTypes = {DataType::UInt8, DataType::Int8, DataType::Int16, DataType::Int32, DataType::Int64};
 static const std::array<DataType, 4> s_validAddMulTypes = {DataType::UInt8, DataType::Int8, DataType::Int16, DataType::Int32};
-static const std::array<DataType, 4> s_validMaxAbsTypes = {DataType::UInt8, DataType::Int8, DataType::Int16, DataType::Int32};
+static const std::array<DataType, 4> s_validLeakyReluTypes = {DataType::UInt8, DataType::Int8, DataType::Int16, DataType::Int32};
 static const std::array<DataType, 1> s_validClzShlTypes = {DataType::Int32};
 static const std::array<DataType, 4> s_validAsrOfmTypes = {DataType::UInt8, DataType::Int8, DataType::Int16, DataType::Int32};
-static const std::array<DataType, 3> s_validReverseTypes = {DataType::UInt8, DataType::Int8, DataType::Int16};
+static const std::array<DataType, 3> s_validRevMinMaxAbsTypes = {DataType::UInt8, DataType::Int8, DataType::Int16};
 
 
 
@@ -341,13 +341,10 @@ bool EthosU55Constraints::SupportedDtypes(OpType opType, DataType ifmType, DataT
                 ofmTypes = s_validAddMulTypes;
             }
             break;
-            case OpType::Minimum:
-            case OpType::Maximum:
             case OpType::LeakyRelu:
-            case OpType::Abs:
             {
-                ifmTypes = s_validMaxAbsTypes;
-                ofmTypes = s_validMaxAbsTypes;
+                ifmTypes = s_validLeakyReluTypes;
+                ofmTypes = s_validLeakyReluTypes;
             }
             break;
             case OpType::CLZ:
@@ -363,10 +360,13 @@ bool EthosU55Constraints::SupportedDtypes(OpType opType, DataType ifmType, DataT
                 ofmTypes = s_validAsrOfmTypes;
             }
             break;
+            case OpType::Minimum:
+            case OpType::Maximum:
+            case OpType::Abs:
             case OpType::Reverse:
             {
-                ifmTypes = s_validReverseTypes;
-                ofmTypes = s_validReverseTypes;
+                ifmTypes = s_validRevMinMaxAbsTypes;
+                ofmTypes = s_validRevMinMaxAbsTypes;
             }
             break;
             default:
@@ -825,6 +825,14 @@ Flags<QueryResult> EthosU55Constraints::OperatorQuery(OpType opType, const ArchO
     if ( query->kernel )
     {
         auto k = query->kernel;
+        const int strideX = k->Stride().x;
+        if ( req && opType == OpType::Conv2D && (strideX == 2 || strideX == 3) && k->Dilation().x == 1 && ifmShape &&
+             ifmShape.Depth() <= 8 / strideX )
+        {
+            // Folding horizontal stride into depth is faster on Ethos-U55/65 for resulting depths up to 8. Above 8,
+            // performance depends on the kernel shape, so keep the original strided convolution.
+            req->optimisations.Set(ArchOptimisation::RemoveKernelStride);
+        }
         if ( k->Stride().x > 3 || k->Stride().y > 3 )
         {
             if ( req )

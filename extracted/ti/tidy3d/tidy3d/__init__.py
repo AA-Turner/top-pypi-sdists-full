@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from tidy3d.components.base import Tidy3dBaseModel
 from tidy3d.components.boundary import BroadbandModeABCFitterParam, BroadbandModeABCSpec
 from tidy3d.components.data.index import SimulationDataMap
@@ -9,6 +11,7 @@ from tidy3d.components.frequency_extrapolation import LowFrequencySmoothingSpec
 from tidy3d.components.index import SimulationMap
 from tidy3d.components.material.multi_physics import MultiPhysicsMedium
 from tidy3d.components.material.tcad.charge import (
+    AnisotropicPermittivity,
     ChargeConductorMedium,
     ChargeInsulatorMedium,
     SemiconductorMedium,
@@ -17,6 +20,11 @@ from tidy3d.components.material.tcad.heat import (
     AnisotropicConductivity,
     FluidMedium,
     FluidSpec,
+    InversePolynomialConductivity,
+    PolynomialConductivity,
+    PolynomialHeatCapacity,
+    PowerLawConductivity,
+    PowerLawHeatCapacity,
     SolidMedium,
     SolidSpec,
 )
@@ -82,35 +90,64 @@ from tidy3d.components.tcad.data.sim_data import (
     VolumeMesherData,
 )
 from tidy3d.components.tcad.data.types import (
+    SelfHeatingData,
     SteadyCapacitanceData,
     SteadyChargeResidualData,
     SteadyCurrentDensityData,
+    SteadyDopingData,
     SteadyElectricFieldData,
     SteadyEnergyBandData,
     SteadyFreeCarrierData,
+    SteadyGenerationRecombinationData,
     SteadyPotentialData,
     TemperatureData,
 )
-from tidy3d.components.tcad.doping import ConstantDoping, CustomDoping, GaussianDoping
+from tidy3d.components.tcad.doping import (
+    ConstantDoping,
+    CustomDoping,
+    GaussianDoping,
+    ProtectedDopingRef,
+)
 from tidy3d.components.tcad.generation_recombination import (
     FossumCarrierLifetime,
+    HeterojunctionCaptureSide,
+    HeterojunctionSurfaceShockleyReedHallRecombination,
+    HurkxTrapAssistedTunneling,
     PalankovskiQuayApproxCarrierLifetime,
     SurfaceShockleyReedHallRecombination,
 )
 from tidy3d.components.tcad.grid import (
+    AutoUnstructuredGrid,
     DistanceUnstructuredGrid,
     GridRefinementLine,
     GridRefinementRegion,
+    InterfaceRefinementSpec,
+    RelativeGridRefinementLine,
+    RelativeGridRefinementRegion,
     UniformUnstructuredGrid,
 )
+from tidy3d.components.tcad.ionization import (
+    AltermattSchenkIonization,
+    IonizationSite,
+    MultiSiteIonization,
+    PearsonBardeenIonization,
+)
 from tidy3d.components.tcad.mesher import VolumeMesher
+from tidy3d.components.tcad.mobility import (
+    CanaliFieldDependence,
+    LombardiSurfaceDependence,
+    TransferredElectronFieldDependence,
+)
 from tidy3d.components.tcad.monitors.charge import (
+    SelfHeatingMonitor,
     SteadyCapacitanceMonitor,
     SteadyChargeResidualMonitor,
     SteadyCurrentDensityMonitor,
+    SteadyDopingMonitor,
     SteadyElectricFieldMonitor,
     SteadyEnergyBandMonitor,
     SteadyFreeCarrierMonitor,
+    SteadyGenerationRecombinationMonitor,
     SteadyPotentialMonitor,
 )
 from tidy3d.components.tcad.monitors.heat import TemperatureMonitor
@@ -118,6 +155,7 @@ from tidy3d.components.tcad.monitors.mesh import VolumeMeshMonitor
 from tidy3d.components.tcad.simulation.heat import HeatSimulation
 from tidy3d.components.tcad.simulation.heat_charge import HeatChargeSimulation
 from tidy3d.components.tcad.types import (
+    AlloyMobility,
     AugerRecombination,
     CaugheyThomasMobility,
     ConstantEffectiveDOS,
@@ -194,6 +232,7 @@ from .components.boundary import (
 # data
 from .components.data.data_array import (
     CellDataArray,
+    CFLHistoryDataArray,
     ChargeDataArray,
     ConvergenceHistoryDataArray,
     DiffractionDataArray,
@@ -205,6 +244,7 @@ from .components.data.data_array import (
     EMEInterfaceDiagnosticDataArray,
     EMEInterfaceSMatrixDataArray,
     EMEModeIndexDataArray,
+    EMEOverlapDataArray,
     EMEScalarFieldDataArray,
     EMEScalarModeFieldDataArray,
     EMESMatrixDataArray,
@@ -241,12 +281,17 @@ from .components.data.data_array import (
     SpatialVoltageDataArray,
     SphericalAngleDataArray,
     SteadyVoltageDataArray,
+    StructureLossDataArray,
+    StructureLossTimeDataArray,
 )
 from .components.data.dataset import (
     FieldDataset,
+    FieldStructureDataset,
+    FieldStructureTimeDataset,
     FieldTimeDataset,
     MediumDataset,
     ModeSolverDataset,
+    ModeStructureDataset,
     PermittivityDataset,
     PointCloudFieldDataset,
     PointCloudPermittivityDataset,
@@ -262,19 +307,25 @@ from .components.data.monitor_data import (
     FieldProjectionAngleData,
     FieldProjectionCartesianData,
     FieldProjectionKSpaceData,
+    FieldStructureData,
+    FieldStructureTimeData,
     FieldTimeData,
     FluxData,
     FluxTimeData,
     MediumData,
     ModeData,
+    ModeFieldStructureData,
     ModeSolverData,
+    ModeStructureData,
     ModeTimeData,
     PermittivityData,
     PointCloudFieldData,
     PointCloudPermittivityData,
     SurfaceFieldData,
+    SurfaceFieldStructureData,
     SurfaceFieldTimeData,
 )
+from .components.data.optical_generation import OpticalGenerationData
 from .components.data.sim_data import DATA_TYPE_MAP, SimulationData
 from .components.data.unstructured.surface import TriangularSurfaceDataset
 from .components.data.utils import (
@@ -317,7 +368,7 @@ from .components.eme.monitor import (
 
 # EME
 from .components.eme.simulation import EMESimulation
-from .components.eme.sweep import EMEFreqSweep, EMELengthSweep, EMEModeSweep, EMEPeriodicitySweep
+from .components.eme.sweep import EMELengthSweep, EMEModeSweep, EMEPeriodicitySweep
 
 # field projection
 from .components.field_projection import FieldProjector
@@ -388,14 +439,21 @@ from .components.medium import (
     Medium,
     Medium2D,
     PECMedium,
+    PerturbationAnisotropicMedium,
     PerturbationMedium,
     PerturbationPoleResidue,
     PMCMedium,
     PoleResidue,
+    ProtectedMediumEncryptedPayload,
+    ProtectedOpticalMediumRef,
     Sellmeier,
     SurfaceImpedanceFitterParam,
     medium_from_nk,
 )
+
+# lumped port impedance specification; exported by mistake, but it shipped in
+# 2.12 so 'td.ImpedanceSpec' is pinned until 3.0 (memo 0093)
+from .components.microwave.impedance_spec import ImpedanceSpec
 
 # sources
 from .components.microwave.time import (
@@ -431,6 +489,8 @@ from .components.monitor import (
     FieldProjectionCartesianMonitor,
     FieldProjectionKSpaceMonitor,
     FieldProjectionSurface,
+    FieldStructureMonitor,
+    FieldStructureTimeMonitor,
     FieldTimeMonitor,
     FluxMonitor,
     FluxTimeMonitor,
@@ -438,12 +498,14 @@ from .components.monitor import (
     MediumMonitor,
     ModeMonitor,
     ModeSolverMonitor,
+    ModeStructureMonitor,
     ModeTimeMonitor,
     Monitor,
     PermittivityMonitor,
     PointCloudFieldMonitor,
     PointCloudPermittivityMonitor,
     SurfaceFieldMonitor,
+    SurfaceFieldStructureMonitor,
     SurfaceFieldTimeMonitor,
     ThinLensOverlapMonitor,
 )
@@ -459,6 +521,7 @@ from .components.nonlinear import (
 from .components.parameter_perturbation import (
     CustomChargePerturbation,
     CustomHeatPerturbation,
+    ElectroOpticPerturbation,
     IndexPerturbation,
     LinearChargePerturbation,
     LinearHeatPerturbation,
@@ -540,9 +603,6 @@ from .log import log, set_logging_console, set_logging_file
 from .material_library.material_library import material_library
 from .material_library.parametric_materials import Graphene
 
-# lumped port impedance specification
-from .plugins.smatrix.ports.base_lumped import ImpedanceSpec
-
 # updater
 from .updater import Updater
 
@@ -556,6 +616,24 @@ def set_logging_level(level: str) -> None:
         "``set_logging_level`` no longer supported. "
         f"To set the logging level, call ``tidy3d.config.logging.level = {level}``."
     )
+
+
+if TYPE_CHECKING:
+    from .material_library.charge_material_library import charge_material_library
+
+
+def __getattr__(name: str) -> object:
+    # The charge library builds its media on first access, so `import tidy3d` does not pay for them.
+    if name == "charge_material_library":
+        from .material_library.charge_material_library import charge_material_library
+
+        globals()[name] = charge_material_library
+        return charge_material_library
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), "charge_material_library"})
 
 
 log.info(f"Using client version: {__version__}")
@@ -590,8 +668,11 @@ __all__ = [
     "AbstractFieldProjectionData",
     "AbstractMedium",
     "AdmittanceNetwork",
+    "AlloyMobility",
+    "AltermattSchenkIonization",
     "AnisotropicConductivity",
     "AnisotropicMedium",
+    "AnisotropicPermittivity",
     "AntennaMetricsData",
     "ApodizationSpec",
     "AstigmaticGaussianBeam",
@@ -600,6 +681,7 @@ __all__ = [
     "AugerRecombination",
     "AutoGrid",
     "AutoImpedanceSpec",
+    "AutoUnstructuredGrid",
     "AuxFieldTimeData",
     "AuxFieldTimeMonitor",
     "AxisAlignedCurrentIntegral",
@@ -619,6 +701,8 @@ __all__ = [
     "BroadbandModeABCFitterParam",
     "BroadbandModeABCSpec",
     "BroadbandPulse",
+    "CFLHistoryDataArray",
+    "CanaliFieldDependence",
     "CaugheyThomasMobility",
     "CellDataArray",
     "ChargeConductorMedium",
@@ -700,7 +784,6 @@ __all__ = [
     "EMEFieldDataset",
     "EMEFieldMonitor",
     "EMEFluxDataArray",
-    "EMEFreqSweep",
     "EMEGrid",
     "EMEInterfaceCellIndexDataArray",
     "EMEInterfaceDiagnosticDataArray",
@@ -715,6 +798,7 @@ __all__ = [
     "EMEModeSpec",
     "EMEModeSweep",
     "EMEMonitor",
+    "EMEOverlapDataArray",
     "EMEOverlapDataset",
     "EMEPeriodicitySweep",
     "EMESMatrixDataArray",
@@ -731,6 +815,7 @@ __all__ = [
     "EMEStageInterfaceSMatrix",
     "EMETraceMetricDataArray",
     "EMEUniformGrid",
+    "ElectroOpticPerturbation",
     "FieldData",
     "FieldDataset",
     "FieldGrid",
@@ -747,6 +832,12 @@ __all__ = [
     "FieldProjectionKSpaceMonitor",
     "FieldProjectionSurface",
     "FieldProjector",
+    "FieldStructureData",
+    "FieldStructureDataset",
+    "FieldStructureMonitor",
+    "FieldStructureTimeData",
+    "FieldStructureTimeDataset",
+    "FieldStructureTimeMonitor",
     "FieldTimeData",
     "FieldTimeDataset",
     "FieldTimeMonitor",
@@ -793,9 +884,12 @@ __all__ = [
     "HeatSimulation",
     "HeatSimulationData",
     "HeatSource",
+    "HeterojunctionCaptureSide",
+    "HeterojunctionSurfaceShockleyReedHallRecombination",
     "HeuristicPECStaircasing",
     "HuraySurfaceRoughness",
     "HurkxDirectBandToBandTunneling",
+    "HurkxTrapAssistedTunneling",
     "ImpedanceCalculator",
     "ImpedanceSpec",
     "IndexPerturbation",
@@ -811,7 +905,10 @@ __all__ = [
     "IndexedTimeDataArray",
     "IndexedVoltageDataArray",
     "InsulatingBC",
+    "InterfaceRefinementSpec",
     "InternalAbsorber",
+    "InversePolynomialConductivity",
+    "IonizationSite",
     "IsothermalSSACAnalysis",
     "IsothermalSteadyChargeDCAnalysis",
     "IsotropicEffectiveDOS",
@@ -820,6 +917,7 @@ __all__ = [
     "LinearChargePerturbation",
     "LinearHeatPerturbation",
     "LinearLumpedElement",
+    "LombardiSurfaceDependence",
     "Lorentz",
     "LossyMetalMedium",
     "LowFrequencySmoothingSpec",
@@ -843,6 +941,7 @@ __all__ = [
     "ModeAmpsDataArray",
     "ModeAmpsTimeDataArray",
     "ModeData",
+    "ModeFieldStructureData",
     "ModeIndexDataArray",
     "ModeInterpSpec",
     "ModeMonitor",
@@ -854,16 +953,21 @@ __all__ = [
     "ModeSortSpec",
     "ModeSource",
     "ModeSpec",
+    "ModeStructureData",
+    "ModeStructureDataset",
+    "ModeStructureMonitor",
     "ModeTimeData",
     "ModeTimeMonitor",
     "ModulationSpec",
     "Monitor",
     "MultiPhysicsMedium",
+    "MultiSiteIonization",
     "MultiValleyEffectiveDOS",
     "NedeljkovicSorefMashanovich",
     "NonlinearModel",
     "NonlinearSpec",
     "NonlinearSusceptibility",
+    "OpticalGenerationData",
     "PECBoundary",
     "PECConformal",
     "PECFrame",
@@ -874,11 +978,13 @@ __all__ = [
     "PMLTypes",
     "PalankovskiQuayApproxCarrierLifetime",
     "ParameterPerturbation",
+    "PearsonBardeenIonization",
     "Periodic",
     "PermittivityData",
     "PermittivityDataset",
     "PermittivityMonitor",
     "PermittivityPerturbation",
+    "PerturbationAnisotropicMedium",
     "PerturbationMedium",
     "PerturbationPoleResidue",
     "PlaneWave",
@@ -894,12 +1000,21 @@ __all__ = [
     "PolarizedAveraging",
     "PoleResidue",
     "PolySlab",
+    "PolynomialConductivity",
+    "PolynomialHeatCapacity",
+    "PowerLawConductivity",
+    "PowerLawHeatCapacity",
+    "ProtectedDopingRef",
+    "ProtectedMediumEncryptedPayload",
+    "ProtectedOpticalMediumRef",
     "Q_e",
     "QuasiUniformGrid",
     "RLCNetwork",
     "RadiationBC",
     "RadiativeRecombination",
     "RectangularLumpedElement",
+    "RelativeGridRefinementLine",
+    "RelativeGridRefinementRegion",
     "RotationAroundAxis",
     "RunTimeSpec",
     "SSACAnalysis",
@@ -910,6 +1025,8 @@ __all__ = [
     "ScalarModeFieldDataArray",
     "Scene",
     "SelberherrImpactIonization",
+    "SelfHeatingData",
+    "SelfHeatingMonitor",
     "Sellmeier",
     "SemiconductorMedium",
     "ShockleyReedHallRecombination",
@@ -939,22 +1056,30 @@ __all__ = [
     "SteadyConvergenceData",
     "SteadyCurrentDensityData",
     "SteadyCurrentDensityMonitor",
+    "SteadyDopingData",
+    "SteadyDopingMonitor",
     "SteadyElectricFieldData",
     "SteadyElectricFieldMonitor",
     "SteadyEnergyBandData",
     "SteadyEnergyBandMonitor",
     "SteadyFreeCarrierData",
     "SteadyFreeCarrierMonitor",
+    "SteadyGenerationRecombinationData",
+    "SteadyGenerationRecombinationMonitor",
     "SteadyPotentialData",
     "SteadyPotentialMonitor",
     "SteadyVoltageDataArray",
     "Structure",
     "StructureBoundary",
+    "StructureLossDataArray",
+    "StructureLossTimeDataArray",
     "StructureSimulationBoundary",
     "StructureStructureInterface",
     "SubpixelSpec",
     "SurfaceFieldData",
     "SurfaceFieldMonitor",
+    "SurfaceFieldStructureData",
+    "SurfaceFieldStructureMonitor",
     "SurfaceFieldTimeData",
     "SurfaceFieldTimeMonitor",
     "SurfaceImpedance",
@@ -970,6 +1095,7 @@ __all__ = [
     "ThinLensOverlapMonitor",
     "ThinLensProfile",
     "Tidy3dBaseModel",
+    "TransferredElectronFieldDependence",
     "Transformed",
     "TriangleMesh",
     "TriangularGridDataset",
@@ -996,6 +1122,7 @@ __all__ = [
     "VolumetricAveraging",
     "YeeGrid",
     "__version__",
+    "charge_material_library",
     "config",
     "frequencies",
     "inf",

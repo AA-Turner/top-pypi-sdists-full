@@ -14,6 +14,8 @@ from dreamscale_core.flux3_deploy import (
 )
 from dreamscale_core.flux3_so101 import POLICY_CAMERA_KEYS as SO101_FEATURES
 
+from dreamscale.deploy_bases.session import build_runtime_contract, parse_deployment_core
+
 
 @dataclass(frozen=True)
 class Flux3SessionDeployment:
@@ -46,32 +48,16 @@ class Flux3SessionDeployment:
 
     @classmethod
     def from_json(cls, data):
-        if not isinstance(data, dict) or data.get("base_model") != FLUX3_BASE_MODEL:
-            raise ValueError("the server returned no FLUX deployment contract")
-        try:
-            result = cls(
-                **{
-                    key: data[key]
-                    for key in (
-                        "id",
-                        "state_dim",
-                        "action_dim",
-                        "action_horizon",
-                        "executed_actions",
-                        "action_hz",
-                        "action_space",
-                        "n_obs_steps",
-                        "history_snapshots",
-                        "inference_profile",
-                    )
-                },
-                cameras=tuple(Flux3Camera.model_validate(camera) for camera in data["cameras"]),
-                joint_unit=data.get("joint_unit"),
-                rtc_method=data.get("rtc_method"),
-                rtc_max_delay=data.get("rtc_max_delay"),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("incomplete FLUX deployment contract") from error
+        result = cls(**parse_deployment_core(
+            data, base_model=FLUX3_BASE_MODEL, label="FLUX",
+            keys=("action_horizon", "n_obs_steps", "history_snapshots", "inference_profile"),
+            camera=Flux3Camera.model_validate,
+            extra=lambda data: {
+                "joint_unit": data.get("joint_unit"),
+                "rtc_method": data.get("rtc_method"),
+                "rtc_max_delay": data.get("rtc_max_delay"),
+            },
+        ))
         trained = data.get("trained_rtc_max_delay")
         if result.rtc_method == "off":
             rtc_valid = result.rtc_max_delay is None
@@ -79,6 +65,7 @@ class Flux3SessionDeployment:
             rtc_valid = (
                 result.rtc_method == "trained"
                 and type(result.rtc_max_delay) is int
+                and type(result.executed_actions) is int
                 and 1 <= result.rtc_max_delay < result.executed_actions
                 and (trained is None or (type(trained) is int and result.rtc_max_delay <= trained))
             )
@@ -91,9 +78,10 @@ class Flux3SessionDeployment:
                     (result.action_horizon, 100),
                     (result.executed_actions, result.action_horizon),
                     (result.n_obs_steps, 32),
-                    (result.history_snapshots, min(3, result.n_obs_steps)),
                 )
             )
+            or type(result.history_snapshots) is not int
+            or not 1 <= result.history_snapshots <= min(3, result.n_obs_steps)
             or result.state_dim != result.action_dim
             or isinstance(result.action_hz, bool)
             or not isinstance(result.action_hz, int | float)
@@ -110,7 +98,7 @@ class Flux3SessionDeployment:
             or len(set(result.camera_keys)) != len(result.cameras)
             or not rtc_valid
         ):
-            raise ValueError("invalid FLUX deployment shape, action or history contract")
+            raise ValueError("invalid FLUX deployment shape or action contract")
         return result
 
     @property
@@ -125,33 +113,14 @@ class Flux3SessionDeployment:
 
 
 def runtime_contract(resolved, deployment):
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, Flux3SessionDeployment):
         deployment = Flux3SessionDeployment.from_json(deployment)
-    hold = "current_position" if deployment.joints else "wait"
-    trained = deployment.rtc_method == "trained"
-    expected = {
-        "backend": "pytorch",
-        "rtc": "on" if trained else "off",
-        "rtc_contract": TRAINED_RTC_CONTRACT if trained else None,
-        "action_hz": deployment.action_hz,
-        "chunk_size": deployment.executed_actions,
-        "action_dim": deployment.action_dim,
-        "action_space": deployment.action_space,
-        "hold_behavior": hold,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError("FLUX runtime differs from the deployment's sealed contract")
     history = deployment.inference_profile == "history"
-    return RuntimeContract(
+    return build_runtime_contract(
+        resolved, deployment, label="FLUX",
+        rtc_contract=TRAINED_RTC_CONTRACT if deployment.rtc_method == "trained" else None,
+        hold_behavior="current_position" if deployment.joints else "wait",
         action_hz=deployment.action_hz,
-        chunk_size=deployment.executed_actions,
-        action_dim=deployment.action_dim,
-        action_space=deployment.action_space,
-        hold_behavior=hold,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
         joint_unit=deployment.joint_unit,
         action_history=deployment.n_obs_steps if history else 0,
         history_offsets=deployment.history_offsets if history else (),

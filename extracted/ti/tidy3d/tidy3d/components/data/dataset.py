@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING, Any, get_args
 
 import numpy as np
 import xarray as xr
-from pydantic import Field, model_validator
+from pydantic import Field
 
-from tidy3d.components.base import Tidy3dBaseModel
 from tidy3d.components.types import xyz
 from tidy3d.constants import (
     AMP,
     C_0,
+    CONDUCTIVITY,
     MICROMETER,
     PICOSECOND_PER_NANOMETER_PER_KILOMETER,
     VOLT,
@@ -23,7 +23,6 @@ from tidy3d.exceptions import DataError
 from tidy3d.log import log
 
 from .data_array import (
-    DataArray,
     EMEScalarFieldDataArray,
     EMEScalarModeFieldDataArray,
     GroupIndexDataArray,
@@ -35,9 +34,13 @@ from .data_array import (
     ScalarFieldTimeDataArray,
     ScalarModeFieldCylindricalDataArray,
     ScalarModeFieldDataArray,
+    SpatialDataArray,
     TimeDataArray,
-    TriangleMeshDataArray,
     _TracedDataset,
+)
+from .dataset_base import (
+    Dataset,
+    TriangleMeshDataset,  # noqa: F401
 )
 from .em_fields import em_field_symmetry_eigenvalues, point_cloud_field_symmetry_eigenvalues
 from .point_cloud import POINT_CLOUD_PERMITTIVITY_COMPONENTS
@@ -53,26 +56,14 @@ if TYPE_CHECKING:
     from tidy3d.compat import Self
     from tidy3d.components.types import Axis, BoundOptional, FreqArray
 
+    from .data_array import DataArray
+
 
 DEFAULT_MAX_SAMPLES_PER_STEP = 10_000
 DEFAULT_MAX_CELLS_PER_STEP = 10_000
 DEFAULT_TOLERANCE_CELL_FINDING = 1e-6
 ELECTRIC_FIELD_UNITS = f"{VOLT}/{MICROMETER}"
 MAGNETIC_FIELD_UNITS = f"{AMP}/{MICROMETER}"
-
-
-class Dataset(Tidy3dBaseModel, ABC):
-    """Abstract base class for objects that store collections of `:class:`.DataArray`s."""
-
-    @property
-    def data_arrs(self) -> dict:
-        """Returns a dictionary of all `:class:`.DataArray`s in the dataset."""
-        data_arrs = {}
-        for key in self.__class__.model_fields.keys():
-            data = getattr(self, key)
-            if isinstance(data, DataArray):
-                data_arrs[key] = data
-        return data_arrs
 
 
 class FreqDataset(Dataset, ABC):
@@ -230,15 +221,27 @@ class AbstractFieldDataset(Dataset, ABC):
         """
         return None
 
+    @property
+    def phase_components(self) -> set[str]:
+        """Components a global phase shift applies to (see :meth:`apply_phase`).
+
+        A phase is a property of a field amplitude, so it applies to the electromagnetic field
+        components only. Defaults to all of :attr:`field_components`; datasets that also carry
+        non-field data (permittivity, structure ownership) narrow this so those are left untouched.
+        """
+        return set(self.field_components)
+
     def apply_phase(self, phase: float) -> AbstractFieldDataset:
-        """Create a copy where all elements are phase-shifted by a value (in radians)."""
+        """Create a copy where the :attr:`phase_components` are phase-shifted (in radians)."""
         if phase == 0.0:
             return self
         phasor = np.exp(1j * phase)
-        field_components_shifted = {}
-        for fld_name, fld_cmp in self.field_components.items():
-            fld_cmp_shifted = phasor * fld_cmp
-            field_components_shifted[fld_name] = fld_cmp_shifted
+        phase_components = self.phase_components
+        field_components_shifted = {
+            fld_name: phasor * fld_cmp
+            for fld_name, fld_cmp in self.field_components.items()
+            if fld_name in phase_components
+        }
         return self.updated_copy(**field_components_shifted)
 
     @property
@@ -250,6 +253,14 @@ class AbstractFieldDataset(Dataset, ABC):
     @abstractmethod
     def symmetry_eigenvalues(self) -> dict[str, Callable[[Axis], float]]:
         """Maps field components to their (positive) symmetry eigenvalues."""
+
+    @property
+    def nearest_neighbor_components(self) -> set[str]:
+        """Components that are categorical (e.g. ownership indices) and must be resampled with
+        nearest-neighbor selection, never linear interpolation (which would blend the values).
+        Honored anywhere fields are regridded: symmetry expansion and zero-dim snapping.
+        """
+        return set()
 
     def package_colocate_results(
         self, centered_fields: dict[str, ScalarFieldDataArray]
@@ -300,6 +311,7 @@ class AbstractFieldDataset(Dataset, ABC):
 
         # dict of data arrays to combine in dataset and return
         centered_fields = {}
+        nearest = self.nearest_neighbor_components
 
         # loop through field components
         for field_name, field_data in self.field_components.items():
@@ -314,7 +326,14 @@ class AbstractFieldDataset(Dataset, ABC):
                         f"supply {coord_name}=None to skip it."
                     )
 
-            if self.solver_field_bounds is not None:
+            if field_name in nearest:
+                # categorical components (e.g. structure-ownership indices) must snap to the
+                # nearest value; linearly interpolating discrete labels would fabricate an index
+                # that owns none of the neighboring cells.
+                centered_fields[field_name] = field_data.interp(
+                    **supplied_coord_map, method="nearest", kwargs={"bounds_error": True}
+                )
+            elif self.solver_field_bounds is not None:
                 centered_fields[field_name] = field_data.interp_within_domain(
                     supplied_coord_map, self.solver_field_bounds, assume_sorted=True
                 )
@@ -341,32 +360,32 @@ class ElectromagneticFieldDataset(AbstractFieldDataset, ABC):
     """Stores a collection of E and H fields with x, y, z components."""
 
     Ex: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Ex",
         description="Spatial distribution of the x-component of the electric field.",
     )
     Ey: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Ey",
         description="Spatial distribution of the y-component of the electric field.",
     )
     Ez: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Ez",
         description="Spatial distribution of the z-component of the electric field.",
     )
     Hx: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Hx",
         description="Spatial distribution of the x-component of the magnetic field.",
     )
     Hy: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Hy",
         description="Spatial distribution of the y-component of the magnetic field.",
     )
     Hz: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Hz",
         description="Spatial distribution of the z-component of the magnetic field.",
     )
@@ -410,32 +429,32 @@ class FieldDataset(ElectromagneticFieldDataset):
     """
 
     Ex: ScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ex",
         description="Spatial distribution of the x-component of the electric field.",
     )
     Ey: ScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ey",
         description="Spatial distribution of the y-component of the electric field.",
     )
     Ez: ScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ez",
         description="Spatial distribution of the z-component of the electric field.",
     )
     Hx: ScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hx",
         description="Spatial distribution of the x-component of the magnetic field.",
     )
     Hy: ScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hy",
         description="Spatial distribution of the y-component of the magnetic field.",
     )
     Hz: ScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hz",
         description="Spatial distribution of the z-component of the magnetic field.",
     )
@@ -541,57 +560,57 @@ class PointCloudFieldDataset(AbstractFieldDataset):
     )
 
     Ex: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Ex",
         description="Point-cloud x-component of the electric field.",
         json_schema_extra={"units": ELECTRIC_FIELD_UNITS},
     )
     Ey: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Ey",
         description="Point-cloud y-component of the electric field.",
         json_schema_extra={"units": ELECTRIC_FIELD_UNITS},
     )
     Ez: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Ez",
         description="Point-cloud z-component of the electric field.",
         json_schema_extra={"units": ELECTRIC_FIELD_UNITS},
     )
     Hx: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Hx",
         description="Point-cloud x-component of the magnetic field.",
         json_schema_extra={"units": MAGNETIC_FIELD_UNITS},
     )
     Hy: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Hy",
         description="Point-cloud y-component of the magnetic field.",
         json_schema_extra={"units": MAGNETIC_FIELD_UNITS},
     )
     Hz: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Hz",
         description="Point-cloud z-component of the magnetic field.",
         json_schema_extra={"units": MAGNETIC_FIELD_UNITS},
     )
     Dx: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Dx",
         description="Point-cloud x-component of ``D / epsilon_0``, computed from Ex and "
         "the local x-direction relative permittivity.",
         json_schema_extra={"units": ELECTRIC_FIELD_UNITS},
     )
     Dy: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Dy",
         description="Point-cloud y-component of ``D / epsilon_0``, computed from Ey and "
         "the local y-direction relative permittivity.",
         json_schema_extra={"units": ELECTRIC_FIELD_UNITS},
     )
     Dz: IndexedFreqDataArray | None = Field(
-        None,
+        default=None,
         title="Dz",
         description="Point-cloud z-component of ``D / epsilon_0``, computed from Ez and "
         "the local z-direction relative permittivity.",
@@ -623,29 +642,6 @@ class PointCloudFieldDataset(AbstractFieldDataset):
     def symmetry_eigenvalues(self) -> dict[str, Callable[[Axis], float]]:
         """Maps field components to their (positive) symmetry eigenvalues."""
         return point_cloud_field_symmetry_eigenvalues()
-
-    @model_validator(mode="after")
-    def _validate_field_indices(self) -> Self:
-        """Ensure point-indexed field data is aligned with the point cloud."""
-
-        num_points = self.points.sizes["index"]
-        point_index = np.asarray(self.points.coords["index"])
-        for field_name, field_data in self.field_components.items():
-            if field_data.sizes["index"] != num_points:
-                self._raise_validation_error_at_loc(
-                    f"Field component '{field_name}' has {field_data.sizes['index']} points, "
-                    f"but 'points' contains {num_points} points.",
-                    field_name,
-                )
-
-            if not np.array_equal(np.asarray(field_data.coords["index"]), point_index):
-                self._raise_validation_error_at_loc(
-                    f"Field component '{field_name}' has index coordinates that do not match "
-                    "the point-cloud index coordinates.",
-                    field_name,
-                )
-
-        return self
 
     def colocate(self, x: ArrayLike = None, y: ArrayLike = None, z: ArrayLike = None) -> xr.Dataset:
         """Point-cloud field data is already sampled at requested points and cannot be colocated."""
@@ -689,6 +685,11 @@ class PointCloudPermittivityDataset(AbstractFieldDataset):
         }
 
     @property
+    def phase_components(self) -> set[str]:
+        """Permittivity is not a field amplitude, so a global phase does not apply to it."""
+        return set()
+
+    @property
     def grid_locations(self) -> dict[str, str]:
         """Maps permittivity components to their native Yee-grid field locations."""
         return {"eps_xx": "Ex", "eps_yy": "Ey", "eps_zz": "Ez"}
@@ -697,30 +698,6 @@ class PointCloudPermittivityDataset(AbstractFieldDataset):
     def symmetry_eigenvalues(self) -> dict[str, None]:
         """Maps permittivity components to their scalar symmetry eigenvalues."""
         return {"eps_xx": None, "eps_yy": None, "eps_zz": None}
-
-    @model_validator(mode="after")
-    def _validate_component_indices(self) -> Self:
-        """Ensure point-indexed permittivity data is aligned with the point cloud."""
-
-        num_points = self.points.sizes["index"]
-        point_index = np.asarray(self.points.coords["index"])
-        for component_name, component_data in self.field_components.items():
-            if component_data.sizes["index"] != num_points:
-                self._raise_validation_error_at_loc(
-                    f"Permittivity component '{component_name}' has "
-                    f"{component_data.sizes['index']} points, but 'points' contains "
-                    f"{num_points} points.",
-                    component_name,
-                )
-
-            if not np.array_equal(np.asarray(component_data.coords["index"]), point_index):
-                self._raise_validation_error_at_loc(
-                    f"Permittivity component '{component_name}' has index coordinates that do "
-                    "not match the point-cloud index coordinates.",
-                    component_name,
-                )
-
-        return self
 
     def colocate(self, x: ArrayLike = None, y: ArrayLike = None, z: ArrayLike = None) -> xr.Dataset:
         """Point-cloud permittivity data cannot be colocated on a structured grid."""
@@ -744,32 +721,32 @@ class FieldTimeDataset(ElectromagneticFieldDataset):
     """
 
     Ex: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Ex",
         description="Spatial distribution of the x-component of the electric field.",
     )
     Ey: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Ey",
         description="Spatial distribution of the y-component of the electric field.",
     )
     Ez: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Ez",
         description="Spatial distribution of the z-component of the electric field.",
     )
     Hx: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Hx",
         description="Spatial distribution of the x-component of the magnetic field.",
     )
     Hy: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Hy",
         description="Spatial distribution of the y-component of the magnetic field.",
     )
     Hz: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Hz",
         description="Spatial distribution of the z-component of the magnetic field.",
     )
@@ -787,19 +764,19 @@ class AuxFieldDataset(AbstractFieldDataset, ABC):
     """Stores a collection of aux fields with x, y, z components."""
 
     Nfx: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Nfx",
         description="Spatial distribution of the free carrier density for "
         "polarization in the x-direction.",
     )
     Nfy: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Nfy",
         description="Spatial distribution of the free carrier density for "
         "polarization in the y-direction.",
     )
     Nfz: EMScalarFieldType | None = Field(
-        None,
+        default=None,
         title="Nfz",
         description="Spatial distribution of the free carrier density for "
         "polarization in the z-direction.",
@@ -846,19 +823,19 @@ class AuxFieldTimeDataset(AuxFieldDataset):
     """
 
     Nfx: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Nfx",
         description="Spatial distribution of the free carrier density for polarization "
         "in the x-direction.",
     )
     Nfy: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Nfy",
         description="Spatial distribution of the free carrier density for polarization "
         "in the y-direction.",
     )
     Nfz: ScalarFieldTimeDataArray | None = Field(
-        None,
+        default=None,
         title="Nfz",
         description="Spatial distribution of the free carrier density for polarization "
         "in the z-direction.",
@@ -869,13 +846,13 @@ class ElectromagneticSurfaceFieldDataset(AbstractFieldDataset, ABC):
     """Stores a collection of E and H fields with x, y, z components on one side of the surface."""
 
     E: TriangularSurfaceDataset | None = Field(
-        None,
+        default=None,
         title="E",
         description="Spatial distribution of the electric field on the one side of the surface.",
     )
 
     H: TriangularSurfaceDataset | None = Field(
-        None,
+        default=None,
         title="H",
         description="Spatial distribution of the magnetic field on the one side of the surface.",
     )
@@ -978,32 +955,32 @@ class ModeSolverDataset(ElectromagneticFieldDataset, ModeFreqDataset):
     """
 
     Ex: ScalarModeFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ex",
         description="Spatial distribution of the x-component of the electric field of the mode.",
     )
     Ey: ScalarModeFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ey",
         description="Spatial distribution of the y-component of the electric field of the mode.",
     )
     Ez: ScalarModeFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ez",
         description="Spatial distribution of the z-component of the electric field of the mode.",
     )
     Hx: ScalarModeFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hx",
         description="Spatial distribution of the x-component of the magnetic field of the mode.",
     )
     Hy: ScalarModeFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hy",
         description="Spatial distribution of the y-component of the magnetic field of the mode.",
     )
     Hz: ScalarModeFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hz",
         description="Spatial distribution of the z-component of the magnetic field of the mode.",
     )
@@ -1014,14 +991,14 @@ class ModeSolverDataset(ElectromagneticFieldDataset, ModeFreqDataset):
     )
 
     n_group_raw: GroupIndexDataArray | None = Field(
-        None,
+        default=None,
         alias="n_group",  # This is for backwards compatibility only when loading old data
         title="Group Index",
         description="Index associated with group velocity of the mode.",
     )
 
     dispersion_raw: ModeDispersionDataArray | None = Field(
-        None,
+        default=None,
         title="Dispersion",
         description="Dispersion parameter for the mode.",
         json_schema_extra={"units": PICOSECOND_PER_NANOMETER_PER_KILOMETER},
@@ -1065,16 +1042,22 @@ class ModeSolverDataset(ElectromagneticFieldDataset, ModeFreqDataset):
         return self.dispersion_raw
 
     def plot_field(self, *args: Any, **kwargs: Any) -> None:
-        """Warn user to use the :class:`.ModeSolver` ``plot_field`` function now."""
+        """Warn user to use the :class:`.ModeSimulationData` ``plot_field`` function now."""
         raise DeprecationWarning(
-            "The 'plot_field()' method was moved to the 'ModeSolver' object."
-            "Once the 'ModeSolver' is constructed, one may call '.plot_field()' on the object and "
-            "the modes will be computed and displayed with 'Simulation' overlay."
+            "The 'plot_field()' method is not available on mode data. Run a 'ModeSimulation' and "
+            "call '.plot_field()' on the returned 'ModeSimulationData' to display the modes with "
+            "the simulation overlay."
         )
 
 
 class AbstractMediumPropertyDataset(AbstractFieldDataset, ABC):
     """Dataset storing medium property."""
+
+    @property
+    def phase_components(self) -> set[str]:
+        """Medium properties (permittivity/permeability) are not field amplitudes, so a global
+        phase does not apply to them."""
+        return set()
 
     eps_xx: ScalarFieldDataArray = Field(
         title="Epsilon xx",
@@ -1184,14 +1167,326 @@ class MediumDataset(AbstractMediumPropertyDataset):
         }
 
 
-class TriangleMeshDataset(Dataset):
-    """Dataset for storing triangular surface data."""
+# per-component field, permittivity, and structure-ownership component names
+FIELD_STRUCTURE_E_COMPONENTS = ("Ex", "Ey", "Ez")
+FIELD_STRUCTURE_EPS_COMPONENTS = ("eps_xx", "eps_yy", "eps_zz")
+FIELD_STRUCTURE_INDEX_COMPONENTS = (
+    "structure_index_x",
+    "structure_index_y",
+    "structure_index_z",
+)
+FIELD_STRUCTURE_SIGMA_COMPONENTS = ("sigma_xx", "sigma_yy", "sigma_zz")
 
-    surface_mesh: TriangleMeshDataArray = Field(
-        title="Surface mesh data",
-        description="Dataset containing the surface triangles and corresponding face indices "
-        "for a surface mesh.",
+
+class FieldStructureDataset(AbstractFieldDataset):
+    """Dataset storing matched electric field, permittivity, and structure-ownership components.
+
+    Each of the three constituents lives on its native Yee grid: ``Ex``/``Ey``/``Ez`` are the
+    electric field components, ``eps_xx``/``eps_yy``/``eps_zz`` are the matching diagonal complex
+    relative permittivity components, and ``structure_index_x``/``structure_index_y``/
+    ``structure_index_z`` record which structure owns each Yee point (``-1`` for the background
+    medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for
+    ``simulation.structures[i]``).
+    """
+
+    # All nine primitives are required: the displacement field, absorbed power, and optical
+    # generation need the complete matched set, so partial data (which would silently produce
+    # plausible-but-low results) is rejected at construction rather than skipped downstream.
+    Ex: ScalarFieldDataArray = Field(
+        title="Ex",
+        description="Spatial distribution of the x-component of the electric field.",
     )
+    Ey: ScalarFieldDataArray = Field(
+        title="Ey",
+        description="Spatial distribution of the y-component of the electric field.",
+    )
+    Ez: ScalarFieldDataArray = Field(
+        title="Ez",
+        description="Spatial distribution of the z-component of the electric field.",
+    )
+    eps_xx: ScalarFieldDataArray = Field(
+        title="Epsilon xx",
+        description="Spatial distribution of the xx-component of the complex relative permittivity, "
+        "on the ``Ex`` Yee grid.",
+    )
+    eps_yy: ScalarFieldDataArray = Field(
+        title="Epsilon yy",
+        description="Spatial distribution of the yy-component of the complex relative permittivity, "
+        "on the ``Ey`` Yee grid.",
+    )
+    eps_zz: ScalarFieldDataArray = Field(
+        title="Epsilon zz",
+        description="Spatial distribution of the zz-component of the complex relative permittivity, "
+        "on the ``Ez`` Yee grid.",
+    )
+    structure_index_x: SpatialDataArray = Field(
+        title="Structure Index (x)",
+        description="Owning structure index at each ``Ex`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+    structure_index_y: SpatialDataArray = Field(
+        title="Structure Index (y)",
+        description="Owning structure index at each ``Ey`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+    structure_index_z: SpatialDataArray = Field(
+        title="Structure Index (z)",
+        description="Owning structure index at each ``Ez`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+
+    @property
+    def field_components(self) -> dict[str, DataArray]:
+        """Maps the field, permittivity, and structure-index components to their data."""
+        return {
+            name: getattr(self, name)
+            for name in (
+                *FIELD_STRUCTURE_E_COMPONENTS,
+                *FIELD_STRUCTURE_EPS_COMPONENTS,
+                *FIELD_STRUCTURE_INDEX_COMPONENTS,
+            )
+        }
+
+    @property
+    def grid_locations(self) -> dict[str, str]:
+        """Maps each component to the string key of its grid location on the Yee lattice."""
+        return {
+            "Ex": "Ex",
+            "Ey": "Ey",
+            "Ez": "Ez",
+            "eps_xx": "Ex",
+            "eps_yy": "Ey",
+            "eps_zz": "Ez",
+            "structure_index_x": "Ex",
+            "structure_index_y": "Ey",
+            "structure_index_z": "Ez",
+        }
+
+    @property
+    def symmetry_eigenvalues(self) -> dict[str, Callable[[Axis], float] | None]:
+        """Maps components to their symmetry eigenvalues (``None`` = invariant under reflection)."""
+        e_eigenvalues = em_field_symmetry_eigenvalues()
+        eigenvalues = {name: e_eigenvalues[name] for name in FIELD_STRUCTURE_E_COMPONENTS}
+        # permittivity and structure ownership are scalar fields, invariant under reflection
+        for name in (*FIELD_STRUCTURE_EPS_COMPONENTS, *FIELD_STRUCTURE_INDEX_COMPONENTS):
+            eigenvalues[name] = None
+        return eigenvalues
+
+    @property
+    def nearest_neighbor_components(self) -> set[str]:
+        """Structure-ownership indices are categorical, so regridding must snap to the nearest
+        owning structure rather than linearly interpolating (blended) index values."""
+        return set(FIELD_STRUCTURE_INDEX_COMPONENTS)
+
+    @property
+    def phase_components(self) -> set[str]:
+        """Only the electric field carries a phase; the permittivity and structure-ownership
+        components are left untouched by a global phase shift."""
+        return set(FIELD_STRUCTURE_E_COMPONENTS)
+
+
+class FieldStructureTimeDataset(AbstractFieldDataset):
+    """Dataset storing the time-domain electric field with the permittivity and conductivity the
+    solver applies and the structure ownership, each on its native Yee grid.
+
+    ``Ex``/``Ey``/``Ez`` are the electric field components over time, ``eps_xx``/``eps_yy``/
+    ``eps_zz`` and ``sigma_xx``/``sigma_yy``/``sigma_zz`` are the frequency-independent relative
+    permittivities and conductivities applied to the matching components by the time stepping,
+    and ``structure_index_x``/``structure_index_y``/``structure_index_z`` record which
+    structure owns each Yee point (``-1`` for the background medium, ``i`` for
+    ``simulation.structures[i]``).
+    """
+
+    Ex: ScalarFieldTimeDataArray = Field(
+        title="Ex",
+        description="Spatial distribution of the x-component of the electric field over time.",
+    )
+    Ey: ScalarFieldTimeDataArray = Field(
+        title="Ey",
+        description="Spatial distribution of the y-component of the electric field over time.",
+    )
+    Ez: ScalarFieldTimeDataArray = Field(
+        title="Ez",
+        description="Spatial distribution of the z-component of the electric field over time.",
+    )
+    eps_xx: SpatialDataArray = Field(
+        title="Epsilon xx",
+        description="Relative permittivity applied to ``Ex`` by the time stepping, on the ``Ex`` "
+        "Yee grid; NaN at a PEC point and in a dispersive medium.",
+    )
+    eps_yy: SpatialDataArray = Field(
+        title="Epsilon yy",
+        description="Relative permittivity applied to ``Ey`` by the time stepping, on the ``Ey`` "
+        "Yee grid; NaN at a PEC point and in a dispersive medium.",
+    )
+    eps_zz: SpatialDataArray = Field(
+        title="Epsilon zz",
+        description="Relative permittivity applied to ``Ez`` by the time stepping, on the ``Ez`` "
+        "Yee grid; NaN at a PEC point and in a dispersive medium.",
+    )
+    sigma_xx: SpatialDataArray = Field(
+        title="Sigma xx",
+        description="Conductivity applied to ``Ex`` by the time stepping, on the ``Ex`` Yee grid.",
+        json_schema_extra={"units": CONDUCTIVITY},
+    )
+    sigma_yy: SpatialDataArray = Field(
+        title="Sigma yy",
+        description="Conductivity applied to ``Ey`` by the time stepping, on the ``Ey`` Yee grid.",
+        json_schema_extra={"units": CONDUCTIVITY},
+    )
+    sigma_zz: SpatialDataArray = Field(
+        title="Sigma zz",
+        description="Conductivity applied to ``Ez`` by the time stepping, on the ``Ez`` Yee grid.",
+        json_schema_extra={"units": CONDUCTIVITY},
+    )
+    structure_index_x: SpatialDataArray = Field(
+        title="Structure Index (x)",
+        description="Owning structure index at each ``Ex`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+    structure_index_y: SpatialDataArray = Field(
+        title="Structure Index (y)",
+        description="Owning structure index at each ``Ey`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+    structure_index_z: SpatialDataArray = Field(
+        title="Structure Index (z)",
+        description="Owning structure index at each ``Ez`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+
+    @property
+    def field_components(self) -> dict[str, DataArray]:
+        """Maps the field, permittivity, conductivity, and structure-index components to their
+        data."""
+        return {
+            "Ex": self.Ex,
+            "Ey": self.Ey,
+            "Ez": self.Ez,
+            "eps_xx": self.eps_xx,
+            "eps_yy": self.eps_yy,
+            "eps_zz": self.eps_zz,
+            "sigma_xx": self.sigma_xx,
+            "sigma_yy": self.sigma_yy,
+            "sigma_zz": self.sigma_zz,
+            "structure_index_x": self.structure_index_x,
+            "structure_index_y": self.structure_index_y,
+            "structure_index_z": self.structure_index_z,
+        }
+
+    @property
+    def grid_locations(self) -> dict[str, str]:
+        """Maps each component to the string key of its grid location on the Yee lattice."""
+        locations = {name: name for name in FIELD_STRUCTURE_E_COMPONENTS}
+        for e_name, eps_name, sigma_name, index_name in zip(
+            FIELD_STRUCTURE_E_COMPONENTS,
+            FIELD_STRUCTURE_EPS_COMPONENTS,
+            FIELD_STRUCTURE_SIGMA_COMPONENTS,
+            FIELD_STRUCTURE_INDEX_COMPONENTS,
+        ):
+            locations[eps_name] = e_name
+            locations[sigma_name] = e_name
+            locations[index_name] = e_name
+        return locations
+
+    @property
+    def symmetry_eigenvalues(self) -> dict[str, Callable[[Axis], float] | None]:
+        """Maps components to their symmetry eigenvalues (``None`` = invariant under reflection)."""
+        e_eigenvalues = em_field_symmetry_eigenvalues()
+        eigenvalues = {name: e_eigenvalues[name] for name in FIELD_STRUCTURE_E_COMPONENTS}
+        # the applied material and structure ownership are scalar fields, invariant under
+        # reflection
+        for name in (
+            *FIELD_STRUCTURE_EPS_COMPONENTS,
+            *FIELD_STRUCTURE_SIGMA_COMPONENTS,
+            *FIELD_STRUCTURE_INDEX_COMPONENTS,
+        ):
+            eigenvalues[name] = None
+        return eigenvalues
+
+    @property
+    def nearest_neighbor_components(self) -> set[str]:
+        """Structure-ownership indices are categorical, so regridding must snap to the nearest
+        owning structure rather than linearly interpolating (blended) index values."""
+        return set(FIELD_STRUCTURE_INDEX_COMPONENTS)
+
+    @property
+    def phase_components(self) -> set[str]:
+        """Only the electric field carries a phase; the material and structure-ownership
+        components are left untouched by a global phase shift."""
+        return set(FIELD_STRUCTURE_E_COMPONENTS)
+
+
+class ModeStructureDataset(AbstractMediumPropertyDataset):
+    """Dataset storing permittivity and structure-ownership components, without fields.
+
+    What a :class:`.ModeStructureMonitor` records: the diagonal complex relative permittivity
+    ``eps_xx``/``eps_yy``/``eps_zz`` and the per-Yee-component ownership maps
+    ``structure_index_x``/``structure_index_y``/``structure_index_z`` (``-1`` for the background
+    medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for
+    ``simulation.structures[i]``), each on its native Yee grid. The electric
+    field is not recorded here: it is paired in from the ordinary mode result at read time (see
+    :meth:`.ModeSimulationData.field_structure`), which is why this dataset is the permittivity
+    half of :class:`.FieldStructureDataset` rather than the whole matched set.
+    """
+
+    structure_index_x: SpatialDataArray = Field(
+        title="Structure Index (x)",
+        description="Owning structure index at each ``Ex`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+    structure_index_y: SpatialDataArray = Field(
+        title="Structure Index (y)",
+        description="Owning structure index at each ``Ey`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+    structure_index_z: SpatialDataArray = Field(
+        title="Structure Index (z)",
+        description="Owning structure index at each ``Ez`` Yee point; ``-1`` for the background "
+        "medium, ``-2`` for a lumped element or an automatic PEC frame, ``i`` for "
+        "``simulation.structures[i]``.",
+    )
+
+    @property
+    def field_components(self) -> dict[str, DataArray]:
+        """Maps the permittivity and structure-index components to their data."""
+        return {
+            name: getattr(self, name)
+            for name in (*FIELD_STRUCTURE_EPS_COMPONENTS, *FIELD_STRUCTURE_INDEX_COMPONENTS)
+        }
+
+    @property
+    def grid_locations(self) -> dict[str, str]:
+        """Maps each component to the string key of its grid location on the Yee lattice."""
+        return {
+            "eps_xx": "Ex",
+            "eps_yy": "Ey",
+            "eps_zz": "Ez",
+            "structure_index_x": "Ex",
+            "structure_index_y": "Ey",
+            "structure_index_z": "Ez",
+        }
+
+    @property
+    def symmetry_eigenvalues(self) -> dict[str, Callable[[Axis], float] | None]:
+        """Permittivity and structure ownership are scalars, invariant under reflection."""
+        return dict.fromkeys(
+            (*FIELD_STRUCTURE_EPS_COMPONENTS, *FIELD_STRUCTURE_INDEX_COMPONENTS), None
+        )
+
+    @property
+    def nearest_neighbor_components(self) -> set[str]:
+        """Structure-ownership indices are categorical, so regridding must snap to the nearest
+        owning structure rather than linearly interpolating (blended) index values."""
+        return set(FIELD_STRUCTURE_INDEX_COMPONENTS)
 
 
 class TimeDataset(Dataset):

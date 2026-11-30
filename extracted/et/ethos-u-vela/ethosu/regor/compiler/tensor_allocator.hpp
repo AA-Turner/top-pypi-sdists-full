@@ -37,7 +37,7 @@ class IncrementalLinearAllocator
 {
 public:
     IncrementalLinearAllocator(const std::string &name) : _name(name) {}
-    Address Allocate(LiveRangeGraph *lrGraph, int alignment, bool verboseAllocation);
+    Address Allocate(LiveRangeGraph *lrGraph, int alignment);
 
 private:
     std::string _name;
@@ -46,10 +46,12 @@ private:
     Address _highestAddress = 0;
 };
 
+void PrintAllocation(const MemArea &memArea, LiveRangeGraph &lrGraph, Address totalSize,
+    Address sizeLimit = std::numeric_limits<Address>::max());
+
 // Allocates addresses to the tensors involved in the given operations/mem area(s)
 // using the given tensor allocation algorithm.
-void AllocateTensors(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule,
-    LiveRangeGraph &lrGraph, const MemArea &memArea, TensorAllocator allocator, int alignment, bool verboseAllocation,
-    Address sizeLimit = std::numeric_limits<Address>::max());
+Address AllocateTensors(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule, LiveRangeGraph &lrGraph,
+    const MemArea &memArea, TensorAllocator allocator, int alignment, Address sizeLimit = std::numeric_limits<Address>::max());
 
 }  // namespace regor

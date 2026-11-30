@@ -33,6 +33,7 @@ from .literals import (
     IndexStatusType,
     IndexType,
     LegalHoldStatusType,
+    LifecycleDeleteAfterEventType,
     MpaRevokeSessionStatusType,
     MpaSessionStatusType,
     RecoveryPointStatusType,
@@ -104,6 +105,8 @@ __all__ = (
     "CreateFrameworkOutputTypeDef",
     "CreateLegalHoldInputTypeDef",
     "CreateLegalHoldOutputTypeDef",
+    "CreateLocalBackupVaultInputTypeDef",
+    "CreateLocalBackupVaultOutputTypeDef",
     "CreateLogicallyAirGappedBackupVaultInputTypeDef",
     "CreateLogicallyAirGappedBackupVaultOutputTypeDef",
     "CreateReportPlanInputTypeDef",
@@ -296,6 +299,7 @@ __all__ = (
     "ListTieringConfigurationsInputPaginateTypeDef",
     "ListTieringConfigurationsInputTypeDef",
     "ListTieringConfigurationsOutputTypeDef",
+    "LocalBackupConfigurationTypeDef",
     "PaginatorConfigTypeDef",
     "ProtectedResourceConditionsOutputTypeDef",
     "ProtectedResourceConditionsTypeDef",
@@ -321,6 +325,9 @@ __all__ = (
     "ReportSettingOutputTypeDef",
     "ReportSettingTypeDef",
     "ReportSettingUnionTypeDef",
+    "ReportsInS3ConfigurationOutputTypeDef",
+    "ReportsInS3ConfigurationTypeDef",
+    "ReportsInS3ConfigurationUnionTypeDef",
     "ResourceSelectionOutputTypeDef",
     "ResourceSelectionTypeDef",
     "ResourceSelectionUnionTypeDef",
@@ -427,7 +434,7 @@ class LifecycleTypeDef(TypedDict):
     MoveToColdStorageAfterDays: NotRequired[int]
     DeleteAfterDays: NotRequired[int]
     OptInToArchiveForSupportedResources: NotRequired[bool]
-    DeleteAfterEvent: NotRequired[Literal["DELETE_AFTER_COPY"]]
+    DeleteAfterEvent: NotRequired[LifecycleDeleteAfterEventType]
 
 
 class RecoveryPointCreatorTypeDef(TypedDict):
@@ -450,6 +457,12 @@ class ScanSettingOutputTypeDef(TypedDict):
     MalwareScanner: NotRequired[Literal["GUARDDUTY"]]
     ResourceTypes: NotRequired[list[str]]
     ScannerRoleArn: NotRequired[str]
+
+
+class LocalBackupConfigurationTypeDef(TypedDict):
+    DeleteAfterDays: int
+    BackupToLocalVaultOnly: NotRequired[bool]
+    DeleteAfterNextBackup: NotRequired[bool]
 
 
 class ScanActionTypeDef(TypedDict):
@@ -490,6 +503,7 @@ class BackupVaultListMemberTypeDef(TypedDict):
     MaxRetentionDays: NotRequired[int]
     LockDate: NotRequired[datetime]
     EncryptionKeyType: NotRequired[EncryptionKeyTypeType]
+    ApplianceArn: NotRequired[str]
 
 
 class CalculatedLifecycleTypeDef(TypedDict):
@@ -556,6 +570,14 @@ class CreateBackupVaultInputTypeDef(TypedDict):
     BackupVaultName: str
     BackupVaultTags: NotRequired[Mapping[str, str]]
     EncryptionKeyArn: NotRequired[str]
+    CreatorRequestId: NotRequired[str]
+
+
+class CreateLocalBackupVaultInputTypeDef(TypedDict):
+    ApplianceArn: str
+    BackupVaultName: str
+    EncryptionKeyArn: str
+    BackupVaultTags: NotRequired[Mapping[str, str]]
     CreatorRequestId: NotRequired[str]
 
 
@@ -775,6 +797,13 @@ class GetBackupVaultAccessPolicyInputTypeDef(TypedDict):
 
 class GetBackupVaultNotificationsInputTypeDef(TypedDict):
     BackupVaultName: str
+
+
+class ReportsInS3ConfigurationOutputTypeDef(TypedDict):
+    BucketName: str
+    ExpectedBucketOwner: str
+    ResourceTypes: list[str]
+    KeyPrefix: NotRequired[str]
 
 
 class GetLegalHoldInputTypeDef(TypedDict):
@@ -1107,12 +1136,6 @@ class PutBackupVaultLockConfigurationInputTypeDef(TypedDict):
     ChangeableForDays: NotRequired[int]
 
 
-class PutBackupVaultNotificationsInputTypeDef(TypedDict):
-    BackupVaultName: str
-    SNSTopicArn: str
-    BackupVaultEvents: Sequence[BackupVaultEventType]
-
-
 class PutRestoreValidationResultInputTypeDef(TypedDict):
     RestoreJobId: str
     ValidationStatus: RestoreValidationStatusType
@@ -1152,6 +1175,13 @@ class ReportSettingTypeDef(TypedDict):
     Accounts: NotRequired[Sequence[str]]
     OrganizationUnits: NotRequired[Sequence[str]]
     Regions: NotRequired[Sequence[str]]
+
+
+class ReportsInS3ConfigurationTypeDef(TypedDict):
+    BucketName: str
+    ExpectedBucketOwner: str
+    ResourceTypes: Sequence[str]
+    KeyPrefix: NotRequired[str]
 
 
 class ResourceSelectionOutputTypeDef(TypedDict):
@@ -1460,6 +1490,13 @@ class CreateFrameworkOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class CreateLocalBackupVaultOutputTypeDef(TypedDict):
+    BackupVaultName: str
+    BackupVaultArn: str
+    CreationDate: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class CreateLogicallyAirGappedBackupVaultOutputTypeDef(TypedDict):
     BackupVaultName: str
     BackupVaultArn: str
@@ -1561,6 +1598,7 @@ class DescribeBackupJobOutputTypeDef(TypedDict):
     ResourceName: str
     InitiationDate: datetime
     MessageCategory: str
+    JobStatusCode: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1603,14 +1641,6 @@ class GetBackupVaultAccessPolicyOutputTypeDef(TypedDict):
     BackupVaultName: str
     BackupVaultArn: str
     Policy: str
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
-class GetBackupVaultNotificationsOutputTypeDef(TypedDict):
-    BackupVaultName: str
-    BackupVaultArn: str
-    SNSTopicArn: str
-    BackupVaultEvents: list[BackupVaultEventType]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1936,6 +1966,7 @@ class DescribeBackupVaultOutputTypeDef(TypedDict):
     MpaSessionArn: str
     LatestMpaApprovalTeamUpdate: LatestMpaApprovalTeamUpdateTypeDef
     EncryptionKeyType: EncryptionKeyTypeType
+    ApplianceArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -2089,6 +2120,15 @@ class ListFrameworksOutputTypeDef(TypedDict):
     Frameworks: list[FrameworkTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class GetBackupVaultNotificationsOutputTypeDef(TypedDict):
+    BackupVaultName: str
+    BackupVaultArn: str
+    SNSTopicArn: str
+    BackupVaultEvents: list[BackupVaultEventType]
+    ReportsInS3: ReportsInS3ConfigurationOutputTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 IndexActionUnionTypeDef = Union[IndexActionTypeDef, IndexActionOutputTypeDef]
@@ -2400,6 +2440,9 @@ class ReportPlanTypeDef(TypedDict):
 
 
 ReportSettingUnionTypeDef = Union[ReportSettingTypeDef, ReportSettingOutputTypeDef]
+ReportsInS3ConfigurationUnionTypeDef = Union[
+    ReportsInS3ConfigurationTypeDef, ReportsInS3ConfigurationOutputTypeDef
+]
 
 
 class TieringConfigurationTypeDef(TypedDict):
@@ -2467,6 +2510,7 @@ class BackupRuleTypeDef(TypedDict):
     ScheduleExpressionTimezone: NotRequired[str]
     IndexActions: NotRequired[list[IndexActionOutputTypeDef]]
     ScanActions: NotRequired[list[ScanActionTypeDef]]
+    LocalBackupConfiguration: NotRequired[LocalBackupConfigurationTypeDef]
 
 
 class ListBackupJobsOutputTypeDef(TypedDict):
@@ -2591,6 +2635,7 @@ class BackupRuleInputTypeDef(TypedDict):
     ScheduleExpressionTimezone: NotRequired[str]
     IndexActions: NotRequired[Sequence[IndexActionUnionTypeDef]]
     ScanActions: NotRequired[Sequence[ScanActionTypeDef]]
+    LocalBackupConfiguration: NotRequired[LocalBackupConfigurationTypeDef]
 
 
 class RestoreTestingSelectionForGetTypeDef(TypedDict):
@@ -2654,6 +2699,13 @@ class UpdateReportPlanInputTypeDef(TypedDict):
     ReportDeliveryChannel: NotRequired[ReportDeliveryChannelUnionTypeDef]
     ReportSetting: NotRequired[ReportSettingUnionTypeDef]
     IdempotencyToken: NotRequired[str]
+
+
+class PutBackupVaultNotificationsInputTypeDef(TypedDict):
+    BackupVaultName: str
+    SNSTopicArn: str
+    BackupVaultEvents: Sequence[BackupVaultEventType]
+    ReportsInS3: NotRequired[ReportsInS3ConfigurationUnionTypeDef]
 
 
 class GetTieringConfigurationOutputTypeDef(TypedDict):

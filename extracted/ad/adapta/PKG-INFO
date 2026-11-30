@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: adapta
-Version: 5.3.9
+Version: 5.3.10
 Summary: Logging, data connectors, monitoring, secret handling and general lifehacks to make data people lives easier.
 Author: ECCO Data & AI
 Author-email: ECCO Data & AI <esdsupport@ecco.com>
@@ -42,6 +42,7 @@ Requires-Dist: openpyxl>=3.0,<4 ; extra == 'excel'
 Requires-Dist: hvac~=0.11.2 ; extra == 'hashicorp'
 Requires-Dist: mlflow-skinny~=2.17.0 ; extra == 'ml'
 Requires-Dist: snowflake-connector-python>=3.4.0,<4 ; extra == 'snowflake'
+Requires-Dist: pyjwt>=2,<3 ; extra == 'snowflake'
 Requires-Dist: cassandra-driver~=3.30.0 ; extra == 'storage-cassandra'
 Requires-Dist: deltalake>=0.18.1,<0.19 ; extra == 'storage-delta'
 Requires-Dist: pyiceberg>=0.11.1,<0.13 ; extra == 'storage-iceberg'

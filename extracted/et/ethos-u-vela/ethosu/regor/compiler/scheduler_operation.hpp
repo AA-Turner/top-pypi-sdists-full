@@ -95,6 +95,7 @@ struct SchedulerTensor
 private:
     int allocatedSize = 0;
     Address allocatedAddress = -1;
+    bool hasInitialData = false;
 
 public:
     std::shared_ptr<Tensor> srcTensor;
@@ -184,7 +185,10 @@ public:
         return internalName;
     }
 
-    bool IsConstant() const { return bufferView.HasBuffer() && bufferView.Buffer()->Size(); }
+    void SetHasInitialData(bool value) { hasInitialData = value; }
+    bool HasInitialData() const { return hasInitialData; }
+
+    bool IsConstant() const { return bufferView.HasBuffer() && bufferView.Buffer()->Size() && !hasInitialData; }
 };
 
 
@@ -252,8 +256,16 @@ class SchedulerOperation : public Attributable
     friend class SchedulerPacking;
     friend class Scheduler;
     std::unique_ptr<class Kernel> _kernel;
+    std::unique_ptr<ArchitectureOpGroup> _opGroup;
+    class SchedulerOperation *_parent = nullptr;
 
 public:
+    enum OpScope
+    {
+        ChildOps,
+        AllOps,
+    };
+
     OpType _type;
     int _index = -1;  // Execution index
     bool _npuOp = false;
@@ -261,12 +273,9 @@ public:
     void *_srcKey = nullptr;
     int _primaryIfmIndex = 0;
     AccumulatorControl _accumulatorControl;
-    const class SchedulerOperation *_parent = nullptr;
     std::vector<std::unique_ptr<SchedulerOperation>> _subOps;  // activations or Ethos-U85 chained ops
     ordered_map<TensorUsage, SchedulerConnection> inputs;
     ordered_map<TensorUsage, SchedulerConnection> outputs;
-    std::unique_ptr<ArchitectureOpGroup> _opGroup;
-    int _opGroupKey = 0;
     int weightDepthOffset = 0;
 
 private:
@@ -299,7 +308,7 @@ public:
     void SetAccumulatorMode(const AccumulatorControl &accumulatorControl) { _accumulatorControl = accumulatorControl; }
 
     const class SchedulerOperation *Parent() const { return _parent; }
-    void SetParent(const class SchedulerOperation *parent) { _parent = parent; }
+    void SetParent(class SchedulerOperation *parent) { _parent = parent; }
 
     int PrimaryIfmIndex() const { return _primaryIfmIndex; }
     void SetPrimaryIfmIndex(int index) { _primaryIfmIndex = index; }
@@ -390,62 +399,75 @@ public:
     SchedulerConnection *OFM() { return &outputs.at(TensorUsage::OFM); }
     const SchedulerConnection *OFM() const { return &outputs.at(TensorUsage::OFM); }
 
-    void AddSubOp(std::unique_ptr<SchedulerOperation> subOp) { _subOps.push_back(std::move(subOp)); }
+    void AddSubOp(std::unique_ptr<SchedulerOperation> subOp)
+    {
+        assert(subOp);
+        subOp->SetParent(this);
+        _subOps.push_back(std::move(subOp));
+    }
 
     const std::vector<std::unique_ptr<SchedulerOperation>> &SubOps() const { return _subOps; }
-    const SchedulerConnection *FinalSubOFM() const { return _subOps.empty() ? OFM() : _subOps.back()->FinalSubOFM(); }
+    const SchedulerConnection *GroupOFM() const { return _subOps.empty() ? OFM() : _subOps.back()->GroupOFM(); }
 
-    ArchitectureOpGroup *OpGroup() const
+    template<typename FUNC>
+    void ForEachOp(FUNC fn, OpScope scope = ChildOps) const
     {
-        if ( _parent )
-        {
-            return _parent->OpGroup();
-        }
-        return _opGroup.get();
-    };
+        ForEachOp(this, fn, scope);
+    }
+
+    template<typename FUNC>
+    void ForEachOp(FUNC fn, OpScope scope = ChildOps)
+    {
+        ForEachOp(this, fn, scope);
+    }
+
+    // Stops traversal when fn returns true
+    template<typename FUNC>
+    void ForEachOpUntil(FUNC fn, OpScope scope = ChildOps) const
+    {
+        ForEachOp<const SchedulerOperation, FUNC, true>(this, fn, scope);
+    }
+
+    template<typename FUNC>
+    void ForEachOpUntil(FUNC fn, OpScope scope = ChildOps)
+    {
+        ForEachOp<SchedulerOperation, FUNC, true>(this, fn, scope);
+    }
+
+    SchedulerOperation *GroupParent() { return GroupParent(this); };
+    const SchedulerOperation *GroupParent() const { return GroupParent(this); };
+
+    ArchitectureOpGroup *OpGroup() const { return GroupParent()->_opGroup.get(); };
 
     // Returns connections for which live range calculation is needed
     std::vector<std::pair<TensorUsage, SchedulerTensor *>> LiveRangeTensors() const
     {
+        assert(!_parent && "Root queries only");
         std::vector<std::pair<TensorUsage, SchedulerTensor *>> liveTensors;
-        for ( const auto *list : {&inputs, &outputs} )
-        {
-            for ( const auto &item : list->pairs() )
+        auto *opGroup = OpGroup();
+        ForEachOp(
+            [&, this](const SchedulerOperation *op)
             {
-                auto usage = item.first & TensorUsage::TypeMask;
-                if ( usage == TensorUsage::IFM || usage == TensorUsage::OFM || usage == TensorUsage::LUT || usage == TensorUsage::Scratch )
+                for ( const auto *list : {&op->inputs, &op->outputs} )
                 {
-                    if ( _opGroup == nullptr || _opGroup->NeedsAllocation(item.second.tensor->uid) )
+                    for ( const auto &item : list->pairs() )
                     {
-                        liveTensors.push_back(std::make_pair(item.first, item.second.tensor.get()));
-                    }
-                }
-            }
-        }
-        // live-tensors from sub-operations
-        for ( const auto &subOp : SubOps() )
-        {
-            for ( const auto *list : {&subOp->inputs, &subOp->outputs} )
-            {
-                for ( const auto &item : list->pairs() )
-                {
-                    auto usage = item.first & TensorUsage::TypeMask;
-                    if ( usage == TensorUsage::IFM || usage == TensorUsage::OFM || usage == TensorUsage::LUT || usage == TensorUsage::Scratch )
-                    {
-                        if ( _opGroup == nullptr || _opGroup->NeedsAllocation(item.second.tensor->uid) )
+                        auto usage = item.first & TensorUsage::TypeMask;
+                        if ( usage == TensorUsage::IFM || usage == TensorUsage::OFM || usage == TensorUsage::LUT || usage == TensorUsage::Scratch )
                         {
-                            liveTensors.push_back(std::make_pair(item.first, item.second.tensor.get()));
+                            if ( opGroup == nullptr || opGroup->NeedsAllocation(item.second.tensor->uid) )
+                            {
+                                liveTensors.push_back(std::make_pair(item.first, item.second.tensor.get()));
+                            }
                         }
                     }
                 }
-            }
-        }
+            },
+            AllOps);
         return liveTensors;
     }
 
     void SetOpGroup(std::unique_ptr<ArchitectureOpGroup> &&opGroup) { _opGroup = std::move(opGroup); }
-
-    void SetOpGroupKey(int opGroupKey) { _opGroupKey = opGroupKey; }
 
     bool IsReordering() const
     {
@@ -490,6 +512,37 @@ public:
     }
 
     bool IsDisconnected() const { return inputs.empty() && outputs.empty(); }
+
+private:
+    template<typename OP, typename FUNC, bool ABORTABLE = false>
+    static void ForEachOp(OP *op, FUNC &fn, OpScope scope)
+    {
+        if ( scope == AllOps )
+        {
+            if constexpr ( !ABORTABLE ) fn(op);
+            else if ( fn(op) ) return;
+        }
+
+        for ( const auto &subOp : op->_subOps )
+        {
+            OP *p = subOp.get();  // Preserves const
+            if constexpr ( !ABORTABLE ) fn(p);
+            else if ( fn(p) ) return;
+            assert(p->_subOps.empty() && "Unexpected additional nesting");
+        }
+    }
+
+    template<typename OP>
+    static OP *GroupParent(OP *op)
+    {
+        // Parents are currently the only considered holders of an op group
+        if ( op->_parent )
+        {
+            assert(!!op->_parent->_opGroup);
+            return op->_parent;
+        }
+        return op;
+    }
 };
 
 /// <summary>

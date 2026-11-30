@@ -5,18 +5,19 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from flexcompute.em.numerical.raw import field_data as field_data_numerics
+from flexcompute.em.numerical.raw import mode as mode_numerics
 from numpy.typing import NDArray
 
 from tidy3d.components.base import Tidy3dBaseModel
-from tidy3d.components.data.utils import _complex_power_flow_numpy, _dot_numpy, _outer_dot_numpy
 from tidy3d.constants import C_0, ETA_0, fp_eps, pec_val
+from tidy3d.log import log
 
 from .derivatives import create_d_matrices as d_mats
 from .derivatives import create_s_matrices as s_mats
-from .transforms import angled_transform, radial_transform
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from typing import Literal
 
     from scipy import sparse as sp
@@ -33,8 +34,8 @@ TOL_DEGENERATE_CANDIDATE = 1e3 * TOL_EIGS
 TOL_NEEDS_ORTHOGONALIZATION = 1e2 * TOL_EIGS
 # Tolerance for deciding on the matrix to be diagonal or tensorial
 TOL_TENSORIAL = 1e-6
-# Re(P_z) must exceed this fraction of |P_z| to be a reliable direction indicator;
-# below this, the mode is treated as lossless-evanescent (Re(P_z) ≈ 0 by physics).
+# Re(P_z) must exceed this fraction of the mode's self-product |0.5 * integral(E x H)| to be a
+# reliable direction indicator; below this, the mode carries no power (Re(P_z) ≈ 0 by physics).
 TOL_POWER_FLOW_DIRECTION = 1e2 * TOL_EIGS
 # shift target neff by this value, both rel and abs, whichever results in larger shift
 TARGET_SHIFT = 10 * fp_eps
@@ -53,6 +54,15 @@ TENSORIAL_SOLVER_ERROR_MSG = (
     "The fully tensorial mode solver is required for fully anisotropic media "
     "or non-zero 'angle_theta' in the 'ModeSpec', but it is not available in the base "
     "'tidy3d' package. To run locally, please install 'tidy3d-extras' using "
+    r"'pip install tidy3d\[extras]' and ensure 'config.simulation.use_local_subpixel' "
+    "is not set to 'False'. Alternatively, you can run the mode solver "
+    "through the Tidy3D server using 'web.run(...)'."
+)
+
+# Error message for bent and angled mode planes when tidy3d-extras is not available or disabled
+COORDINATE_TRANSFORM_ERROR_MSG = (
+    "Solving for modes with a 'bend_radius' or a non-zero 'angle_theta' in the 'ModeSpec' "
+    "requires 'tidy3d-extras'. To run locally, please install it using "
     r"'pip install tidy3d\[extras]' and ensure 'config.simulation.use_local_subpixel' "
     "is not set to 'False'. Alternatively, you can run the mode solver "
     "through the Tidy3D server using 'web.run(...)'."
@@ -79,7 +89,6 @@ class EigSolver(Tidy3dBaseModel):
         split_curl_scaling: ArrayFloat | None = None,
         symmetry: tuple[int, int] = (0, 0),
         direction: Literal["+", "-"] = "+",
-        solver_basis_fields: ArrayComplex | None = None,
         plane_center: tuple[float, float] | None = None,
     ) -> tuple[ArrayComplex, ArrayComplex, EpsSpecType]:
         """
@@ -114,8 +123,6 @@ class EigSolver(Tidy3dBaseModel):
             2) in postprocessing: apply scaling^-1 to eigenvector to obtain E
         direction : Union["+", "-"]
             Direction of mode propagation.
-        solver_basis_fields
-            If provided, solve for modes in this basis.
         plane_center
             The center of the mode plane along the tangential axes of the global simulation. Used
             in case of bend modes to offset the coordinates correctly w.r.t. the bend radius, which
@@ -131,7 +138,6 @@ class EigSolver(Tidy3dBaseModel):
 
         num_modes = mode_spec.num_modes
         bend_radius = mode_spec.bend_radius
-        bend_axis = mode_spec.bend_axis
         angle_theta = mode_spec.angle_theta
         angle_phi = mode_spec.angle_phi
         omega = 2 * np.pi * freq
@@ -181,24 +187,17 @@ class EigSolver(Tidy3dBaseModel):
         else:
             mu_tensor = np.copy(identity_tensor)
 
-        # Get Jacobian of all coordinate transformations. Initialize as identity (same as mu so far)
-        jac_e = np.real(np.copy(identity_tensor))
-        jac_h = np.real(np.copy(identity_tensor))
-
-        if np.abs(angle_theta) > 0:
-            new_coords, jac_e, jac_h = angled_transform(new_coords, angle_theta, angle_phi)
-
-        if bend_radius is not None:
-            if plane_center is None:
+        # Transform a bent or angled plane into coordinates in which the waveguide is straight.
+        jacobians = None
+        if np.abs(angle_theta) > 0 or bend_radius is not None:
+            if bend_radius is not None and plane_center is None:
                 raise ValueError(
                     "When using a nonzero 'bend_radius', the 'plane_center' must also "
                     "be provided to correctly offset the coordinates."
                 )
-            new_coords, jac_e_tmp, jac_h_tmp = radial_transform(
-                new_coords, bend_radius, bend_axis, plane_center
+            new_coords, eps_tensor, mu_tensor, jacobians = cls._transform_material(
+                new_coords, eps_tensor, mu_tensor, mode_spec, plane_center
             )
-            jac_e = np.einsum("ij...,jp...->ip...", jac_e_tmp, jac_e)
-            jac_h = np.einsum("ij...,jp...->ip...", jac_h_tmp, jac_h)
 
         """We also need to keep track of the transformation of the k-vector. This is
         the eigenvalue of the momentum operator assuming some sort of translational invariance and is
@@ -206,23 +205,13 @@ class EigSolver(Tidy3dBaseModel):
         waveguide, there is strictly speaking no k-vector in the original coordinates as the system
         is not translationally invariant there. However, if we define kz = R k_phi, then the
         effective index approaches that for a straight-waveguide in the limit of infinite radius.
-        Since we use w = R phi in the radial_transform, there is nothing else needed in the k transform.
-        For the angled_transform, the transformation between k-vectors follows from writing the field as
+        Since we use w = R phi in the bend transform, there is nothing else needed in the k transform.
+        For the angled transform, the transformation between k-vectors follows from writing the field as
         E' exp(i k_p w) in transformed coordinates, and identifying this with
         E exp(i k_x x + i k_y y + i k_z z) in the original ones."""
         kxy = np.cos(angle_theta) ** 2
         kz = np.cos(angle_theta) * np.sin(angle_theta)
         kp_to_k = np.array([kxy * np.sin(angle_phi), kxy * np.cos(angle_phi), kz])
-
-        # Transform epsilon and mu
-        jac_e_det = np.linalg.det(np.moveaxis(jac_e, [0, 1], [-2, -1]))
-        jac_h_det = np.linalg.det(np.moveaxis(jac_h, [0, 1], [-2, -1]))
-        eps_tensor = np.einsum("ij...,jp...->ip...", jac_e, eps_tensor)  # J.dot(eps)
-        eps_tensor = np.einsum("ij...,pj...->ip...", eps_tensor, jac_e)  # (J.dot(eps)).dot(J.T)
-        eps_tensor /= jac_e_det
-        mu_tensor = np.einsum("ij...,jp...->ip...", jac_h, mu_tensor)
-        mu_tensor = np.einsum("ij...,pj...->ip...", mu_tensor, jac_h)
-        mu_tensor /= jac_h_det
 
         # # Uncomment block to force eps and mu to be translationally invariant into the PML.
         # # This may be important for bends as the jacobian transformation breaks the invariance, but
@@ -269,25 +258,6 @@ class EigSolver(Tidy3dBaseModel):
         else:
             target_neff_p *= 1 + TARGET_SHIFT
 
-        # preprocess solver_basis_fields
-        basis_E = None
-        if solver_basis_fields is not None:
-            basis_E = solver_basis_fields[:3, ...]
-            try:
-                basis_E = basis_E.reshape((3, Nx * Ny, num_modes))
-            except ValueError:
-                raise ValueError(
-                    "Shape mismatch between 'basis_fields' and requested mode data. "
-                    "Make sure the mode solvers are set up the same, and that the "
-                    "basis mode solver data has 'colocate=False'."
-                ) from None
-            if split_curl_scaling is not None:
-                basis_E = cls.split_curl_field_postprocess_inverse(split_curl_scaling, basis_E)
-            jac_e_inv = np.moveaxis(
-                np.linalg.inv(np.moveaxis(jac_e, [0, 1], [-2, -1])), [-2, -1], [0, 1]
-            )
-            basis_E = np.sum(jac_e_inv[..., None] * basis_E[:, None, ...], axis=0)
-
         # Solve for the modes
         E, H, neff, keff, eps_spec = cls.solver_em(
             Nx,
@@ -300,17 +270,17 @@ class EigSolver(Tidy3dBaseModel):
             precision,
             direction,
             enable_incidence_matrices,
-            basis_E=basis_E,
             dls=dls,
             dmin_pmc=dmin_pmc,
         )
 
-        # Transform back to original axes, E = J^T E'
-        E = np.sum(jac_e[..., None] * E[:, None, ...], axis=0)
+        # Transform back to the original coordinates
+        if jacobians is not None:
+            E = cls._transform_fields(jacobians[0], E)
+            H = cls._transform_fields(jacobians[1], H)
         if split_curl_scaling is not None:
             E = cls.split_curl_field_postprocess(split_curl_scaling, E)
         E = E.reshape((3, Nx, Ny, 1, num_modes))
-        H = np.sum(jac_h[..., None] * H[:, None, ...], axis=0)
         H = H.reshape((3, Nx, Ny, 1, num_modes))
 
         fields = np.stack((E, H), axis=0)
@@ -325,6 +295,46 @@ class EigSolver(Tidy3dBaseModel):
         return fields, neff + 1j * keff, eps_spec
 
     @classmethod
+    def _transform_material(
+        cls,
+        coords: tuple[ArrayFloat, ArrayFloat],
+        eps_tensor: ArrayComplex,
+        mu_tensor: ArrayComplex,
+        mode_spec: ModeSolverType,
+        plane_center: tuple[float, float] | None,
+    ) -> tuple[tuple[ArrayFloat, ArrayFloat], ArrayComplex, ArrayComplex, Any]:
+        """Coordinates and material tensors of a bent or angled plane, transformed such that the
+        waveguide is straight, and the Jacobians ``_transform_fields`` takes for E and H."""
+        raise NotImplementedError(COORDINATE_TRANSFORM_ERROR_MSG)
+
+    @classmethod
+    def _transform_fields(cls, jacobian: Any, fields: ArrayComplex) -> ArrayComplex:
+        """Fields of shape ``(3, N, num_modes)`` solved in the transformed coordinates, in the
+        original ones."""
+        raise NotImplementedError(COORDINATE_TRANSFORM_ERROR_MSG)
+
+    @staticmethod
+    def replace_pec_with_good_conductor(
+        material_response: ArrayComplex, pec_scaled_val: float
+    ) -> ArrayComplex:
+        """Replace the PEC entries of a permittivity or permeability tensor by a
+        high-conductivity model.
+
+        PEC is encoded as the sentinel ``pec_val``, which is real, and stays real up to rounding
+        under the real-valued Jacobian of the angled and bend coordinate transforms. A physical
+        good conductor instead reaches a large magnitude through its imaginary part
+        ``sigma / (omega * eps_0)``, which grows without bound toward low frequency. Requiring an
+        imaginary part negligible against the real one therefore selects the sentinel entries
+        alone, no matter how conductive the physical media on the plane are.
+        """
+        material_response = material_response.astype(complex)
+        is_pec = (np.abs(material_response) >= GOOD_CONDUCTOR_THRESHOLD * abs(pec_val)) & (
+            np.abs(material_response.imag) <= fp_eps * np.abs(material_response.real)
+        )
+        material_response[is_pec] = 1 + 1j * pec_scaled_val
+        return material_response
+
+    @classmethod
     def solver_em(
         cls,
         Nx: int,
@@ -337,7 +347,6 @@ class EigSolver(Tidy3dBaseModel):
         mat_precision: Literal["single", "double"],
         direction: Literal["+", "-"],
         enable_incidence_matrices: bool,
-        basis_E: ArrayComplex | None,
         dls: tuple[Sequence[ArrayFloat], Sequence[ArrayFloat]],
         dmin_pmc: Sequence[bool] | None = None,
     ) -> tuple[ArrayComplex, ArrayComplex, ArrayFloat, ArrayFloat, EpsSpecType]:
@@ -364,8 +373,6 @@ class EigSolver(Tidy3dBaseModel):
             Single or double-point precision in eigensolver.
         direction : Union["+", "-"]
             Direction of mode propagation.
-        basis_E: np.ndarray
-            Basis for mode solving.
         dls: Tuple[List[np.ndarray], List[np.ndarray]]
             Primal and dual grid steps along each of the two tangential dimensions.
         dmin_pmc: List[bool]
@@ -382,7 +389,9 @@ class EigSolver(Tidy3dBaseModel):
         keff : np.ndarray
             Imaginary part of the effective index, shape (num_modes, ).
         eps_spec : Union["diagonal", "tensorial_real", "tensorial_complex"]
-            Permittivity characterization on the mode solver's plane.
+            Operator classification on the mode solver's plane. The historical
+            ``tensorial_complex`` label also covers real nonreciprocal operators because
+            both cases require an independent backward solve.
         """
 
         # In the matrices P and Q below, they contain terms ``epsilon_parallel`` or
@@ -392,23 +401,20 @@ class EigSolver(Tidy3dBaseModel):
         pec_scaling = max(1, max([np.max(abs(f)) for f in der_mats]) ** 2)
         pec_scaled_val = min(GOOD_CONDUCTOR_CUT_OFF, pec_scaling * abs(pec_val))
 
-        # use a high-conductivity model for locations associated with a good conductor
-        def conductivity_model_for_good_conductor(
-            eps: ArrayComplex, threshold: complex = GOOD_CONDUCTOR_THRESHOLD * pec_val
-        ) -> ArrayComplex:
-            """Entries associated with 'eps' are converted to a high-conductivity model."""
-            eps = eps.astype(complex)
-            eps[np.abs(eps) >= abs(threshold)] = 1 + 1j * pec_scaled_val
-            return eps
-
-        eps_tensor = conductivity_model_for_good_conductor(eps_tensor)
-        mu_tensor = conductivity_model_for_good_conductor(mu_tensor)
+        eps_tensor = cls.replace_pec_with_good_conductor(eps_tensor, pec_scaled_val)
+        mu_tensor = cls.replace_pec_with_good_conductor(mu_tensor, pec_scaled_val)
 
         # Determine if ``eps`` and ``mu`` are diagonal or tensorial
         off_diagonals = (np.ones((3, 3)) - np.eye(3)).astype(bool)
         eps_offd = np.abs(eps_tensor[off_diagonals])
         mu_offd = np.abs(mu_tensor[off_diagonals])
         is_tensorial = np.any(eps_offd > TOL_TENSORIAL) or np.any(mu_offd > TOL_TENSORIAL)
+
+        if is_tensorial:
+            if np.any(eps_tensor[2, 2, :] == 0):
+                raise ValueError("Tensorial mode solving requires nonzero epsilon_zz.")
+            if np.any(mu_tensor[2, 2, :] == 0):
+                raise ValueError("Tensorial mode solving requires nonzero mu_zz.")
 
         # Determine if ``eps`` and ``mu`` represent reciprocal media
         is_reciprocal = True
@@ -431,53 +437,65 @@ class EigSolver(Tidy3dBaseModel):
             "mat_precision": mat_precision,
         }
 
-        if basis_E is not None and is_tensorial:
-            raise RuntimeError(
-                "Tensorial eps not yet supported in relative mode solver "
-                "(with basis fields provided)."
-            )
-
-        # Determine if epsilon has complex values (used to select real vs complex tensorial solver)
-        is_eps_complex = cls.isinstance_complex(eps_tensor)
+        # The conjugation shortcut is valid only for a real reciprocal tensorial operator.
+        # Complex permeability and transverse PML stretching make the operator complex even
+        # when epsilon is real; real nonreciprocal tensors also require an independent solve.
+        requires_independent_backward_solve = cls._requires_independent_backward_solve(
+            eps_tensor=eps_tensor,
+            mu_tensor=mu_tensor,
+            der_mats=der_mats,
+            is_reciprocal=is_reciprocal,
+        )
 
         if not is_tensorial:
             eps_spec = "diagonal"
             E, H, neff, keff = cls.solver_diagonal(
                 **base_kwargs,
                 enable_incidence_matrices=enable_incidence_matrices,
-                basis_E=basis_E,
             )
             if direction == "-":
                 H[0] *= -1
                 H[1] *= -1
                 E[2] *= -1
 
-        elif not is_eps_complex:
-            eps_spec = "tensorial_real"
-            E, H, neff, keff = cls.solver_tensorial(
-                **base_kwargs,
-                direction="+",
-                dls=dls,
-                Nxy=(Nx, Ny),
-                dmin_pmc=dmin_pmc,
-            )
-            if direction == "-":
-                E = np.conj(E)
-                H = -np.conj(H)
-
         else:
-            eps_spec = "tensorial_complex"
-            E, H, neff, keff = cls.solver_tensorial(
-                **base_kwargs,
-                direction=direction,
-                dls=dls,
-                Nxy=(Nx, Ny),
-                dmin_pmc=dmin_pmc,
+            eps_spec = (
+                "tensorial_complex" if requires_independent_backward_solve else "tensorial_real"
             )
+
+            def solve_tensorial(
+                num_roots: int,
+            ) -> tuple[ArrayComplex, ArrayComplex, ArrayFloat, ArrayFloat]:
+                kwargs = {
+                    **base_kwargs,
+                    "num_modes": num_roots,
+                    "dls": dls,
+                    "Nxy": (Nx, Ny),
+                    "dmin_pmc": dmin_pmc,
+                }
+                if requires_independent_backward_solve:
+                    return cls.solver_tensorial(**kwargs, direction=direction)
+                E, H, neff, keff = cls.solver_tensorial(**kwargs, direction="+")
+                if direction == "-":
+                    # A real reciprocal operator maps a mode E exp(i k0 n z) to its time reversal
+                    # E* exp(-i k0 n* z), a mode along -z of index n*: the time reversal of a
+                    # mode that decays along +z grows along -z, so keff changes sign.
+                    E = np.conj(E)
+                    H = -np.conj(H)
+                    keff = -keff
+                return E, H, neff, keff
+
+            E, H, neff, keff = solve_tensorial(num_modes)
+            if is_reciprocal:
+                E, H, neff, keff = cls._select_forward_tensorial_roots(
+                    solve_tensorial, E, H, neff, keff, neff_guess, dls, direction
+                )
 
         # We only can orthogonalize reciprocal modes in this manner.
         if is_reciprocal:
             dl_f, dl_b = dls
+            # Clip integration cells at the boundary without changing derivative/PML steps.
+            dl_dual = mode_numerics.integration_dual_steps(dl_f, dl_b)
             all_modes = list(range(num_modes))
             original_shape = E.shape
             E = E.reshape((3, Nx, Ny, num_modes))
@@ -488,27 +506,10 @@ class EigSolver(Tidy3dBaseModel):
             # and degenerate-mode orthogonalization so that members of a degenerate
             # subspace that landed on opposite branches are recognized as degenerate
             # (their eigenvalues align after the flip).
-            # Convention: ``direction`` here means the time-averaged power
-            # flow direction, NOT the sign of the phase constant. Re(n_eff)
-            # is allowed to be negative (e.g. a lossy guide below cutoff).
-            # For purely evanescent modes Re(P_z) ≈ 0, we fall back
-            # to the algebraic passive convention ``keff ≥ 0``.
             # The flip_mask is invariant to subsequent rescaling because power_flow
             # scales as |c|² under (E,H)→c·(E,H), preserving sign(Re P_z).
             if not is_tensorial:
-                dS = (np.outer(dl_f[0], dl_b[1]), np.outer(dl_b[0], dl_f[1]))
-                # Move mode axis to leading so the spatial axes (Nx, Ny) are last
-                # and broadcast cleanly against dS in _complex_power_flow_numpy.
-                E_tan = (np.moveaxis(E[0], -1, 0), np.moveaxis(E[1], -1, 0))
-                H_tan = (np.moveaxis(H[0], -1, 0), np.moveaxis(H[1], -1, 0))
-                power_flow = _complex_power_flow_numpy(E_tan, H_tan, dS)
-
-                expected_sign = 1.0 if direction == "+" else -1.0
-                abs_pz = np.abs(power_flow)
-                reliable = np.abs(power_flow.real) > TOL_POWER_FLOW_DIRECTION * abs_pz
-                flip_for_direction = reliable & (power_flow.real * expected_sign < 0)
-                flip_for_passive = (~reliable) & (keff < 0)
-                flip_mask = flip_for_direction | flip_for_passive
+                flip_mask = ~cls._forward_root_mask(E, H, keff, dls, direction)
 
                 if np.any(flip_mask):
                     flip_idx = np.where(flip_mask)[0]
@@ -520,17 +521,101 @@ class EigSolver(Tidy3dBaseModel):
 
             # Normalize all modes so self-dot equals 1.0 and find any self-orthogonal modes
             E, H, self_orthogonal_modes = cls._normalize_modes(
-                E, H, dl_f, dl_b, all_modes, TOL_NEEDS_ORTHOGONALIZATION
+                E, H, dl_f, dl_dual, all_modes, TOL_NEEDS_ORTHOGONALIZATION
             )
             # Identify and orthogonalize degenerate modes, excluding self-orthogonal modes
             E, H = cls._orthogonalize_degenerate_modes(
-                E, H, neff, keff, dl_f, dl_b, self_orthogonal_modes
+                E, H, neff, keff, dl_f, dl_dual, self_orthogonal_modes
             )
 
             E = E.reshape(original_shape)
             H = H.reshape(original_shape)
 
         return E, H, neff, keff, eps_spec
+
+    @classmethod
+    def _select_forward_tensorial_roots(
+        cls,
+        solve: Callable[[int], tuple[ArrayComplex, ArrayComplex, ArrayFloat, ArrayFloat]],
+        E: ArrayComplex,
+        H: ArrayComplex,
+        neff: ArrayFloat,
+        keff: ArrayFloat,
+        neff_guess: complex,
+        dls: tuple[Sequence[ArrayFloat], Sequence[ArrayFloat]],
+        direction: Literal["+", "-"],
+    ) -> tuple[ArrayComplex, ArrayComplex, ArrayFloat, ArrayFloat]:
+        """Keep the forward roots nearest the target of a reciprocal tensorial solve.
+
+        The tensorial eigenproblem is linear in n_eff, so a root's forward partner is a
+        separate eigenvector, not a sign flip of it. In reciprocal media the roots come in
+        pairs (n, -n), and the solver returns the roots nearest the target; below cutoff these
+        often include both roots of a pair. If fewer than ``num_modes`` roots are forward, solve
+        once more for twice as many, which brings in their partners, and keep the forward roots
+        nearest the target. ``solve(num_roots)`` returns the ``num_roots`` roots nearest the
+        target, with ``E``, ``H`` of shape ``(3, N, num_roots)``.
+        """
+        num_modes = neff.size
+        forward = cls._forward_root_mask(E, H, keff, dls, direction)
+        if np.all(forward):
+            return E, H, neff, keff
+
+        num_roots = mode_numerics.tensorial_root_candidate_count(num_modes, E.shape[1])
+        if num_roots > num_modes:
+            E, H, neff, keff = solve(num_roots)
+            forward = cls._forward_root_mask(E, H, keff, dls, direction)
+
+        num_forward = np.count_nonzero(forward)
+        if num_forward < num_modes:
+            log.warning(
+                f"The tensorial mode solver found only {num_forward} forward modes of the "
+                f"{num_modes} requested; the remaining modes propagate opposite to "
+                "'direction' or grow along it. Consider adjusting 'target_neff' or 'num_modes'."
+            )
+        distance = np.abs(neff + 1j * keff - neff_guess)
+        # forward roots first, nearest first; then restore the solver's order
+        keep = np.sort(np.lexsort((distance, ~forward))[:num_modes])
+        return E[..., keep], H[..., keep], neff[keep], keff[keep]
+
+    @staticmethod
+    def _forward_root_mask(
+        E: ArrayComplex,
+        H: ArrayComplex,
+        keff: ArrayFloat,
+        dls: tuple[Sequence[ArrayFloat], Sequence[ArrayFloat]],
+        direction: Literal["+", "-"],
+    ) -> np.ndarray:
+        """Boolean mask of shape ``(num_modes,)``, True where a mode is on its forward root.
+
+        ``direction`` means the time-averaged power flow direction, NOT the sign of the phase
+        constant; Re(n_eff) is allowed to be negative (e.g. a lossy guide below cutoff). A mode
+        with |Re(P_z)| above ``TOL_POWER_FLOW_DIRECTION`` times its self-product
+        |0.5 * integral(E x H)| carries power and is forward when Re(P_z) points along
+        ``direction``. Otherwise it carries none and is forward when it decays along
+        ``direction``, ``keff >= 0``. The scale is the self-product rather than |P_z| because
+        the complex modes of lossless guides have P_z = 0 entirely. ``E`` and ``H`` have shape
+        ``(3, Nx * Ny, num_modes)`` or ``(3, Nx, Ny, num_modes)``; the mask is invariant to
+        rescaling ``(E, H) -> c (E, H)``. The integrals take the mode normalization's cells,
+        halved at the plane's lower boundary (``integration_dual_steps``), where a cell on a
+        symmetry plane is half a cell.
+        """
+        dl_f, dl_b = dls
+        dl_dual = mode_numerics.integration_dual_steps(dl_f, dl_b)
+        shape = (3, dl_f[0].size, dl_f[1].size, keff.size)
+        E = E.reshape(shape)
+        H = H.reshape(shape)
+        dS = (np.outer(dl_f[0], dl_dual[1]), np.outer(dl_dual[0], dl_f[1]))
+        # Move mode axis to leading so the spatial axes (Nx, Ny) are last
+        # and broadcast cleanly against dS in field_data_numerics.complex_power_flow.
+        E_tan = (np.moveaxis(E[0], -1, 0), np.moveaxis(E[1], -1, 0))
+        H_tan = (np.moveaxis(H[0], -1, 0), np.moveaxis(H[1], -1, 0))
+        power_flow = field_data_numerics.complex_power_flow(E_tan, H_tan, dS)
+        self_product = np.abs(
+            field_data_numerics.dot(E_tan, H_tan, E_tan, H_tan, dS, conjugate=False)
+        )
+        reliable = np.abs(power_flow.real) > TOL_POWER_FLOW_DIRECTION * self_product
+        expected_sign = 1.0 if direction == "+" else -1.0
+        return np.where(reliable, power_flow.real * expected_sign >= 0, keff >= 0)
 
     @classmethod
     def solver_diagonal(
@@ -543,7 +628,6 @@ class EigSolver(Tidy3dBaseModel):
         vec_init: ArrayComplex,
         mat_precision: Literal["single", "double"],
         enable_incidence_matrices: bool,
-        basis_E: ArrayComplex | None,
     ) -> tuple[ArrayComplex, ArrayComplex, ArrayFloat, ArrayFloat]:
         """EM eigenmode solver assuming ``eps`` and ``mu`` are diagonal everywhere."""
         import scipy.sparse as sp
@@ -689,39 +773,15 @@ class EigSolver(Tidy3dBaseModel):
                 f"fro-norm: A*A: {spl.norm(aca, ord='fro')}, AA*: {spl.norm(aac, ord='fro')}, nonnormality: {spl.norm(diff, ord='fro')}, relative nonnormality: {spl.norm(diff, ord='fro') / spl.norm(aca, ord='fro')}"
             )
 
-        # preprocess basis modes
-        basis_vecs = None
-        if basis_E is not None:
-            basis_Ex = basis_E[0, ...]
-            basis_Ey = basis_E[1, ...]
-            basis_vecs = np.concatenate((basis_Ex, basis_Ey), axis=0)
-
-            # if enable_preconditioner:
-            #    basis_vecs = (1 / precon) * basis_vecs
-
-            # if enable_incidence_matrices:
-            #    basis_vecs = dnz * basis_vecs
-
         # Call the eigensolver. The eigenvalues are -(neff + 1j * keff)**2
-        if basis_E is None:
-            vals, vecs = cls.solver_eigs(
-                mat,
-                num_modes,
-                vec_init,
-                guess_value=eig_guess,
-                mode_solver_type=mode_solver_type,
-                M=generalized_M,
-            )
-        else:
-            vals, vecs = cls.solver_eigs_relative(
-                mat,
-                num_modes,
-                vec_init,
-                guess_value=eig_guess,
-                mode_solver_type=mode_solver_type,
-                M=generalized_M,
-                basis_vecs=basis_vecs,
-            )
+        vals, vecs = cls.solver_eigs(
+            mat,
+            num_modes,
+            vec_init,
+            guess_value=eig_guess,
+            mode_solver_type=mode_solver_type,
+            M=generalized_M,
+        )
         neff, keff = cls.eigs_to_effective_index(vals, mode_solver_type)
 
         # Sort by descending neff
@@ -730,12 +790,11 @@ class EigSolver(Tidy3dBaseModel):
         keff = keff[sort_inds]
 
         E, H = None, None
-        if basis_E is None:
-            if precon_right is not None:
-                vecs = precon_right * vecs
+        if precon_right is not None:
+            vecs = precon_right * vecs
 
-            if enable_incidence_matrices:
-                vecs = dnz.T * vecs
+        if enable_incidence_matrices:
+            vecs = dnz.T * vecs
 
         vecs = vecs[:, sort_inds]
 
@@ -901,36 +960,6 @@ class EigSolver(Tidy3dBaseModel):
         return values, vectors
 
     @classmethod
-    def solver_eigs_relative(
-        cls,
-        mat: sp.csr_matrix,
-        num_modes: int,
-        vec_init: ArrayComplex,
-        guess_value: float = 1.0,
-        M: sp.csr_matrix | None = None,
-        basis_vecs: ArrayComplex | None = None,
-        **kwargs: Any,
-    ) -> tuple[ArrayComplex, ArrayComplex]:
-        """Find ``num_modes`` eigenmodes of ``mat`` cloest to ``guess_value``.
-
-        Parameters
-        ----------
-        mat : scipy.sparse matrix
-            Square matrix for diagonalization.
-        num_modes : int
-            Number of eigenmodes to compute.
-        guess_value : float, optional
-        """
-        import scipy.linalg as linalg
-
-        basis, _ = np.linalg.qr(basis_vecs)
-        mat_basis = np.conj(basis.T) @ mat @ basis
-        values, coeffs = linalg.eig(mat_basis)
-        vectors = None
-        vectors = basis @ coeffs
-        return values, vectors
-
-    @classmethod
     def isinstance_complex(
         cls, vec_or_mat: ArrayComplex | sp.csr_matrix, tol: float = TOL_COMPLEX
     ) -> bool:
@@ -952,6 +981,22 @@ class EigSolver(Tidy3dBaseModel):
             return mat_imag_norm / (mat_norm + fp_eps) > tol
         raise RuntimeError(
             f"Variable type should be either numpy array or scipy.sparse.csr_matrix, got {type(vec_or_mat)}."
+        )
+
+    @classmethod
+    def _requires_independent_backward_solve(
+        cls,
+        eps_tensor: ArrayComplex,
+        mu_tensor: ArrayComplex,
+        der_mats: Sequence[sp.csr_matrix],
+        is_reciprocal: bool,
+    ) -> bool:
+        """Whether conjugating the forward tensorial mode would change the operator."""
+        return (
+            not is_reciprocal
+            or cls.isinstance_complex(eps_tensor)
+            or cls.isinstance_complex(mu_tensor)
+            or any(cls.isinstance_complex(der_mat) for der_mat in der_mats)
         )
 
     @classmethod
@@ -1062,11 +1107,25 @@ class EigSolver(Tidy3dBaseModel):
         the property at the E(H)x, E(H)y, and E(H)z locations of the Yee grid in the order
         xx, xy, xz, yx, yy, yz, zx, zy, zz.
         """
-        if isinstance(mat_data, np.ndarray):
-            return tuple(mat_data[i, :, :] for i in range(9))
-        if len(mat_data) == 9:
-            return tuple(np.copy(e) for e in mat_data)
-        raise ValueError("Wrong input to mode solver pemittivity/permeability!")
+        mat_array = np.asarray(mat_data)
+        if mat_array.ndim == 2:
+            zero = np.zeros_like(mat_array)
+            return (
+                np.copy(mat_array),
+                zero.copy(),
+                zero.copy(),
+                zero.copy(),
+                np.copy(mat_array),
+                zero.copy(),
+                zero.copy(),
+                zero.copy(),
+                np.copy(mat_array),
+            )
+        if mat_array.ndim == 3 and mat_array.shape[0] == 9:
+            return tuple(np.copy(mat_array[i, :, :]) for i in range(9))
+        raise ValueError(
+            "A mode-solver material array must be 2D isotropic data or have shape (9, Nx, Ny)."
+        )
 
     @staticmethod
     def split_curl_field_postprocess(split_curl: ArrayFloat, E: ArrayComplex) -> ArrayComplex:
@@ -1101,13 +1160,6 @@ class EigSolver(Tidy3dBaseModel):
         new_ten[:, :, :, : num_pml[1]] = new_ten[:, :, :, num_pml[1]][:, :, :, None]
         new_ten[:, :, :, Ny - num_pml[1] + 1 :] = new_ten[:, :, :, Ny - num_pml[1]][:, :, :, None]
         return new_ten.reshape((3, 3, -1))
-
-    @staticmethod
-    def split_curl_field_postprocess_inverse(
-        split_curl: ArrayFloat, E: ArrayComplex
-    ) -> ArrayComplex:
-        """E has the shape (3, N, num_modes)"""
-        raise RuntimeError("Split curl not yet implemented for relative mode solver.")
 
     @staticmethod
     def mode_plane_contain_good_conductor(
@@ -1223,7 +1275,7 @@ class EigSolver(Tidy3dBaseModel):
         E2 = (E[0, ..., mode_2], E[1, ..., mode_2])
         H2 = (H[0, ..., mode_2], H[1, ..., mode_2])
 
-        return _dot_numpy(E1, H1, E2, H2, dS, conjugate=False)
+        return field_data_numerics.dot(E1, H1, E2, H2, dS, conjugate=False)
 
     @staticmethod
     def _cauchy_schwarz_dot_bound(
@@ -1293,14 +1345,14 @@ class EigSolver(Tidy3dBaseModel):
         # E/H shape: (3, Nx, Ny, num_modes) → select modes, move to axis 1 → (3, n_modes, Nx, Ny)
         E_sel = np.moveaxis(E[:, :, :, mode_list], -1, 1)
         H_sel = np.moveaxis(H[:, :, :, mode_list], -1, 1)
-        # Extract tangential components: each (n_modes, Nx, Ny), matching _outer_dot_numpy
+        # Extract tangential components: each (n_modes, Nx, Ny).
         E_tan = (E_sel[0], E_sel[1])
         H_tan = (H_sel[0], H_sel[1])
 
         # Make the differential area elements
         dS = (np.outer(dl_primal[0], dl_dual[1]), np.outer(dl_dual[0], dl_primal[1]))
 
-        return _outer_dot_numpy(E_tan, H_tan, E_tan, H_tan, dS, conjugate=False)
+        return field_data_numerics.outer_dot(E_tan, H_tan, E_tan, H_tan, dS, conjugate=False)
 
     @staticmethod
     def _normalize_modes(

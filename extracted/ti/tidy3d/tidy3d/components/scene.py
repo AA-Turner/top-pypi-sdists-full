@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import autograd.numpy as np
+import shapely
+from flexcompute.core.validation import report_setup_diagnostics
+from flexcompute.em.scene.validation import (
+    validate_mediums,
+    validate_structures_per_medium,
+)
 from pydantic import Field, field_validator
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Literal
 
     from pydantic import NonNegativeInt
@@ -15,9 +23,10 @@ if TYPE_CHECKING:
     from tidy3d.compat import Self
     from tidy3d.components.material.types import StructureMediumType
 
-    from .data.utils import CustomSpatialDataType
+    from .data.utils import CustomSpatialDataType, ElectricFieldType
     from .grid.grid import Grid
     from .types import (
+        ArrayLike,
         Ax,
         Bound,
         Coordinate,
@@ -30,6 +39,7 @@ if TYPE_CHECKING:
     from .viz import PlotParams
 
 from tidy3d.components.material.tcad.charge import (
+    AbstractChargeMedium,
     ChargeConductorMedium,
     SemiconductorMedium,
 )
@@ -57,18 +67,23 @@ from .data.utils import (
     TetrahedralGridDataset,
     TriangularGridDataset,
     UnstructuredGridDataset,
+    _as_custom_spatial_data,
+    _downsample_custom_spatial_data,
+    _prepare_electric_field,
+    _restrict_electric_field,
 )
-from .geometry.base import Box
+from .geometry.base import Box, GeometryGroup
+from .geometry.primitives import Cylinder
 from .geometry.utils import merging_geometries_on_plane
 from .grid.grid import Coords
 from .material.multi_physics import MultiPhysicsMedium
 from .medium import (
     AbstractCustomMedium,
-    AbstractMedium,
     AbstractPerturbationMedium,
     Medium,
     Medium2D,
 )
+from .medium.protected import warn_protected_surrogate
 from .structure import Structure
 from .types import TYPE_TAG_STR, LengthUnit, PriorityMode
 from .validators import assert_unique_names
@@ -94,15 +109,8 @@ _MPL_NOT_LOADED = object()
 # - module: matplotlib module when successfully imported
 mpl: Any = _MPL_NOT_LOADED
 
-# maximum number of mediums supported
-MAX_NUM_MEDIUMS = 65530
-
 # # maximum geometry count in a single structure
 # MAX_GEOMETRY_COUNT = 5000
-
-# warn and error out if the same medium is present in too many structures
-WARN_STRUCTURES_PER_MEDIUM = 200
-MAX_STRUCTURES_PER_MEDIUM = 1_000
 
 
 def _get_colormap(reverse: bool = False) -> str:
@@ -114,6 +122,36 @@ def _heat_conductivity_scalar(conductivity: float | AnisotropicConductivity) -> 
     if isinstance(conductivity, AnisotropicConductivity):
         return (conductivity.xx + conductivity.yy + conductivity.zz) / 3
     return conductivity
+
+
+def _is_pec_plot(medium: StructureMediumType) -> bool:
+    """Whether a medium is drawn as a PEC."""
+    optical = Structure._get_public_optical_medium(medium)
+    return optical is not None and optical.is_pec
+
+
+def _eps_plot_value(
+    medium: StructureMediumType,
+    freq: float | None,
+    eps_component: PermittivityComponent | None = None,
+) -> float | None:
+    """Real permittivity to plot, with charge media using their static permittivity.
+
+    ``None`` for a medium with neither, e.g. a heat medium.
+    """
+    optical = Structure._get_public_optical_medium(medium)
+    if optical is not None:
+        return optical._eps_plot(freq, eps_component)
+    charge = medium.charge if isinstance(medium, MultiPhysicsMedium) else medium
+    if isinstance(charge, AbstractChargeMedium):
+        return charge._static_eps_plot(eps_component)
+    return None
+
+
+def _heat_medium(medium: Any) -> Any:
+    """The heat medium of a structure medium. A ``MultiPhysicsMedium`` without ``heat`` falls back
+    to its optical medium's ``heat_spec``; a bare heat medium is its own."""
+    return medium.heat_spec if isinstance(medium, MultiPhysicsMedium) else medium.heat
 
 
 class Scene(Tidy3dBaseModel):
@@ -141,7 +179,7 @@ class Scene(Tidy3dBaseModel):
     )
 
     structures: tuple[Structure, ...] | None = Field(
-        (),
+        default=(),
         title="Structures",
         description="Tuple of structures present in scene. "
         "Note: In regions of spatial overlap between structures, "
@@ -152,7 +190,7 @@ class Scene(Tidy3dBaseModel):
     )
 
     structure_priority_mode: PriorityMode = Field(
-        "equal",
+        default="equal",
         title="Structure Priority Setting",
         description="This field only affects structures of `priority=None`. "
         "If `equal`, the priority of those structures is set to 0; if `conductor`, "
@@ -161,7 +199,7 @@ class Scene(Tidy3dBaseModel):
     )
 
     plot_length_units: LengthUnit | None = Field(
-        "μm",
+        default="μm",
         title="Plot Units",
         description="When set to a supported ``LengthUnit``, "
         "plots will be produced with proper scaling of axes and "
@@ -172,29 +210,19 @@ class Scene(Tidy3dBaseModel):
 
     _unique_structure_names = assert_unique_names("structures")
 
+    # The media checks are thin checks that call the core rules, for two reasons. Performance: a
+    # simulation builds its scene on demand, and translating each one is too slow for the
+    # construction path. Field order: they stay field adapters, so an error reports together with
+    # the model's other field errors.
+
     @field_validator("structures")
     @classmethod
     def _validate_mediums(cls, val: tuple[Structure, ...] | None) -> tuple[Structure, ...] | None:
         """Error if too many mediums present. Warn if different mediums have the same name."""
+        from flexcompute.em.scene.schema import Scene as SceneSchema
 
-        if val is None:
-            return val
-
-        mediums = {structure.medium for structure in val}
-        if len(mediums) > MAX_NUM_MEDIUMS:
-            raise SetupError(
-                f"Tidy3D only supports {MAX_NUM_MEDIUMS} distinct mediums."
-                f"{len(mediums)} were supplied."
-            )
-
-        medium_names = [medium.name for medium in mediums if medium.name is not None]
-        if len(medium_names) != len(set(medium_names)):
-            log.warning(
-                "Different mediums with the same name were detected. "
-                "This may error in future Tidy3D versions, and using unique names for distinct "
-                "media is recommended."
-            )
-
+        scene = SceneSchema.model_construct(structures=val)
+        report_setup_diagnostics(validate_mediums(scene), SetupError, logger=log)
         return val
 
     # @field_validator("structures")
@@ -227,38 +255,10 @@ class Scene(Tidy3dBaseModel):
         cls, val: tuple[Structure, ...] | None
     ) -> tuple[Structure, ...] | None:
         """Error if too many structures share the same medium; suggest using GeometryGroup."""
-        if val is None:
-            return val
+        from flexcompute.em.scene.schema import Scene as SceneSchema
 
-        # if total structures are <= warn limit, the constraint cannot be violated.
-        if len(val) <= WARN_STRUCTURES_PER_MEDIUM:
-            return val
-
-        # Count structures per medium
-        counts = {}
-        get = counts.get
-        for structure in val:
-            key = structure.medium
-            new_count = get(key, 0) + 1
-            # Exit early to avoid slow counting if many structures present
-            if new_count > MAX_STRUCTURES_PER_MEDIUM:
-                raise SetupError(
-                    f"More than {MAX_STRUCTURES_PER_MEDIUM} structures use the same medium. "
-                    "For performance, use a 'GeometryGroup' or boolean operations to combine "
-                    "geometries that share a medium."
-                )
-            counts[key] = new_count
-
-        # Now check if we should warn
-        for count in counts.values():
-            if count > WARN_STRUCTURES_PER_MEDIUM:
-                log.warning(
-                    f"More than {WARN_STRUCTURES_PER_MEDIUM} structures use the same medium. "
-                    "For performance, use a 'GeometryGroup' or boolean operations to combine "
-                    "geometries that share a medium."
-                )
-                break
-
+        scene = SceneSchema.model_construct(structures=val)
+        report_setup_diagnostics(validate_structures_per_medium(scene), SetupError, logger=log)
         return val
 
     """ Accounting """
@@ -430,7 +430,7 @@ class Scene(Tidy3dBaseModel):
 
             structures_merged = []
             for structure in structures:
-                intersections = structure.geometry.intersections_plane(**xyz_kwargs)
+                intersections = structure.geometry.to_static().intersections_plane(**xyz_kwargs)
                 if len(intersections) > 0:
                     structures_merged.append(structure)
             return structures_merged
@@ -559,19 +559,24 @@ class Scene(Tidy3dBaseModel):
             The supplied or created matplotlib axes.
         """
 
-        medium_shapes = self._get_structures_2dbox(
-            structures=self.to_static().sorted_structures, x=x, y=y, z=z, hlim=hlim, vlim=vlim
-        )
         medium_map = self.medium_map
-        for medium, shape in medium_shapes:
-            mat_index = medium_map[medium]
-            ax = self._plot_shape_structure(
-                medium=medium,
-                mat_index=mat_index,
-                shape=shape,
-                ax=ax,
-                fill=fill,
+
+        @cache
+        def get_plot_params(medium: StructureMediumType) -> PlotParams:
+            return self._get_structure_plot_params(
+                medium=medium, mat_index=medium_map[medium], fill=fill
             )
+
+        medium_shapes = self._get_structures_2dbox(
+            structures=self.to_static().sorted_structures,
+            x=x,
+            y=y,
+            z=z,
+            hlim=hlim,
+            vlim=vlim,
+            is_plain_fill=lambda medium: self._is_plain_fill(get_plot_params(medium)),
+        )
+        ax = self._plot_medium_shapes(medium_shapes, get_plot_params, ax=ax)
 
         # clean up the axis display
         axis, _ = Box.parse_xyz_kwargs(x=x, y=y, z=z)
@@ -583,22 +588,31 @@ class Scene(Tidy3dBaseModel):
         )
         return ax
 
-    def _plot_shape_structure(
+    def _plot_medium_shapes(
         self,
-        medium: MultiPhysicsMediumType3D,
-        mat_index: int,
-        shape: Shapely,
+        medium_shapes: list[tuple[StructureMediumType, Shapely]],
+        get_plot_params: Callable[[StructureMediumType], PlotParams],
         ax: Ax,
-        fill: bool = True,
     ) -> Ax:
-        """Plot a structure's cross section shape for a given medium."""
-        plot_params_struct = self._get_structure_plot_params(
-            medium=medium,
-            mat_index=mat_index,
-            fill=fill,
+        """Plot shapes in order, with ``get_plot_params(medium)`` evaluated once per medium."""
+        by_medium, by_id = {}, {}
+        for medium, _ in medium_shapes:
+            if id(medium) not in by_id:
+                if medium not in by_medium:
+                    by_medium[medium] = get_plot_params(medium)
+                by_id[id(medium)] = by_medium[medium]
+        if not medium_shapes:
+            return ax
+        return self.box.plot_shapes(
+            [shape for _, shape in medium_shapes],
+            plot_params=[by_id[id(medium)] for medium, _ in medium_shapes],
+            ax=ax,
         )
-        ax = self.box.plot_shape(shape=shape, plot_params=plot_params_struct, ax=ax)
-        return ax
+
+    @staticmethod
+    def _is_plain_fill(plot_params: PlotParams) -> bool:
+        """Whether shapes with these params are drawn as plain fills (no outline or hatch)."""
+        return plot_params.linewidth == 0 and plot_params.hatch is None
 
     def _get_structure_plot_params(
         self,
@@ -610,14 +624,10 @@ class Scene(Tidy3dBaseModel):
 
         plot_params = plot_params_structure.copy(update={"linewidth": 0})
 
-        if isinstance(medium, MultiPhysicsMedium):
-            is_pec = medium.optical is not None and medium.optical.is_pec
-            is_pmc = medium.optical is not None and medium.optical.is_pmc
-            is_time_modulated = medium.optical is not None and medium.optical.is_time_modulated
-        else:
-            is_pec = medium.is_pec
-            is_pmc = medium.is_pmc
-            is_time_modulated = medium.is_time_modulated
+        optical = Structure._get_public_optical_medium(medium)
+        is_pec = optical is not None and optical.is_pec
+        is_pmc = optical is not None and optical.is_pmc
+        is_time_modulated = optical is not None and optical.is_time_modulated
 
         if mat_index == 0 or medium == self.medium:
             # background medium
@@ -644,16 +654,16 @@ class Scene(Tidy3dBaseModel):
             # regular medium
             facecolor = MEDIUM_CMAP[(mat_index - 1) % len(MEDIUM_CMAP)]
             plot_params = plot_params.copy(update={"facecolor": facecolor})
-            if hasattr(medium, "viz_spec"):
-                if medium.viz_spec is not None:
-                    plot_params = plot_params.override_with_viz_spec(medium.viz_spec)
+            viz_spec = Structure._get_viz_spec(medium)
+            if viz_spec is not None:
+                plot_params = plot_params.override_with_viz_spec(viz_spec)
         else:
             # regular medium
             facecolor = MEDIUM_CMAP[(mat_index - 1) % len(MEDIUM_CMAP)]
             plot_params = plot_params.copy(update={"facecolor": facecolor})
-            if hasattr(medium, "viz_spec"):
-                if medium.viz_spec is not None:
-                    plot_params = plot_params.override_with_viz_spec(medium.viz_spec)
+            viz_spec = Structure._get_viz_spec(medium)
+            if viz_spec is not None:
+                plot_params = plot_params.override_with_viz_spec(viz_spec)
 
         if not fill:
             plot_params = plot_params.copy(update={"fill": False})
@@ -728,6 +738,7 @@ class Scene(Tidy3dBaseModel):
         z: float | None = None,
         hlim: tuple[float, float] | None = None,
         vlim: tuple[float, float] | None = None,
+        is_plain_fill: Callable[[StructureMediumType], bool] | None = None,
     ) -> list[tuple[Medium, Shapely]]:
         """Compute list of shapes to plot on 2d box specified by (x_min, x_max), (y_min, y_max).
 
@@ -745,6 +756,9 @@ class Scene(Tidy3dBaseModel):
             The x range if plotting on xy or xz planes, y range if plotting on yz plane.
         vlim : tuple[float, float] = None
             The z range if plotting on xz or yz planes, y plane if plotting on xy plane.
+        is_plain_fill : Callable[[StructureMediumType], bool] = None
+            Whether a medium's shapes are drawn as plain fills, for which shapes already inside the
+            plot window can skip the clipping. If ``None``, every shape is clipped.
 
         Returns
         -------
@@ -772,14 +786,81 @@ class Scene(Tidy3dBaseModel):
         size = Box.unpop_axis(0.0, (h_size, v_size), axis=axis)
         plane = Box(center=center, size=size)
 
-        medium_shapes = []
+        # same as plane.intersections_with() per structure, but slicing all boxes (also inside
+        # geometry groups, which slice their members in order) and clipping all shapes at once
+        geometries, geometry_media = [], []
         for structure in structures:
-            intersections = plane.intersections_with(structure.geometry, section_tolerance_2d=True)
-            for shape in intersections:
-                if not shape.is_empty:
-                    shape = Box.evaluate_inf_shape(shape)
-                    medium_shapes.append((structure.medium, shape))
-        return medium_shapes
+            members = [structure.geometry]
+            while any(type(member) is GeometryGroup for member in members):
+                members = [
+                    child
+                    for member in members
+                    for child in (member.geometries if type(member) is GeometryGroup else (member,))
+                ]
+            geometries.extend(members)
+            geometry_media.extend([structure.medium] * len(members))
+        kinds = [type(g) for g in geometries]
+        owners, shapes, scalar_index = [], [], []
+        bulk = np.zeros(len(geometries), dtype=bool)
+        for kind in (Box, Cylinder):
+            members = np.flatnonzero([k is kind for k in kinds])
+            bulk[members] = True
+            try:
+                cut, sections, scalar = kind._bulk_intersections_plane(
+                    [geometries[i] for i in members], axis, center_normal
+                )
+            except (TypeError, ValueError):  # traced parameters
+                scalar_index.extend(members)
+                continue
+            owners.extend(members[cut])
+            shapes.extend(sections)
+            scalar_index.extend(members[scalar])
+        scalar_index.extend(np.flatnonzero(~bulk))
+        num_bulk = len(shapes)
+        for i in scalar_index:
+            geometry = geometries[i].to_static()
+            if geometry.intersects_axis_position(axis, center_normal, section_tolerance_2d=True):
+                section = geometry.intersections_plane(
+                    **{"xyz"[axis]: center_normal}, section_tolerance_2d=True
+                )
+                owners.extend([i] * len(section))
+                shapes.extend(section)
+        order = np.argsort(np.fromiter(owners, dtype=int, count=len(owners)), kind="stable")
+        shapes = [shapes[i] for i in order]
+        media = [geometry_media[owners[i]] for i in order]
+        from_bulk = order < num_bulk
+        (hmin, vmin), (hmax, vmax) = (plane.pop_axis(bound, axis=axis)[1] for bound in plane.bounds)
+        window = Box.evaluate_inf_shape(plane.make_shapely_box(hmin, vmin, hmax, vmax))
+        clipped = np.empty(len(shapes), dtype=object)
+        clipped[:] = Box.evaluate_inf_shape(shapes)
+        # the intersection returns valid polygons inside the window unchanged except for their
+        # vertex order, which only shows in outlines, hatches and lone patches; skip it for the
+        # plain fills of multi-shape plots (degenerate shapes, e.g. of 2D materials, are clipped)
+        bounds, (wxmin, wymin, wxmax, wymax) = shapely.bounds(clipped), window.bounds
+        unchanged = (
+            (bounds[:, 0] >= wxmin)
+            & (bounds[:, 1] >= wymin)
+            & (bounds[:, 2] <= wxmax)
+            & (bounds[:, 3] <= wymax)
+            & (shapely.get_type_id(clipped) == shapely.GeometryType.POLYGON)
+            & (is_plain_fill is not None and len(shapes) > 1)
+        )
+        # rectangles and disks from the bulk slicing are valid whenever they have an area
+        check = unchanged & ~(from_bulk & (shapely.area(clipped) > 0))
+        unchanged[check] = shapely.is_valid(clipped[check])
+        # ask about the medium only for these candidates, once per medium object
+        plain_by_id = {}
+        for i in np.flatnonzero(unchanged):
+            medium = media[i]
+            if id(medium) not in plain_by_id:
+                plain_by_id[id(medium)] = is_plain_fill(medium)
+            unchanged[i] = plain_by_id[id(medium)]
+        clipped[~unchanged] = shapely.intersection(clipped[~unchanged], window)
+        return [
+            (medium, shape)
+            for medium, shape, empty in zip(media, clipped, shapely.is_empty(clipped))
+            if not empty
+        ]
 
     @staticmethod
     def _filter_structures_plane_medium(
@@ -840,7 +921,7 @@ class Scene(Tidy3dBaseModel):
             List of shapes and their property value on the plane after merging.
         """
         return merging_geometries_on_plane(
-            [structure.geometry for structure in structures],
+            [structure.geometry.to_static() for structure in structures],
             plane,
             property_list,
             section_tolerance_2d=section_tolerance_2d,
@@ -977,6 +1058,8 @@ class Scene(Tidy3dBaseModel):
             The supplied or created matplotlib axes.
         """
 
+        warn_protected_surrogate(self, "Local material/grid-dependent plots", "optical_medium")
+
         return self.plot_structures_property(
             x=x,
             y=y,
@@ -1063,6 +1146,12 @@ class Scene(Tidy3dBaseModel):
         """
         import matplotlib as mpl
 
+        warn_protected_surrogate(
+            self,
+            "Local material/grid-dependent plots",
+            "optical_medium" if property == "eps" else "doping",
+        )
+
         structures = self.sorted_structures
 
         # alpha is None just means plot without any transparency
@@ -1078,24 +1167,6 @@ class Scene(Tidy3dBaseModel):
         if property in ["N_d", "N_a", "doping"]:
             need_filtered_shaped = alpha < 1
 
-        if need_filtered_shaped:
-            axis, position = Box.parse_xyz_kwargs(x=x, y=y, z=z)
-            center = Box.unpop_axis(position, (0, 0), axis=axis)
-            size = Box.unpop_axis(0, (inf, inf), axis=axis)
-            plane = Box(center=center, size=size)
-            # for doping background structure could be a non-doping structure
-            # that needs to be rendered
-            if property in ["N_d", "N_a", "doping"]:
-                structures = [self.background_structure, *list(structures)]
-            medium_shapes = self._filter_structures_plane_medium(
-                structures=structures, plane=plane, section_tolerance_2d=True
-            )
-        else:
-            structures = [self.background_structure, *list(structures)]
-            medium_shapes = self._get_structures_2dbox(
-                structures=structures, x=x, y=y, z=z, hlim=hlim, vlim=vlim
-            )
-
         property_min, property_max = limits
 
         if property_min is None or property_max is None:
@@ -1103,7 +1174,7 @@ class Scene(Tidy3dBaseModel):
                 eps_min_sim, eps_max_sim = self.eps_bounds(freq=freq, eps_component=eps_component)
                 property_min = property_min if property_min is not None else eps_min_sim
                 property_max = property_max if property_max is not None else eps_max_sim
-                linthresh = 1e-2 * property_min
+                linthresh = 1e-2 * np.abs(property_min)
 
             if property in ["N_d", "N_a", "doping"]:
                 acceptor_limits, donor_limits = self.doping_bounds()
@@ -1148,67 +1219,109 @@ class Scene(Tidy3dBaseModel):
                 f"The scale '{scale}' is not supported for plotting structures property."
             )
 
+        @cache
+        def get_plot_params(medium: StructureMediumType) -> PlotParams:
+            if property in ["doping", "N_a", "N_d"]:
+                return self._get_structure_heat_charge_property_plot_params(
+                    medium=medium,
+                    property_val_min=property_min,
+                    property_val_max=property_max,
+                    alpha=alpha,
+                    reverse=reverse,
+                    property="doping",
+                )
+            return self._get_structure_eps_plot_params(
+                medium=medium,
+                freq=freq,
+                eps_min=property_min,
+                eps_max=property_max,
+                reverse=reverse,
+                alpha=alpha,
+                eps_component=eps_component,
+                norm=norm,
+            )
+
+        def is_plain_fill(medium: StructureMediumType) -> bool:
+            # pcolormesh-drawn media (custom permittivity, semiconductor doping) need exact clips
+            if property in ["doping", "N_a", "N_d"]:
+                if isinstance(medium.charge, SemiconductorMedium):
+                    return False
+            elif isinstance(medium, AbstractCustomMedium):
+                return False
+            return self._is_plain_fill(get_plot_params(medium))
+
+        if need_filtered_shaped:
+            axis, position = Box.parse_xyz_kwargs(x=x, y=y, z=z)
+            center = Box.unpop_axis(position, (0, 0), axis=axis)
+            size = Box.unpop_axis(0, (inf, inf), axis=axis)
+            plane = Box(center=center, size=size)
+            # for doping background structure could be a non-doping structure
+            # that needs to be rendered
+            if property in ["N_d", "N_a", "doping"]:
+                structures = [self.background_structure, *list(structures)]
+            medium_shapes = self._filter_structures_plane_medium(
+                structures=structures, plane=plane, section_tolerance_2d=True
+            )
+        else:
+            structures = [self.background_structure, *list(structures)]
+            medium_shapes = self._get_structures_2dbox(
+                structures=structures,
+                x=x,
+                y=y,
+                z=z,
+                hlim=hlim,
+                vlim=vlim,
+                is_plain_fill=is_plain_fill,
+            )
+
+        # shapes drawn as patches are batched; a pcolormesh shape first flushes the batch, so the
+        # drawing order still follows structure priority
+        batch = []
         for medium, shape in medium_shapes:
             if property in ["doping", "N_a", "N_d"]:
                 if not isinstance(medium.charge, SemiconductorMedium):
-                    ax = self._plot_shape_structure_heat_charge_property(
-                        alpha=alpha,
-                        medium=medium,
-                        property_val_min=property_min,
-                        property_val_max=property_max,
-                        reverse=reverse,
-                        shape=shape,
-                        ax=ax,
-                        property="doping",
-                    )
-                else:
-                    self._pcolormesh_shape_doping_box(
-                        x,
-                        y,
-                        z,
-                        alpha,
-                        medium,
-                        shape,
-                        ax,
-                        property,
-                        norm,
-                    )
-            else:
-                # if the background medium is custom medium, it needs to be rendered separately
-                if medium == self.medium and need_filtered_shaped:
+                    batch.append((medium, shape))
                     continue
-                # no need to add patches for custom medium
-                if not isinstance(medium, AbstractCustomMedium):
-                    ax = self._plot_shape_structure_eps(
-                        freq=freq,
-                        alpha=alpha,
-                        medium=medium,
-                        eps_min=property_min,
-                        eps_max=property_max,
-                        reverse=reverse,
-                        shape=shape,
-                        ax=ax,
-                        eps_component=eps_component,
-                        norm=norm,
-                    )
-                else:
-                    # For custom medium, apply pcolormesh clipped by the shape.
-                    self._pcolormesh_shape_custom_medium_structure_eps(
-                        x,
-                        y,
-                        z,
-                        freq,
-                        alpha,
-                        medium,
-                        property_min,
-                        property_max,
-                        reverse,
-                        shape,
-                        ax,
-                        grid,
-                        eps_component=eps_component,
-                        norm=norm,
-                    )
+            # if the background medium is custom medium, it needs to be rendered separately
+            elif need_filtered_shaped and medium == self.medium:
+                continue
+            # no need to add patches for custom medium
+            elif not isinstance(medium, AbstractCustomMedium):
+                batch.append((medium, shape))
+                continue
+            ax = self._plot_medium_shapes(batch, get_plot_params, ax=ax)
+            batch = []
+            if property in ["doping", "N_a", "N_d"]:
+                self._pcolormesh_shape_doping_box(
+                    x,
+                    y,
+                    z,
+                    alpha,
+                    medium,
+                    shape,
+                    ax,
+                    property,
+                    norm,
+                )
+            else:
+                # For custom medium, apply pcolormesh clipped by the shape.
+                self._pcolormesh_shape_custom_medium_structure_eps(
+                    x,
+                    y,
+                    z,
+                    freq,
+                    alpha,
+                    medium,
+                    property_min,
+                    property_max,
+                    reverse,
+                    shape,
+                    ax,
+                    grid,
+                    eps_component=eps_component,
+                    norm=norm,
+                )
+        ax = self._plot_medium_shapes(batch, get_plot_params, ax=ax)
 
         if cbar:
             if property in ["doping", "N_a", "N_d"]:
@@ -1260,8 +1373,8 @@ class Scene(Tidy3dBaseModel):
         eps_component: PermittivityComponent | None = None,
     ) -> tuple[float, float]:
         """Compute range of (real) permittivity present in the mediums at frequency "freq"."""
-        medium_list = [medium for medium in medium_list if not medium.is_pec]
-        eps_list = [medium._eps_plot(freq, eps_component) for medium in medium_list]
+        medium_list = [medium for medium in medium_list if not _is_pec_plot(medium)]
+        eps_list = [_eps_plot_value(medium, freq, eps_component) for medium in medium_list]
         eps_list = [eps for eps in eps_list if eps is not None]
         eps_min = min(eps_list, default=1)
         eps_max = max(eps_list, default=1)
@@ -1479,18 +1592,19 @@ class Scene(Tidy3dBaseModel):
                 mpl = None  # Triggers grayscale fallback
 
         plot_params = plot_params_structure.copy(update={"linewidth": 0})
-        if isinstance(medium, AbstractMedium):
-            if medium.viz_spec is not None:
-                plot_params = plot_params.override_with_viz_spec(medium.viz_spec)
+        viz_spec = Structure._get_viz_spec(medium)
+        if viz_spec is not None:
+            plot_params = plot_params.override_with_viz_spec(viz_spec)
         if alpha is not None:
             plot_params = plot_params.copy(update={"alpha": alpha})
 
-        if medium.is_pec:
+        optical = Structure._get_public_optical_medium(medium)
+        if optical is not None and optical.is_pec:
             # perfect electrical conductor
             plot_params = plot_params.copy(
                 update={"facecolor": "gold", "edgecolor": "k", "linewidth": 1}
             )
-        elif medium.is_pmc:
+        elif optical is not None and optical.is_pmc:
             # perfect magnetic conductor
             plot_params = plot_params.copy(
                 update={"facecolor": "purple", "edgecolor": "k", "linewidth": 1}
@@ -1498,8 +1612,13 @@ class Scene(Tidy3dBaseModel):
         elif isinstance(medium, Medium2D):
             # 2d material
             plot_params = plot_params.copy(update={"edgecolor": "k", "linewidth": 1})
+        elif (eps_medium := _eps_plot_value(medium, freq, eps_component)) is None:
+            # no permittivity, e.g. a heat medium: hatched, so it reads as no colormap value with
+            # either colormap direction, and covers the structures under it
+            plot_params = plot_params.copy(
+                update={"facecolor": "white", "edgecolor": "k", "linewidth": 1, "hatch": "//"}
+            )
         else:
-            eps_medium = medium._eps_plot(frequency=freq, eps_component=eps_component)
             if norm is not None:
                 color_value = float(norm(eps_medium))
             elif eps_min == eps_max:
@@ -1523,33 +1642,6 @@ class Scene(Tidy3dBaseModel):
             plot_params = plot_params.copy(update={"facecolor": rgba})
 
         return plot_params
-
-    def _plot_shape_structure_eps(
-        self,
-        freq: float,
-        medium: Medium,
-        shape: Shapely,
-        eps_min: float,
-        eps_max: float,
-        ax: Ax,
-        reverse: bool = False,
-        alpha: float | None = None,
-        eps_component: PermittivityComponent | None = None,
-        norm: mpl.colors.Normalize | None = None,
-    ) -> Ax:
-        """Plot a structure's cross section shape for a given medium, grayscale for permittivity."""
-        plot_params = self._get_structure_eps_plot_params(
-            medium=medium,
-            freq=freq,
-            eps_min=eps_min,
-            eps_max=eps_max,
-            alpha=alpha,
-            reverse=reverse,
-            eps_component=eps_component,
-            norm=norm,
-        )
-        ax = self.box.plot_shape(shape=shape, plot_params=plot_params, ax=ax)
-        return ax
 
     """ Plotting Heat """
 
@@ -1654,6 +1746,8 @@ class Scene(Tidy3dBaseModel):
             The supplied or created matplotlib axes.
         """
 
+        warn_protected_surrogate(self, "Local heat and charge property plots")
+
         structures = self.sorted_structures
 
         # alpha is None just means plot without any transparency
@@ -1678,17 +1772,18 @@ class Scene(Tidy3dBaseModel):
             )
 
         property_val_min, property_val_max = self.heat_charge_property_bounds(property=property)
-        for medium, shape in medium_shapes:
-            ax = self._plot_shape_structure_heat_charge_property(
-                alpha=alpha,
+        ax = self._plot_medium_shapes(
+            medium_shapes,
+            lambda medium: self._get_structure_heat_charge_property_plot_params(
                 medium=medium,
                 property_val_min=property_val_min,
                 property_val_max=property_val_max,
+                alpha=alpha,
                 reverse=reverse,
-                shape=shape,
-                ax=ax,
                 property=property,
-            )
+            ),
+            ax=ax,
+        )
 
         if cbar:
             label = ""
@@ -1726,11 +1821,11 @@ class Scene(Tidy3dBaseModel):
         medium_list = [self.medium, *list(self.mediums)]
         if property == "heat_conductivity":
             SolidType = (SolidSpec, SolidMedium)
-            medium_list = [
-                medium for medium in medium_list if isinstance(medium.heat_spec, SolidType)
-            ]
+            solids = [_heat_medium(medium) for medium in medium_list]
             cond_list = [
-                _heat_conductivity_scalar(medium.heat_spec.conductivity) for medium in medium_list
+                _heat_conductivity_scalar(solid._reference_conductivity)
+                for solid in solids
+                if isinstance(solid, SolidType)
             ]
         elif property == "electric_conductivity":
             cond_mediums = [
@@ -1759,16 +1854,17 @@ class Scene(Tidy3dBaseModel):
         """
 
         plot_params = plot_params_structure.copy(update={"linewidth": 0})
-        if hasattr(medium, "viz_spec"):
-            if medium.viz_spec is not None:
-                plot_params = plot_params.override_with_viz_spec(medium.viz_spec)
+        viz_spec = Structure._get_viz_spec(medium)
+        if viz_spec is not None:
+            plot_params = plot_params.override_with_viz_spec(viz_spec)
         if alpha is not None:
             plot_params = plot_params.copy(update={"alpha": alpha})
 
         cond_medium = None
         SolidType = (SolidSpec, SolidMedium)
-        if property == "heat_conductivity" and isinstance(medium.heat_spec, SolidType):
-            cond_medium = _heat_conductivity_scalar(medium.heat_spec.conductivity)
+        heat = _heat_medium(medium)
+        if property == "heat_conductivity" and isinstance(heat, SolidType):
+            cond_medium = _heat_conductivity_scalar(heat._reference_conductivity)
         elif property == "electric_conductivity" and isinstance(
             medium.charge, ChargeConductorMedium
         ):
@@ -1789,31 +1885,6 @@ class Scene(Tidy3dBaseModel):
 
         return plot_params
 
-    def _plot_shape_structure_heat_charge_property(
-        self,
-        medium: Medium,
-        shape: Shapely,
-        property_val_min: float,
-        property_val_max: float,
-        property: str,
-        ax: Ax,
-        reverse: bool = False,
-        alpha: float | None = None,
-    ) -> Ax:
-        """Plot a structure's cross section shape for a given medium, grayscale for thermal
-        conductivity.
-        """
-        plot_params = self._get_structure_heat_charge_property_plot_params(
-            medium=medium,
-            property_val_min=property_val_min,
-            property_val_max=property_val_max,
-            alpha=alpha,
-            reverse=reverse,
-            property=property,
-        )
-        ax = self.box.plot_shape(shape=shape, plot_params=plot_params, ax=ax)
-        return ax
-
     """ Misc """
 
     def perturbed_mediums_copy(
@@ -1822,12 +1893,14 @@ class Scene(Tidy3dBaseModel):
         electron_density: CustomSpatialDataType | None = None,
         hole_density: CustomSpatialDataType | None = None,
         interp_method: InterpMethod = "linear",
+        downsample_dl: float | ArrayLike | None = None,
+        electric_field: ElectricFieldType | None = None,
     ) -> Self:
-        """Return a copy of the scene with heat and/or charge data applied to all mediums
-        that have perturbation models specified. That is, such mediums will be replaced with
-        spatially dependent custom mediums that reflect perturbation effects. Any of temperature,
-        electron_density, and hole_density can be ``None``. All provided fields must have identical
-        coords.
+        """Return a copy of the scene with heat, charge, and/or electric field data applied to all
+        mediums that have perturbation models specified. That is, such mediums will be replaced
+        with spatially dependent custom mediums that reflect perturbation effects. Any of
+        temperature, electron_density, hole_density, and electric_field can be ``None``. All
+        provided fields must have identical coords.
 
         Note
         ----
@@ -1847,6 +1920,20 @@ class Scene(Tidy3dBaseModel):
         interp_method : :class:`.InterpMethod`, optional
             Interpolation method to obtain heat and/or charge values that are not supplied
             at the Yee grids.
+        downsample_dl : Union[float, ArrayLike] = None
+            If given, resample every provided field onto a uniform Cartesian grid spanning its own
+            bounds at roughly this spacing (micron), using ``interp_method``, before applying it. A
+            device-scale charge solve can otherwise embed a multi-hundred-megabyte custom medium in
+            the returned scene. The grid covers the bounds exactly, so the spacing it lands on is
+            ``downsample_dl`` rounded down to a whole number of steps, never up. Features smaller
+            than ``downsample_dl`` are erased or, if a grid node lands on one, widened to
+            ``downsample_dl``, so verify the perturbed mediums before relying on them.
+        electric_field : Union[tuple, :class:`.TriangularGridDataset`, :class:`.TetrahedralGridDataset`] = None
+            Static electric field (V/um), applied to mediums with an ``electro_optic_spec`` model.
+            Either a tuple ``(Ex, Ey, Ez)`` of spatial fields, ``None`` for a zero component, or
+            an unstructured dataset with an ``axis`` dimension, such as
+            ``SteadyElectricFieldData.E`` at one voltage. ``downsample_dl`` applies to each
+            component.
 
         Returns
         -------
@@ -1854,13 +1941,29 @@ class Scene(Tidy3dBaseModel):
             Simulation after application of heat and/or charge data.
         """
 
+        array_dict = {
+            name: None if array is None else _as_custom_spatial_data(name=name, field=array)
+            for name, array in (
+                ("temperature", temperature),
+                ("electron_density", electron_density),
+                ("hole_density", hole_density),
+            )
+        }
+
+        if downsample_dl is not None:
+            array_dict = {
+                name: None
+                if array is None
+                else _downsample_custom_spatial_data(
+                    name=name, field=array, dl=downsample_dl, method=interp_method
+                )
+                for name, array in array_dict.items()
+            }
+
+        electric_field = _prepare_electric_field(electric_field, downsample_dl, interp_method)
+
         scene_dict = self.model_dump()
         structures = self.sorted_structures
-        array_dict = {
-            "temperature": temperature,
-            "electron_density": electron_density,
-            "hole_density": hole_density,
-        }
 
         # For each structure made of mediums with perturbation models, convert those mediums into
         # spatially dependent mediums by selecting minimal amount of heat and charge data points
@@ -1885,6 +1988,11 @@ class Scene(Tidy3dBaseModel):
                                 f"Provided '{name}' does not fully cover structures[{s_ind}]."
                             )
 
+                if electric_field is not None:
+                    restricted_arrays["electric_field"] = _restrict_electric_field(
+                        electric_field, bounds, f"structures[{s_ind}]"
+                    )
+
                 new_medium = med.perturbed_copy(**restricted_arrays, interp_method=interp_method)
 
                 # Generate unique medium name based on structure to avoid duplicate name warnings.
@@ -1904,13 +2012,16 @@ class Scene(Tidy3dBaseModel):
         # do the same for background medium if it a medium with perturbation models.
         med = self.medium
         if isinstance(med, AbstractPerturbationMedium):
-            scene_dict["medium"] = med.perturbed_copy(**array_dict, interp_method=interp_method)
+            scene_dict["medium"] = med.perturbed_copy(
+                **array_dict, interp_method=interp_method, electric_field=electric_field
+            )
 
         return Scene.model_validate(scene_dict)
 
     def doping_bounds(self) -> tuple[list[float], list[float]]:
         """Get the maximum and minimum of the doping"""
 
+        warn_protected_surrogate(self, "Local material/grid-dependent plots")
         acceptors_lims = [np.inf, -np.inf]
         donors_lims = [np.inf, -np.inf]
 
@@ -1971,6 +2082,8 @@ class Scene(Tidy3dBaseModel):
         Tuple[float, float]
             Absolute minimum values for acceptors and donors respectively.
         """
+
+        warn_protected_surrogate(self, "Local material/grid-dependent plots")
         # Use more reasonable initial values
         acceptors_abs_min = np.inf
         donors_abs_min = np.inf

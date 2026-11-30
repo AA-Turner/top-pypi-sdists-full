@@ -66,6 +66,7 @@ async def _main(args: argparse.Namespace) -> int:
                 client,
                 suite,
                 run_id=args.run_id,
+                repetitions=args.repetitions,
                 destination=Destination(replay_ingest_url=args.replay_ingest_url),
             )
             print(json.dumps(run.wire(), ensure_ascii=False))
@@ -89,6 +90,11 @@ def main() -> None:
     parser.add_argument("--query-url")
     parser.add_argument("--replay-ingest-url")
     parser.add_argument("--run-id")
+    parser.add_argument(
+        "--repetitions",
+        type=int,
+        help="Run every row n times (1 to 20); cannot be combined with --run-id",
+    )
     parser.add_argument("--evaluator")
     parser.add_argument("--json", action="store_true", help="Output is always JSON")
     try:

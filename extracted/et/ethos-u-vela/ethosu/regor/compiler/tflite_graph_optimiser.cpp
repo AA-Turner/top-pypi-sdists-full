@@ -411,98 +411,6 @@ static Operation *ConvertToInterpolatingLUT16(Operation *op, FUNC func, const st
     return returnOp;
 }
 
-Operation *TFLiteGraphOptimiser::ConvertTanhSigmoidToLUT16(Operation *const op)
-{
-    auto ifmConn = op->Input(TensorUsage::IFM0);
-    auto ofmConn = op->Output(TensorUsage::OFM);
-    auto ifm = ifmConn->tensor;
-    auto ofm = ofmConn->tensor;
-
-    if ( ifm->Type() != DataType::Int16 || ifm->Type() != ofm->Type() )
-    {
-        return op;
-    }
-
-    // clang-format off
-    // Table of sigmoid(i/24)*65536
-    static const uint16_t SIGMOID_TABLE[256] =
-    {
-        32768, 33451, 34133, 34813, 35493, 36169, 36843, 37513,
-        38180, 38841, 39498, 40149, 40794, 41432, 42064, 42688,
-        43304, 43912, 44511, 45102, 45683, 46255, 46817, 47369,
-        47911, 48443, 48964, 49475, 49975, 50464, 50942, 51409,
-        51865, 52311, 52745, 53169, 53581, 53983, 54374, 54755,
-        55125, 55485, 55834, 56174, 56503, 56823, 57133, 57433,
-        57724, 58007, 58280, 58544, 58800, 59048, 59288, 59519,
-        59743, 59959, 60168, 60370, 60565, 60753, 60935, 61110,
-        61279, 61441, 61599, 61750, 61896, 62036, 62172, 62302,
-        62428, 62549, 62666, 62778, 62886, 62990, 63090, 63186,
-        63279, 63368, 63454, 63536, 63615, 63691, 63765, 63835,
-        63903, 63968, 64030, 64090, 64148, 64204, 64257, 64308,
-        64357, 64405, 64450, 64494, 64536, 64576, 64614, 64652,
-        64687, 64721, 64754, 64786, 64816, 64845, 64873, 64900,
-        64926, 64950, 64974, 64997, 65019, 65039, 65060, 65079,
-        65097, 65115, 65132, 65149, 65164, 65179, 65194, 65208,
-        65221, 65234, 65246, 65258, 65269, 65280, 65291, 65301,
-        65310, 65319, 65328, 65337, 65345, 65352, 65360, 65367,
-        65374, 65381, 65387, 65393, 65399, 65404, 65410, 65415,
-        65420, 65425, 65429, 65433, 65438, 65442, 65445, 65449,
-        65453, 65456, 65459, 65462, 65465, 65468, 65471, 65474,
-        65476, 65479, 65481, 65483, 65485, 65488, 65489, 65491,
-        65493, 65495, 65497, 65498, 65500, 65501, 65503, 65504,
-        65505, 65507, 65508, 65509, 65510, 65511, 65512, 65513,
-        65514, 65515, 65516, 65517, 65517, 65518, 65519, 65520,
-        65520, 65521, 65522, 65522, 65523, 65523, 65524, 65524,
-        65525, 65525, 65526, 65526, 65526, 65527, 65527, 65528,
-        65528, 65528, 65529, 65529, 65529, 65529, 65530, 65530,
-        65530, 65530, 65531, 65531, 65531, 65531, 65531, 65532,
-        65532, 65532, 65532, 65532, 65532, 65533, 65533, 65533,
-        65533, 65533, 65533, 65533, 65533, 65534, 65534, 65534,
-        65534, 65534, 65534, 65534, 65534, 65534, 65534, 65535
-        // clang-format on
-    };
-
-    auto lut = std::make_unique<uint32_t[]>(512);
-    for ( int i = -256; i < 256; ++i )
-    {
-        int j0, j1, v0, v1;
-        if ( i >= 0 )
-        {
-            j0 = i;
-            j1 = i == 255 ? 255 : i + 1;
-            v0 = SIGMOID_TABLE[j0] - 0x8000;
-            v1 = SIGMOID_TABLE[j1] - 0x8000;
-        }
-        else
-        {
-            j0 = i == -256 ? 255 : -i;
-            if ( op->Type() == OpType::Sigmoid )
-            {
-                j1 = j0 - 1;
-            }
-            else
-            {
-                j1 = i == -256 ? 255 : j0 - 1;
-            }
-
-            v0 = 0x8000 - SIGMOID_TABLE[j0];
-            v1 = 0x8000 - SIGMOID_TABLE[j1];
-        }
-
-        uint32_t base = v0 & 0xffff;
-
-        uint32_t slope = 0;
-        if ( v1 - v0 > 0 ) slope = v1 - v0;
-
-        lut[256 + i] = (slope << 16) | (base);
-    }
-
-    auto lutTens = CreateConstTensor("LUT", ifmConn->tensor->Type(), std::make_shared<Buffer>(std::move(lut), 512));
-    op->ConnectInput(TensorUsage::LUT, lutTens);
-    return op;
-}
-
-
 // Rewrite functions
 
 // Convert GELU operations to LUT
@@ -1836,12 +1744,40 @@ Operation *TFLiteGraphOptimiser::ConvertSoftmaxOps(Graph *const graph, Operation
 
 Operation *TFLiteGraphOptimiser::ConvertLstmOps(Graph *const graph, Operation *const operation)
 {
+    Operation *returnOp = operation;
     if ( operation->Type() == OpType::UnidirectionalSequenceLstm )
     {
-        auto lstmLowering = LSTM(operation, _db, graph);
-        return lstmLowering.ConvertOp();
+        const auto *attr = operation->Attribute<unidirectional_sequence_lstm_attr_t>();
+        assert(attr);
+
+        LSTM::Inputs inputs;
+        inputs.isTimeMajor = attr->time_major;
+        inputs.cellClip = attr->cell_clip;
+        inputs.ifmConn = operation->Input(TensorUsage::IFM);
+        inputs.stateConn = operation->Input(TensorUsage::State);
+        inputs.cellStateConn = operation->Input(MakeTensorUsage(TensorUsage::State, 1));
+        inputs.hiddenScaleConn = operation->Input(MakeTensorUsage(TensorUsage::Scratch, 4));
+        for ( int gate = 0; gate < 4; ++gate )
+        {
+            inputs.weights[gate] = operation->Input(MakeTensorUsage(TensorUsage::Weights, gate));
+            inputs.weights[gate + 4] = operation->Input(MakeTensorUsage(TensorUsage::Weights, gate + 4));
+            inputs.biases[gate] = operation->Input(MakeTensorUsage(TensorUsage::Scales, gate));
+        }
+
+        auto lstmLowering = LSTM(operation->Uid(), inputs, operation->Output(TensorUsage::OFM), _db, graph, _graphs, _constraints);
+        if ( lstmLowering.NeedsConvertToWhile() && lstmLowering.CanConvertToWhile() )
+        {
+            returnOp = lstmLowering.ConvertToWhile();
+        }
+        else
+        {
+            returnOp = lstmLowering.ConvertOp();
+        }
+
+        operation->Disconnect();
     }
-    return operation;
+
+    return returnOp;
 }
 
 Operation *TFLiteGraphOptimiser::ConvertMeanOps(Graph *const, Operation *const operation)
@@ -2067,7 +2003,7 @@ Operation *TFLiteGraphOptimiser::ConvertTanhSigmoidToLUT(Graph *const, Operation
         {
             if ( ifm->Type() == DataType::Int16 )
             {
-                returnOp = ConvertTanhSigmoidToLUT16(operation);
+                returnOp = AttachTanhSigmoidLUT16(operation);
             }
             else
             {
@@ -2078,7 +2014,8 @@ Operation *TFLiteGraphOptimiser::ConvertTanhSigmoidToLUT(Graph *const, Operation
                 }
                 else
                 {
-                    returnOp = ConvertToLUT8(operation, ClampSigmoid8, "sigmoid");
+                    returnOp = ConvertToLUT8(
+                        operation, [](double value) -> double { return ClampSigmoid<double>(value, 8.0); }, "sigmoid");
                 }
             }
         }
@@ -2700,134 +2637,6 @@ Operation *TFLiteGraphOptimiser::ConvertZeroPoint(Graph *const graph, Operation 
     return operation;
 }
 
-// The reference has some special cases for allowing asymmetric int16 quantization, e.g. LSTM.
-// In the lowering of these ops the compiler can create other operators which have inherited said
-// quantization which may require legalization depending on which hardware is targeted.
-Operation *TFLiteGraphOptimiser::LegalizeAsymmetricQuantization(Graph *const graph, Operation *const operation)
-{
-    UNUSED(graph);
-    auto returnOp = operation;
-    OpType opType = operation->Type();
-    if ( opType == OpType::Passthrough )
-    {
-        return returnOp;
-    }
-
-    TensorConnection *ifmConn = operation->Input(TensorUsage::IFM);
-    if ( ifmConn->quantization.zeroPoints.size() == 0 )
-    {
-        return returnOp;
-    }
-
-    auto ifmZeroPoint = ifmConn->quantization.zeroPoints[0];
-    DataType ifmDType = ifmConn->tensor->Type();
-    if ( !_constraints->SupportedZeroPoint(ifmZeroPoint, TensorUsage::IFM, ifmDType, opType) )
-    {
-        assert(ifmConn->quantization.zeroPoints.size() == 1);
-        TensorConnection *ofmConn = operation->Output(TensorUsage::OFM);
-        if ( opType == OpType::MemoryCopy || opType == OpType::Slice )
-        {
-            // Expected to have the same quantization which means no data is modified and therefore
-            // the zero-point can simply be removed.
-            assert(ifmConn->quantization == ofmConn->quantization);
-            ifmConn->quantization.zeroPoints.clear();
-            ofmConn->quantization.zeroPoints.clear();
-        }
-        else
-        {
-            assert(opType == OpType::FullyConnected && "Unexpected OpType");
-            // Subtract the weight-adjusted ifm zero-point after the FullyConnected operation.
-            // Rationale (note, the '*' are vector products):
-            //  (ifm - zp) * w == ifm * w - zp * w
-            TensorConnection *weightConn = operation->Input(TensorUsage::Weights);
-            auto weights = weightConn->tensor->View().Values<int>(weightConn->tensor->Type());
-
-            // Calculate new zero points by doing a vector product between the broadcasted zero-point and the weights
-            std::vector<int> weightAdjustedZeroPoints;
-            for ( int ic = 0; ic < weightConn->shape[0]; ic++ )
-            {
-                int value = 0;
-                for ( int oc = 0; oc < weightConn->shape[-1]; oc++ )
-                {
-                    value += ifmZeroPoint * weights[{ic, oc}];
-                }
-                weightAdjustedZeroPoints.emplace_back(value);
-            }
-            // Replicate the weight adjusted zero-points for every batch
-            auto ofmShape = ofmConn->shape;
-            std::vector<int> newZeroPoints;
-            newZeroPoints.reserve(ofmShape.Elements());
-            for ( int n = 0; n < ofmShape[0]; n++ )
-            {
-                newZeroPoints.insert(newZeroPoints.end(), weightAdjustedZeroPoints.begin(), weightAdjustedZeroPoints.end());
-            }
-
-            // Create zero-point tensor and higher precision intermediate tensor
-            auto zeroPointTens = CreateConstTensor(
-                "zeroPoints", DataType::Int32, std::make_shared<Buffer>(std::move(newZeroPoints)), &ofmShape);
-            auto intermediateTensor = std::make_shared<Tensor>(
-                fmt::format("{0}_zp_corrected", ofmConn->tensor->Name()), DataType::Int32, ofmShape);
-
-            // Compute the OFM quantization for the zero-point subtraction
-            float ifmScale = float(ifmConn->quantization.scales[0].Dequantize());
-            float ofmScale = float(ofmConn->quantization.scales[0].Dequantize());
-            float weightScale = float(weightConn->quantization.scales[0].Dequantize());
-            Quantization subOfmQuant;
-            subOfmQuant.scales = {QuantizedScale(double(ifmScale * weightScale) / double(ofmScale), true)};
-
-            // Create zero-point subtract op and set quantization parameters
-            const Quantization &unitQuant = Quantization::Unit();
-            auto zpCorrectOp = std::make_shared<Operation>(OpType::Sub);
-            zpCorrectOp->ConnectInput(TensorUsage::IFM, intermediateTensor).Set(ofmShape).Set(unitQuant);
-            zpCorrectOp->ConnectInput(TensorUsage::IFM1, zeroPointTens).Set(ofmShape).Set(unitQuant);
-            zpCorrectOp->ConnectOutput(TensorUsage::OFM, ofmConn->tensor).Set(ofmShape).Set(subOfmQuant);
-
-            operation->ConnectOutput(TensorUsage::OFM, intermediateTensor).Set(ofmShape).Set(unitQuant);
-            ifmConn->quantization = unitQuant;
-            weightConn->quantization = unitQuant;
-
-            RecordOptimisation(*operation, zpCorrectOp.get());
-            returnOp = zpCorrectOp.get();
-        }
-    }
-
-    TensorConnection *ofmConn = operation->Output(TensorUsage::OFM);
-    if ( ofmConn->quantization.zeroPoints.size() == 0 )
-    {
-        return returnOp;
-    }
-
-    auto ofmZeroPoint = ofmConn->quantization.zeroPoints[0];
-    DataType ofmDType = ofmConn->tensor->Type();
-    if ( !_constraints->SupportedZeroPoint(ofmZeroPoint, TensorUsage::OFM, ofmDType, opType) )
-    {
-        assert(opType == OpType::Mul && "Unexcpected OpType");
-
-        Quantization unitQuant = Quantization::Unit();
-        unitQuant.type = QuantizationType::TFLITE;
-        auto ofmQuantNoZP = ofmConn->quantization;
-        ofmQuantNoZP.zeroPoints = {0};
-
-        // Create zero-point tensor and higher precision intermediate tensor
-        auto zeroPointTens = CreateConstTensor("zeroPoint", ofmZeroPoint);
-        auto intermediateTensor = std::make_shared<Tensor>(
-            fmt::format("{0}_zp_corrected", ifmConn->tensor->Name()), DataType::Int32, ifmConn->SliceShape());
-
-        // Create zero-point subtract op and set quantization parameters
-        auto zpCorrectOp = std::make_shared<Operation>(OpType::Sub);
-        zpCorrectOp->ConnectInput(TensorUsage::IFM, intermediateTensor).Set(ifmConn->shape).Set(ofmQuantNoZP);
-        zpCorrectOp->ConnectInput(TensorUsage::IFM1, zeroPointTens).Set(unitQuant);
-        zpCorrectOp->ConnectOutput(TensorUsage::OFM, ofmConn->tensor).Set(ofmConn->shape).Set(ofmQuantNoZP);
-
-        operation->ConnectOutput(TensorUsage::OFM, intermediateTensor).Set(ofmConn->shape).Set(ofmQuantNoZP);
-
-        RecordOptimisation(*operation, zpCorrectOp.get());
-        returnOp = zpCorrectOp.get();
-    }
-
-    return returnOp;
-}
-
 // Rewrite Concat to one MemoryCopy per IFM
 // The same pass runs for GraphIR but Concat has to be lowered here in order for its quantization
 // to be correctly converted from TFLITE to EXPLICIT.
@@ -2905,7 +2714,13 @@ Operation *TFLiteGraphOptimiser::ConvertQuantizationToExplicit(Graph *const grap
         case OpType::Cast:
         {
             operation->Input(TensorUsage::IFM)->quantization = {};
-            operation->Output(TensorUsage::OFM)->quantization = {};
+            // Clear quantization but retain output-clipping
+            auto *ofmConn = operation->Output(TensorUsage::OFM);
+            auto quantMin = ofmConn->quantization.quantMin;
+            auto quantMax = ofmConn->quantization.quantMax;
+            ofmConn->quantization = {};
+            ofmConn->quantization.quantMin = std::move(quantMin);
+            ofmConn->quantization.quantMax = std::move(quantMax);
             break;
         }
         default:
@@ -3347,6 +3162,29 @@ Operation *TFLiteGraphOptimiser::ClampActivations(Graph *const graph, Operation 
     }
     return operation;
 }
+// Some operations truncate instead of saturating before writing their OFM
+// Set int64 min/max clipping to signal this
+Operation *TFLiteGraphOptimiser::DisableClipping(Graph *const graph, Operation *const operation)
+{
+    OpType opType = operation->Type();
+    Quantization &quant = operation->Output(TensorUsage::OFM)->quantization;
+    if ( !quant.quantMin.empty() || !quant.quantMax.empty() )
+    {
+        return operation;
+    }
+    if ( opType == OpType::Cast )
+    {
+        // Disable clipping if there is a risk that the cast leads to truncation
+        // scale and zero-point can be ignored as these are not applied by the cast operations
+        auto ifmType = operation->Input(TensorUsage::IFM)->tensor->Type();
+        auto ofmType = operation->Output(TensorUsage::OFM)->tensor->Type();
+        if ( IntegerMin(ifmType) < IntegerMin(ofmType) || IntegerMax(ifmType) > IntegerMax(ofmType) )
+        {
+            quant.SetTruncation();
+        }
+    }
+    return operation;
+}
 
 // Converts a convolution group with N groups into N * Conv2D ops each operating on a 1/N part of
 // the original channels. Finally, all of the individual results will be concatenated depth-wise into
@@ -3565,9 +3403,9 @@ Operation *TFLiteGraphOptimiser::RewriteTransposeConvPadding(Graph *const graph,
     return returnOp;
 }
 
-TFLiteGraphOptimiser::TFLiteGraphOptimiser(IArchitectureConstraints *constraints,
-    std::unique_ptr<TfLiteSupportedOperators> supportedOps, const GraphOptimiserOptions &options, OptimiserDatabase *db) :
-        GraphOptimiser(constraints, options, db)
+TFLiteGraphOptimiser::TFLiteGraphOptimiser(IArchitectureConstraints *constraints, std::unique_ptr<TfLiteSupportedOperators> supportedOps,
+    const GraphOptimiserOptions &options, OptimiserDatabase *db, std::vector<std::unique_ptr<Graph>> &graphs) :
+        GraphOptimiser(constraints, options, db, graphs)
 {
     _supportedOps = std::move(supportedOps);
     _softmax = std::make_unique<Softmax>(db, constraints, options.softmax.int16NegExpRange);

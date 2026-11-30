@@ -34,105 +34,78 @@ from starlette.responses import (
 )
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from strictdoc.backend.json.json_generator import JSONGenerator
-from strictdoc.backend.sdoc.errors.document_tree_error import DocumentTreeError
-from strictdoc.backend.sdoc.models.anchor import Anchor
-from strictdoc.backend.sdoc.models.document import SDocDocument
-from strictdoc.backend.sdoc.models.document_grammar import (
-    DocumentGrammar,
-)
-from strictdoc.backend.sdoc.models.grammar_element import (
-    GrammarElement,
-    GrammarElementField,
-    RequirementFieldType,
-)
-from strictdoc.backend.sdoc.models.model import (
-    SDocExtendedElementIF,
-    SDocNodeIF,
-)
-from strictdoc.backend.sdoc.models.node import (
-    SDocNode,
-)
-from strictdoc.backend.sdoc.writer import SDWriter
-from strictdoc.backend.sdoc_source_code.models.source_file_info import (
-    SourceFileTraceabilityInfo,
-)
 from strictdoc.core.analyzers.document_stats import DocumentTreeStats
 from strictdoc.core.analyzers.document_uid_analyzer import DocumentUIDAnalyzer
 from strictdoc.core.document_meta import DocumentMeta
 from strictdoc.core.document_tree import DocumentTree
+from strictdoc.core.document_type import DocumentType
 from strictdoc.core.feature import Feature, FeatureContext
 from strictdoc.core.image_formats import (
     SUPPORTED_IMAGE_FORMAT_NAMES,
     SUPPORTED_IMAGE_FORMATS,
     is_supported_image_format,
 )
+from strictdoc.core.node_creation_order import NodeCreationOrder
 from strictdoc.core.project_config import ProjectConfig
 from strictdoc.core.query_engine.query_object import Query, QueryObject
 from strictdoc.core.query_engine.query_reader import QueryReader
 from strictdoc.core.traceability_index_builder import TraceabilityIndexBuilder
-from strictdoc.core.transforms.constants import NodeCreationOrder
-from strictdoc.core.transforms.delete_requirement import (
+from strictdoc.core.validation_error import (
+    MultipleValidationError,
+    MultipleValidationErrorAsList,
+    SingleValidationError,
+)
+from strictdoc.features.document.commands.delete_requirement import (
     DeleteRequirementCommand,
 )
-from strictdoc.core.transforms.move_node_across_documents import (
+from strictdoc.features.document.commands.move_node_across_documents import (
     MoveNodeAcrossDocumentsCommand,
 )
-from strictdoc.core.transforms.update_document_config import (
-    UpdateDocumentConfigTransform,
+from strictdoc.features.document.commands.update_document_config import (
+    UpdateDocumentConfigCommand,
 )
-from strictdoc.core.transforms.update_grammar import UpdateGrammarCommand
-from strictdoc.core.transforms.update_grammar_element import (
+from strictdoc.features.document.commands.update_grammar import (
+    UpdateGrammarCommand,
+)
+from strictdoc.features.document.commands.update_grammar_element import (
     UpdateGrammarElementCommand,
 )
-from strictdoc.core.transforms.update_included_document import (
-    UpdateIncludedDocumentTransform,
+from strictdoc.features.document.commands.update_included_document import (
+    UpdateIncludedDocumentCommand,
 )
-from strictdoc.core.transforms.update_requirement import (
+from strictdoc.features.document.commands.update_requirement import (
     CreateNodeInfo,
     CreateOrUpdateNodeCommand,
     CreateOrUpdateNodeResult,
     UpdateNodeInfo,
 )
-from strictdoc.core.transforms.validation_error import (
-    MultipleValidationError,
-    MultipleValidationErrorAsList,
-    SingleValidationError,
+from strictdoc.features.document.document_chunks import (
+    CHUNK_SIZE,
 )
-from strictdoc.export.html.document_type import DocumentType
-from strictdoc.export.html.form_objects.document_config_form_object import (
+from strictdoc.features.document.form_objects.document_config_form_object import (
     DocumentConfigFormObject,
     DocumentMetadataFormField,
 )
-from strictdoc.export.html.form_objects.grammar_element_form_object import (
+from strictdoc.features.document.form_objects.error_object import ErrorObject
+from strictdoc.features.document.form_objects.grammar_element_form_object import (
     GrammarElementFormObject,
 )
-from strictdoc.export.html.form_objects.grammar_form_object import (
+from strictdoc.features.document.form_objects.grammar_form_object import (
     GrammarFormObject,
 )
-from strictdoc.export.html.form_objects.included_document_form_object import (
+from strictdoc.features.document.form_objects.included_document_form_object import (
     IncludedDocumentFormObject,
 )
-from strictdoc.export.html.form_objects.requirement_form_object import (
+from strictdoc.features.document.form_objects.requirement_form_object import (
     RequirementFormField,
     RequirementFormFieldType,
     RequirementFormObject,
     RequirementReferenceFormField,
     deduplicate_comma_separated_value,
 )
-from strictdoc.export.html.generators.view_objects.document_chunks import (
-    CHUNK_SIZE,
-)
-from strictdoc.export.html.generators.view_objects.document_screen_view_object import (
+from strictdoc.features.document.view_object import (
     DocumentScreenViewObject,
 )
-from strictdoc.export.html.generators.view_objects.server_error_view_object import (
-    ServerErrorViewObject,
-)
-from strictdoc.export.html.html_generator import HTMLGenerator
-from strictdoc.export.html.html_templates import HTMLTemplates, JinjaEnvironment
-from strictdoc.export.html.renderers.link_renderer import LinkRenderer
-from strictdoc.export.html.renderers.markup_renderer import MarkupRenderer
 from strictdoc.features.export.export_action import ExportAction
 from strictdoc.features.html2pdf.generator import (
     DocumentHTML2PDFGenerator,
@@ -145,6 +118,29 @@ from strictdoc.features.project_index.view_object import (
 )
 from strictdoc.features.search.view_object import (
     SearchScreenViewObject,
+)
+from strictdoc.formats.json.json_generator import JSONGenerator
+from strictdoc.formats.sdoc.errors.document_tree_error import DocumentTreeError
+from strictdoc.formats.sdoc.models.anchor import Anchor
+from strictdoc.formats.sdoc.models.document import SDocDocument
+from strictdoc.formats.sdoc.models.document_grammar import (
+    DocumentGrammar,
+)
+from strictdoc.formats.sdoc.models.grammar_element import (
+    GrammarElement,
+    GrammarElementField,
+    RequirementFieldType,
+)
+from strictdoc.formats.sdoc.models.model import (
+    SDocExtendedElementIF,
+    SDocNodeIF,
+)
+from strictdoc.formats.sdoc.models.node import (
+    SDocNode,
+)
+from strictdoc.formats.sdoc.writer import SDWriter
+from strictdoc.formats.sdoc_source_code.models.source_file_info import (
+    SourceFileTraceabilityInfo,
 )
 from strictdoc.helpers.cast import assert_cast
 from strictdoc.helpers.file_modification_time import (
@@ -161,17 +157,23 @@ from strictdoc.helpers.string import (
     sanitize_html_form_field,
 )
 from strictdoc.helpers.timing import measure_performance
+from strictdoc.html.html_generator import HTMLGenerator
+from strictdoc.html.html_templates import HTMLTemplates, JinjaEnvironment
+from strictdoc.html.renderers.link_renderer import LinkRenderer
+from strictdoc.html.renderers.markup_renderer import MarkupRenderer
+from strictdoc.html.turbo import render_turbo_stream
 from strictdoc.server.document_watcher import (
     DocumentWatcher,
     get_watched_document_extensions,
 )
-from strictdoc.server.error_object import ErrorObject
 from strictdoc.server.helpers.autocomplete import find_autocomplete_matches
 from strictdoc.server.helpers.hierarchical_rw_lock_manager import (
     HierarchicalRWLockManager,
 )
 from strictdoc.server.helpers.http import request_is_for_non_modified_file
-from strictdoc.server.helpers.turbo import render_turbo_stream
+from strictdoc.server.server_error_view_object import (
+    ServerErrorViewObject,
+)
 
 HTTP_STATUS_BAD_REQUEST = 400
 HTTP_STATUS_NOT_FOUND = 404
@@ -312,13 +314,7 @@ def create_main_router(
         parallelizer=parallelizer,
     )
 
-    is_small_project = export_action.traceability_index.is_small_project()
-
-    html_templates: HTMLTemplates = HTMLTemplates.create(
-        project_config=project_config,
-        enable_caching=not is_small_project,
-        strictdoc_last_update=export_action.traceability_index.strictdoc_last_update,
-    )
+    html_templates: HTMLTemplates = HTMLTemplates.create()
 
     html_generator = HTMLGenerator(project_config, html_templates)
 
@@ -380,7 +376,7 @@ def create_main_router(
                 (".md", ".markdown")
             )
         ):
-            from strictdoc.backend.markdown.writer import (  # noqa: PLC0415
+            from strictdoc.formats.markdown.writer import (  # noqa: PLC0415
                 SDMarkdownWriter,
             )
 
@@ -587,9 +583,7 @@ def create_main_router(
             context_document=document,
         )
         output = env().render_template_as_markup(
-            "actions/"
-            "document/"
-            "create_requirement/"
+            "features/document/actions/create_requirement/"
             "stream_new_requirement.jinja.html",
             is_new_requirement=True,
             renderer=markup_renderer,
@@ -705,9 +699,7 @@ def create_main_router(
             context_document=document,
         )
         output = env().render_template_as_markup(
-            "actions/"
-            "document/"
-            "create_requirement/"
+            "features/document/actions/create_requirement/"
             "stream_new_requirement.jinja.html",
             is_new_requirement=True,
             renderer=markup_renderer,
@@ -802,9 +794,7 @@ def create_main_router(
                 context_document=document,
             )
             output = env().render_template_as_markup(
-                "actions/"
-                "document/"
-                "create_requirement/"
+                "features/document/actions/create_requirement/"
                 "stream_new_requirement.jinja.html",
                 is_new_requirement=True,
                 renderer=markup_renderer,
@@ -917,9 +907,7 @@ def create_main_router(
             context_document=document,
         )
         output = env().render_template_as_markup(
-            "actions/"
-            "document/"
-            "edit_requirement/"
+            "features/document/actions/edit_requirement/"
             "stream_edit_requirement.jinja.html",
             is_new_requirement=False,
             renderer=markup_renderer,
@@ -1063,9 +1051,7 @@ def create_main_router(
                 context_document=document,
             )
             output = env().render_template_as_markup(
-                "actions/"
-                "document/"
-                "edit_requirement/"
+                "features/document/actions/edit_requirement/"
                 "stream_edit_requirement.jinja.html",
                 is_new_requirement=False,
                 renderer=markup_renderer,
@@ -1160,7 +1146,7 @@ def create_main_router(
                 errors = error_.errors
 
             output = env().render_template_as_markup(
-                "actions/table/delete_node/stream_confirm.jinja",
+                "features/table/actions/delete_node/stream_confirm.jinja",
                 node_mid=node_id,
                 context_document_mid=context_document_mid,
                 errors=errors,
@@ -1217,7 +1203,7 @@ def create_main_router(
         )
         output = render_turbo_stream(
             content=env().render_template_as_markup(
-                "screens/document/table/body.jinja",
+                "features/table/body.jinja",
                 view_object=table_view_object,
                 content_entries=list(
                     table_view_object.document_content_iterator()
@@ -1429,7 +1415,7 @@ def create_main_router(
         )
         output = render_turbo_stream(
             content=env().render_template_as_markup(
-                "screens/document/table/body.jinja",
+                "features/table/body.jinja",
                 view_object=table_view_object,
                 content_entries=list(
                     table_view_object.document_content_iterator()
@@ -1545,7 +1531,7 @@ def create_main_router(
                 else []
             )
             output = env().render_template_as_markup(
-                "actions/table/update_node_field/stream_update_title_field.jinja.html",
+                "features/table/actions/update_node_field/stream_update_title_field.jinja.html",
                 view_object=table_view_object,
                 node=node,
                 field_value=sanitized_value,
@@ -1554,7 +1540,7 @@ def create_main_router(
             )
         else:
             output = env().render_template_as_markup(
-                "actions/table/update_node_field/stream_update_node_field.jinja.html",
+                "features/table/actions/update_node_field/stream_update_node_field.jinja.html",
                 view_object=table_view_object,
                 node=node,
                 field_name=field_name,
@@ -1583,7 +1569,7 @@ def create_main_router(
             )
         )
         output = env().render_template_as_markup(
-            "actions/table/get_node_comments_inline/stream_inline_form.jinja.html",
+            "features/table/actions/get_node_comments_inline/stream_inline_form.jinja.html",
             form_object=form_object,
         )
         return HTMLResponse(
@@ -1639,7 +1625,7 @@ def create_main_router(
             ),
         )
         output = env().render_template_as_markup(
-            "actions/table/get_node_relations_inline/stream_inline_form.jinja.html",
+            "features/table/actions/get_node_relations_inline/stream_inline_form.jinja.html",
             form_object=form_object,
             derived_nodes=derived_nodes,
             view_object=view_object_stub,
@@ -1690,7 +1676,7 @@ def create_main_router(
                 current_value = deduplicate_comma_separated_value(current_value)
 
         output = env().render_template_as_markup(
-            "actions/table/get_node_autocomplete_inline/stream_inline_form.jinja.html",
+            "features/table/actions/get_node_autocomplete_inline/stream_inline_form.jinja.html",
             node_mid=node_mid,
             cell_field_name=field_name,
             current_value=current_value,
@@ -1739,7 +1725,7 @@ def create_main_router(
             form_action = "/actions/table/update_node_field"
 
         output = env().render_template_as_markup(
-            "actions/table/get_node_contenteditable_inline/stream_inline_form.jinja.html",
+            "features/table/actions/get_node_contenteditable_inline/stream_inline_form.jinja.html",
             node_mid=node_mid,
             field_name=field_name,
             current_value=current_value,
@@ -1791,7 +1777,7 @@ def create_main_router(
             current_value = document.config.requirement_prefix or ""
 
         output = env().render_template_as_markup(
-            "actions/table/get_document_config_field_inline/stream_inline_form.jinja.html",
+            "features/table/actions/get_document_config_field_inline/stream_inline_form.jinja.html",
             document_mid=document_mid,
             field_name=field_name,
             current_value=current_value,
@@ -1846,7 +1832,7 @@ def create_main_router(
             form_object.document_requirement_prefix = sanitized_value
 
         try:
-            update_command = UpdateDocumentConfigTransform(
+            update_command = UpdateDocumentConfigCommand(
                 form_object=form_object,
                 document=document,
                 traceability_index=export_action.traceability_index,
@@ -1882,7 +1868,7 @@ def create_main_router(
         )
 
         output = env().render_template_as_markup(
-            "actions/table/update_document_config_field/stream_update.jinja.html",
+            "features/table/actions/update_document_config_field/stream_update.jinja.html",
             document=document,
             field_name=field_name,
             display_value=display_value,
@@ -1939,7 +1925,7 @@ def create_main_router(
             )
 
         output = env().render_template_as_markup(
-            "actions/table/get_document_custom_meta_inline/stream_inline_form.jinja.html",
+            "features/table/actions/get_document_custom_meta_inline/stream_inline_form.jinja.html",
             form_key=form_key,
             field_name=field_name,
             field_label=metadata_field.field_name,
@@ -1977,7 +1963,7 @@ def create_main_router(
             f"new_custom_meta_{len(document.config.get_custom_metadata())}"
         )
         output = env().render_template_as_markup(
-            "actions/table/get_document_custom_meta_new_inline/stream_inline_form.jinja.html",
+            "features/table/actions/get_document_custom_meta_new_inline/stream_inline_form.jinja.html",
             form_key=form_key,
             field_name="",
             field_value="",
@@ -2081,7 +2067,7 @@ def create_main_router(
                 # the transform or writing the document; partially filled rows
                 # continue through normal validation.
                 output = env().render_template_as_markup(
-                    "actions/table/update_document_custom_meta/stream_skip_empty_new.jinja.html",
+                    "features/table/actions/update_document_custom_meta/stream_skip_empty_new.jinja.html",
                     doc_mid=document_mid,
                 )
                 return HTMLResponse(
@@ -2090,7 +2076,7 @@ def create_main_router(
                     headers={"Content-Type": "text/vnd.turbo-stream.html"},
                 )
         try:
-            update_command = UpdateDocumentConfigTransform(
+            update_command = UpdateDocumentConfigCommand(
                 form_object=form_object,
                 document=document,
                 traceability_index=export_action.traceability_index,
@@ -2125,7 +2111,7 @@ def create_main_router(
             ]
             if active_field_is_new:
                 output = env().render_template_as_markup(
-                    "actions/table/get_document_custom_meta_new_inline/stream_inline_form.jinja.html",
+                    "features/table/actions/get_document_custom_meta_new_inline/stream_inline_form.jinja.html",
                     form_key=active_form_key,
                     field_name=active_metadata_field.field_name,
                     field_value=active_metadata_field.field_value,
@@ -2139,7 +2125,7 @@ def create_main_router(
                     headers={"Content-Type": "text/vnd.turbo-stream.html"},
                 )
             output = env().render_template_as_markup(
-                "actions/table/get_document_custom_meta_inline/stream_inline_form.jinja.html",
+                "features/table/actions/get_document_custom_meta_inline/stream_inline_form.jinja.html",
                 form_key=active_form_key,
                 field_name=active_field_name,
                 field_label=active_metadata_field.field_name,
@@ -2182,7 +2168,7 @@ def create_main_router(
         )
         if is_block_action:
             stream_template = (
-                "actions/table/update_document_custom_meta/"
+                "features/table/actions/update_document_custom_meta/"
                 f"stream_{action}.jinja.html"
             )
             output = env().render_template_as_markup(
@@ -2202,7 +2188,7 @@ def create_main_router(
             # normalize it to the positional key used by existing display rows.
             form_key = f"custom_meta_{active_metadata_index}"
             output = env().render_template_as_markup(
-                "actions/table/update_document_custom_meta/stream_add.jinja.html",
+                "features/table/actions/update_document_custom_meta/stream_add.jinja.html",
                 doc_mid=document_mid,
                 field_content=view_object.render_metadata_value(
                     active_metadata_field.field_value
@@ -2218,7 +2204,7 @@ def create_main_router(
                 headers={"Content-Type": "text/vnd.turbo-stream.html"},
             )
         output = env().render_template_as_markup(
-            "actions/table/update_document_custom_meta/stream_update.jinja.html",
+            "features/table/actions/update_document_custom_meta/stream_update.jinja.html",
             active_field_name=active_field_name,
             field_content=view_object.render_metadata_value(
                 active_metadata_field.field_value
@@ -2342,7 +2328,7 @@ def create_main_router(
             rendered_content = ""
 
         output = env().render_template_as_markup(
-            "actions/table/update_node_field_multiline/stream_update.jinja.html",
+            "features/table/actions/update_node_field_multiline/stream_update.jinja.html",
             node_mid=node_mid_str,
             field_name=field_name,
             rendered_content=rendered_content,
@@ -2385,7 +2371,7 @@ def create_main_router(
         )
         if form_object.any_errors():
             error_output = env().render_template_as_markup(
-                "actions/table/get_node_comments_inline/stream_inline_form.jinja.html",
+                "features/table/actions/get_node_comments_inline/stream_inline_form.jinja.html",
                 form_object=form_object,
             )
             return HTMLResponse(
@@ -2428,7 +2414,7 @@ def create_main_router(
                 )
 
         output = env().render_template_as_markup(
-            "actions/table/update_node_comments/stream_update.jinja.html",
+            "features/table/actions/update_node_comments/stream_update.jinja.html",
             node_mid=node_mid_str,
             rendered_comments=rendered_comments,
         )
@@ -2504,7 +2490,7 @@ def create_main_router(
                 ),
             )
             error_output = env().render_template_as_markup(
-                "actions/table/get_node_relations_inline/stream_inline_form.jinja.html",
+                "features/table/actions/get_node_relations_inline/stream_inline_form.jinja.html",
                 form_object=form_object,
                 derived_nodes=derived_nodes,
                 view_object=view_object_stub,
@@ -2566,7 +2552,7 @@ def create_main_router(
         )
 
         output = env().render_template_as_markup(
-            "actions/table/update_node_relations/stream_update.jinja.html",
+            "features/table/actions/update_node_relations/stream_update.jinja.html",
             node_mid=node_mid_str,
             requirement=node,
             affected_related_nodes=affected_related_nodes,
@@ -2583,9 +2569,7 @@ def create_main_router(
     )
     def cancel_new_requirement(requirement_mid: str) -> Response:
         output = env().render_template_as_markup(
-            "actions/"
-            "document/"
-            "create_requirement/"
+            "features/document/actions/create_requirement/"
             "stream_cancel_new_requirement.jinja.html",
             requirement_mid=requirement_mid,
         )
@@ -2680,7 +2664,7 @@ def create_main_router(
                 errors = error_.errors
 
             output = env().render_template_as_markup(
-                "actions/document/delete_requirement/"
+                "features/document/actions/delete_requirement/"
                 "stream_confirm_delete_requirement.jinja",
                 requirement_mid=node_id,
                 context_document_mid=context_document_mid,
@@ -2743,7 +2727,7 @@ def create_main_router(
             git_client=html_generator.git_client,
         )
         output = env().render_template_as_markup(
-            "actions/document/delete_requirement/"
+            "features/document/actions/delete_requirement/"
             "stream_delete_requirement.jinja.html",
             view_object=view_object,
         )
@@ -2754,7 +2738,7 @@ def create_main_router(
         )
 
         output += env().render_template_as_markup(
-            "actions/document/_shared/stream_updated_viewtype_menu.jinja.html",
+            "features/document/actions/_shared/stream_updated_viewtype_menu.jinja.html",
             view_object=view_object,
         )
 
@@ -3148,7 +3132,7 @@ def create_main_router(
                     grammar_incompatibilities
                 )
         output = env().render_template_as_markup(
-            "actions/document/move_node/stream_show_move_node.jinja",
+            "features/document/actions/move_node/stream_show_move_node.jinja",
             view_object=view_object,
             moved_node=moved_node,
             subtree_mids=subtree_mids,
@@ -3193,7 +3177,7 @@ def create_main_router(
             command.perform()
         except SingleValidationError as exception_:
             error_output = env().render_template_as_markup(
-                "actions/document/move_node/stream_move_node_error.jinja.html",
+                "features/document/actions/move_node/stream_move_node_error.jinja.html",
                 error_message=exception_.args[0],
             )
             return HTMLResponse(
@@ -3206,7 +3190,7 @@ def create_main_router(
 
         if not command.move_was_performed:
             no_change_output = env().render_template_as_markup(
-                "actions/document/move_node/"
+                "features/document/actions/move_node/"
                 "stream_move_node_no_change.jinja.html",
             )
             return HTMLResponse(
@@ -3250,7 +3234,7 @@ def create_main_router(
             git_client=html_generator.git_client,
         )
         output = env().render_template_as_markup(
-            "actions/document/move_node/"
+            "features/document/actions/move_node/"
             "stream_move_node_across_documents.jinja.html",
             view_object=view_object,
             new_location_href=view_object.render_node_link(moved_node),
@@ -3654,7 +3638,7 @@ def create_main_router(
 
         if not confirmed:
             output = env().render_template_as_markup(
-                "actions/document/delete_document/"
+                "features/document/actions/delete_document/"
                 "stream_confirm_delete_document.jinja",
                 document_mid=document_mid,
                 errors=errors,
@@ -3669,7 +3653,7 @@ def create_main_router(
 
         if len(errors) > 0:
             output = env().render_template_as_markup(
-                "actions/document/delete_document/"
+                "features/document/actions/delete_document/"
                 "stream_confirm_delete_document.jinja",
                 document_mid=document_mid,
                 errors=errors,
@@ -3846,9 +3830,7 @@ def create_main_router(
         )
 
         output = env().render_template_as_markup(
-            "actions/"
-            "document/"
-            "edit_document_config/"
+            "features/document/actions/edit_document_config/"
             "stream_edit_document_config.jinja.html",
             form_object=form_object,
             document=document,
@@ -3881,9 +3863,7 @@ def create_main_router(
         )
 
         output = env().render_template_as_markup(
-            "actions/"
-            "document/"
-            "add_document_metadata/"
+            "features/document/actions/add_document_metadata/"
             "stream_add_document_metadata.jinja.html",
             form_object=form_object,
             field=DocumentMetadataFormField(
@@ -3948,7 +3928,7 @@ def create_main_router(
             )
         )
         try:
-            update_command = UpdateDocumentConfigTransform(
+            update_command = UpdateDocumentConfigCommand(
                 form_object=form_object,
                 document=document,
                 traceability_index=export_action.traceability_index,
@@ -3959,9 +3939,7 @@ def create_main_router(
                 for error in errors:
                     form_object.add_error(error_key, error)
             html_output = env().render_template_as_markup(
-                "actions/"
-                "document/"
-                "edit_document_config/"
+                "features/document/actions/edit_document_config/"
                 "stream_edit_document_config.jinja.html",
                 form_object=form_object,
                 document=document,
@@ -4006,9 +3984,7 @@ def create_main_router(
             git_client=html_generator.git_client,
         )
         html_output = env().render_template_as_markup(
-            "actions/"
-            "document/"
-            "edit_document_config/"
+            "features/document/actions/edit_document_config/"
             "stream_save_document_config.jinja.html",
             view_object=view_object,
         )
@@ -4043,7 +4019,7 @@ def create_main_router(
             )
         )
         try:
-            update_command = UpdateIncludedDocumentTransform(
+            update_command = UpdateIncludedDocumentCommand(
                 form_object=form_object,
                 document=document,
                 traceability_index=export_action.traceability_index,
@@ -4137,9 +4113,7 @@ def create_main_router(
             git_client=html_generator.git_client,
         )
         output = env().render_template_as_markup(
-            "actions/"
-            "document/"
-            "edit_document_config/"
+            "features/document/actions/edit_document_config/"
             "stream_cancel_edit_document_config.jinja.html",
             view_object=view_object,
             document=document,
@@ -4184,7 +4158,7 @@ def create_main_router(
             git_client=html_generator.git_client,
         )
         output = env().render_template_as_markup(
-            "actions/document/edit_section/stream_updated_section.jinja.html",
+            "features/document/actions/edit_section/stream_updated_section.jinja.html",
             view_object=view_object,
             document=document,
             node=document,
@@ -4296,7 +4270,7 @@ def create_main_router(
         output = (
             form_object.render_close_form()
             + env().render_template_as_markup(
-                "actions/document/_shared/stream_refresh_document.jinja.html",
+                "features/document/actions/_shared/stream_refresh_document.jinja.html",
                 view_object=view_object,
             )
         )
@@ -4441,7 +4415,7 @@ def create_main_router(
         output = (
             form_object.render_close_form()
             + env().render_template_as_markup(
-                "actions/document/_shared/stream_refresh_document.jinja.html",
+                "features/document/actions/_shared/stream_refresh_document.jinja.html",
                 view_object=view_object,
             )
         )
@@ -4536,7 +4510,7 @@ def create_main_router(
         )
         from reqif.parser import ReqIFParser  # noqa: PLC0415
 
-        from strictdoc.backend.reqif.p01_sdoc.reqif_to_sdoc_converter import (  # noqa: PLC0415
+        from strictdoc.formats.reqif.p01_sdoc.reqif_to_sdoc_converter import (  # noqa: PLC0415
             P01_ReqIFToSDocConverter,
         )
 
@@ -4763,7 +4737,7 @@ def create_main_router(
     def get_reqif_export_tree() -> Response:
         from reqif.unparser import ReqIFUnparser  # noqa: PLC0415
 
-        from strictdoc.backend.reqif.p01_sdoc.sdoc_to_reqif_converter import (  # noqa: PLC0415
+        from strictdoc.formats.reqif.p01_sdoc.sdoc_to_reqif_converter import (  # noqa: PLC0415
             P01_SDocToReqIFObjectConverter,
         )
 
@@ -5257,7 +5231,7 @@ def create_main_router(
         # lets Turbo replace the lazy placeholder with the empty frame
         # instead of leaving the placeholder loading forever.
         output = env().render_template_as_markup(
-            "screens/document/document/document_chunk.jinja.html",
+            "features/document/document_chunk.jinja.html",
             view_object=view_object,
             chunk_index=chunk,
             from_node=from_node,
@@ -5317,16 +5291,25 @@ def create_main_router(
                 > output_file_mtime
             )
 
+        # The search index changes only when the traceability index changes.
+        # If the file is newer than the traceability index, the server sends
+        # the existing file. A new file would have the same content but a new
+        # modification time, so the ETag of the browser would never match.
         with lock_manager.acquire_global_read():
-            if not must_generate() and request_is_for_non_modified_file(
+            is_up_to_date = not must_generate()
+            if is_up_to_date and request_is_for_non_modified_file(
                 request, static_file
             ):
                 return Response(status_code=304)
 
-        with lock_manager.acquire_global_write():
-            html_generator.export_static_html_search_index(
-                traceability_index=export_action.traceability_index
-            )
+        if not is_up_to_date:
+            with lock_manager.acquire_global_write():
+                # Another request can generate the file while this request
+                # waits for the write lock.
+                if must_generate():
+                    html_generator.export_static_html_search_index(
+                        traceability_index=export_action.traceability_index
+                    )
 
         return FileResponse(
             static_file,

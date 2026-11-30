@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: crosshair-tool
-Version: 0.0.114
+Version: 0.0.115
 Summary: Analyze Python code for correctness using symbolic execution.
 Author-email: Phillip Schanely <pschanely+vE7F@gmail.com>
 License: MIT
@@ -26,7 +26,7 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: packaging
 Requires-Dist: typing-inspect>=0.7.1
-Requires-Dist: typing_extensions>=3.10.0
+Requires-Dist: typing_extensions>=4.11.0
 Requires-Dist: z3-solver>=4.13.0.0
 Requires-Dist: importlib_metadata>=4.0.0; python_version < "3.10"
 Requires-Dist: pygls>=1.0.0
@@ -47,7 +47,7 @@ Requires-Dist: setuptools; extra == "dev"
 Requires-Dist: sphinx>=3.4.3; extra == "dev"
 Requires-Dist: sphinx-rtd-theme>=0.5.1; extra == "dev"
 Requires-Dist: rst2pdf>=0.102; extra == "dev"
-Requires-Dist: z3-solver==5.3.3.0; extra == "dev"
+Requires-Dist: z3-solver==5.4.1.0; extra == "dev"
 Dynamic: license-file
 
 <img src="https://raw.githubusercontent.com/pschanely/CrossHair/main/doc/source/logo-gray.png" width="5%" align="left">

@@ -12,7 +12,7 @@ from .agents import DefinedEvalAgent, EvalParameterError
 from .client import EvalClient
 from .datasets import read_dataset
 from .models import Destination, EvalSuite
-from .runner import EvalSuiteRunSession, read_details
+from .runner import EvalSuiteRunSession, queued_plan, read_details
 
 ASGICall = Callable[..., Awaitable[Any]]
 MAX_BODY_BYTES = 1024 * 1024
@@ -90,7 +90,8 @@ class EvalHandler:
                 agent=agent,
                 concurrency=invocation.concurrency,
             )
-            selected = list(dict.fromkeys(row["row_id"] for row in detail["rows"]))
+            # The run is already planned: each dataset row once, however often it repeats.
+            selected, repetitions = queued_plan(detail)
             session = EvalSuiteRunSession(
                 self.client,
                 suite,
@@ -99,6 +100,7 @@ class EvalHandler:
                 self.destination,
                 parameters=parameters,
                 run_id=run_id,
+                repetitions=repetitions,
             )
             result = await session.run_selected()
             return 200, {

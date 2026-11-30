@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 import numpy as np
 import xarray as xr
+from flexcompute.em.numerical.raw import doping as doping_numerics
 from pydantic import Field, NonNegativeFloat, PositiveFloat, model_validator
 
 from tidy3d.components.autograd import TracedSize
 from tidy3d.components.base import cached_property
 from tidy3d.components.data.data_array import SpatialDataArray
 from tidy3d.components.geometry.base import Box
+from tidy3d.components.medium.protected import (
+    PROTECTED_IDENTIFIER_PATTERN,
+    ProtectedMediumEncryptedPayload,
+)
 from tidy3d.constants import MICROMETER, PERCMCUBE, inf
-from tidy3d.exceptions import SetupError
 from tidy3d.log import log
 
 if TYPE_CHECKING:
@@ -32,7 +36,7 @@ class AbstractDopingBox(Box):
 
     # Override size so that we can set default values
     size: TracedSize = Field(
-        (inf, inf, inf),
+        default=(inf, inf, inf),
         title="Size",
         description="Size in x, y, and z directions.",
         json_schema_extra={"units": MICROMETER},
@@ -116,20 +120,17 @@ class AbstractDopingBox(Box):
 
         return coords_full, indices_in_box, X, Y, Z
 
-    @model_validator(mode="after")
-    def _post_init_validators(self) -> Self:
-        # check the doping box is 3D
-        if len(self.zero_dims) > 0:
-            raise SetupError(
-                "The doping box must be 3D. If you want a 2D doping box, please set one of the dimensions to a large or infinite size."
-            )
-        return self
-
 
 class ConstantDoping(AbstractDopingBox):
     """
-    Sets constant doping :math:`N` in the specified box with a :py:attr:`~.Box.size` and :py:attr:`concentration`. For translationally invariant behavior in one dimension, the box must have infinite size in the
-    homogenous (invariant) direction.
+    Uniform doping in a box.
+
+    Notes
+    -----
+    The concentration is ``concentration`` inside the box and zero outside it. The doping boxes
+    of one ``N_a`` or ``N_d`` list of a :class:`SemiconductorMedium` add up where they overlap.
+    A doping box must have a nonzero size along every axis. An infinite size makes the box
+    unbounded along that axis.
 
     Example
     -------
@@ -145,7 +146,7 @@ class ConstantDoping(AbstractDopingBox):
     concentration: NonNegativeFloat = Field(
         default=0,
         title="Doping concentration density.",
-        description="Doping concentration density.",
+        description="Dopant concentration inside the box.",
         json_schema_extra={"units": PERCMCUBE},
     )
 
@@ -161,28 +162,33 @@ class ConstantDoping(AbstractDopingBox):
 
 
 class GaussianDoping(AbstractDopingBox):
-    """Sets a gaussian doping in the specified box. For translationally invariant behavior in one dimension, the box must have infinite size in the
-    homogenous (invariant) direction.
+    """Doping in a box that falls off with a Gaussian profile near the faces of the box.
 
     Notes
     -----
-    The Gaussian doping concentration :math:`N` is defined in the following manner:
-
-    - :math:`N=N_{\\text{max}}` at locations more than :math:`\\text{width}` um away from the sides of the box.
-    - :math:`N=N_{\\text{ref}}` at location on the box sides.
-    - a Gaussian variation between :math:`N_{\\text{max}}` and  :math:`N_{\\text{ref}}`  at locations less than :math:`\\text{width}`
-      um away from the sides.
-
-    By definition, all sides of the box will have concentration :math:`N_{\\text{ref}}` (except the side specified
-    as source) and the center of the box (:math:`\\text{width}` away from the box sides) will have a concentration
-    :math:`N_{\\text{max}}`.
+    The concentration is a product of one factor per axis,
+    :math:`N = N_{\\text{max}} f_x f_y f_z`. Along an axis the factor is 1 more than
+    :math:`\\text{width}` away from both faces of the box, and within :math:`\\text{width}` of a
+    face other than the ``source`` face it is
 
     .. math::
 
-        N = \\{N_{\\text{max}}\\} \\exp \\left[
-        - \\ln \\left( \\frac{\\{N_{\\text{max}}\\}}{\\{N_{\\text{ref}}\\}} \\right)
-        \\left( \\frac{(x|y|z) - \\{(x|y|z)_{\\text{box}}\\}}{\\text{width}} \\right)^2
-        \\right]
+        f = \\exp \\left[
+        - \\ln \\left( \\frac{N_{\\text{max}}}{N_{\\text{ref}}} \\right)
+        \\left( \\frac{\\text{width} - d}{\\text{width}} \\right)^2
+        \\right],
+
+    where :math:`d` is the distance to that face. On the ``source`` face the factor stays 1. A face
+    therefore has concentration :math:`N_{\\text{ref}}`, an edge where two such faces meet
+    :math:`N_{\\text{ref}}^2 / N_{\\text{max}}`, and a corner of three
+    :math:`N_{\\text{ref}}^3 / N_{\\text{max}}^2`. Along an axis where the box is thinner than
+    :math:`2\\,\\text{width}`, the lower face (``xmin``, ``ymin`` or ``zmin``) sets the factor where
+    the two transitions overlap, and such a box warns. An infinite size removes the transitions
+    along that axis. Use an infinite size along the normal of a 2D simulation.
+
+    ``ref_con`` must be lower than ``concentration``. The doping boxes of one ``N_a`` or ``N_d``
+    list of a :class:`SemiconductorMedium` add up where they overlap. A doping box must have a
+    nonzero size along every axis.
 
     Example
     -------
@@ -211,46 +217,36 @@ class GaussianDoping(AbstractDopingBox):
 
     ref_con: PositiveFloat = Field(
         title="Reference concentration.",
-        description="Reference concentration. This is the minimum concentration in the box "
-        "and it is attained at the edges/faces of the box.",
+        description="Concentration on a face of the box other than the ``source`` face. Where two "
+        "or three such faces meet, at an edge or a corner, the concentration falls to "
+        "``ref_con**2 / concentration`` or ``ref_con**3 / concentration**2``.",
         json_schema_extra={"units": PERCMCUBE},
     )
 
     concentration: PositiveFloat = Field(
         title="Concentration",
-        description="The concentration at the center of the box.",
+        description="Peak concentration :math:`N_{\\text{max}}`, reached farther than ``width`` "
+        "from every face other than the ``source`` face.",
         json_schema_extra={"units": PERCMCUBE},
     )
 
     width: PositiveFloat = Field(
         title="Width of the gaussian.",
-        description="Width of the gaussian. The concentration will transition from "
-        "``concentration`` at the center of the box to ``ref_con`` at the edge/face "
-        "of the box in a distance equal to ``width``. ",
+        description="Distance from a face over which the concentration falls from "
+        "``concentration`` to ``ref_con`` on the face.",
         json_schema_extra={"units": MICROMETER},
     )
 
     source: Literal["xmin", "xmax", "ymin", "ymax", "zmin", "zmax"] = Field(
-        "xmin",
+        default="xmin",
         title="Source face",
-        description="Specifies the side of the box acting as the source, i.e., "
-        "the face specified does not have a gaussian evolution normal to it, instead "
-        "the concentration is constant from this face. Accepted values for ``source`` "
-        "are [``xmin``, ``xmax``, ``ymin``, ``ymax``, ``zmin``, ``zmax``]",
+        description="Face of the box without a transition: along its normal the concentration "
+        "stays at its peak up to this face.",
     )
 
-    @model_validator(mode="after")
-    def _validate_ref_con_less_than_concentration(self: Self) -> Self:
-        """Ensure ref_con < concentration to avoid negative sqrt in sigma calculation."""
-        val = self.concentration
-        if self.ref_con >= val:
-            raise ValueError(
-                f"'ref_con' ({self.ref_con}) must be less than 'concentration' ({val}) "
-                "for GaussianDoping. The reference concentration at the edges must be lower "
-                "than the peak concentration at the center."
-            )
-        return self
-
+    # Stays a client check because it is a warning, which the construction path does not
+    # re-emit. The construction path runs before this validator, so a box that fails a core
+    # rule raises without logging this warning.
     @model_validator(mode="after")
     def _validate_width_vs_size(self: Self) -> Self:
         """Warn if box size may be too small for the specified transition width."""
@@ -269,102 +265,38 @@ class GaussianDoping(AbstractDopingBox):
     @cached_property
     def sigma(self) -> float:
         """The sigma parameter of the pseudo-gaussian"""
-        return np.sqrt(-self.width * self.width / 2 / np.log(self.ref_con / self.concentration))
+        return doping_numerics.gaussian_doping_sigma(
+            width=self.width, ref_con=self.ref_con, concentration=self.concentration
+        )
 
     def _get_contrib(self, coords: dict[str, ArrayLike], meshgrid: bool = True) -> NDArray:
         """Returns the contribution to the doping a the locations specified in coords"""
 
         _, indices_in_box, X, Y, Z = self._get_inside_and_coords(coords=coords, meshgrid=meshgrid)
-
-        x_contrib = np.zeros(X.shape)
-        x_contrib[indices_in_box] = 1.0
-        if self.source != "xmin":
-            x0 = self.bounds[0][0]
-            indices = np.logical_and(x0 <= X, x0 + self.width >= X)
-            indices = np.logical_and(indices, indices_in_box)
-            x_contrib[indices] = np.exp(
-                -(X[indices] - x0 - self.width)
-                * (X[indices] - x0 - self.width)
-                / 2
-                / self.sigma
-                / self.sigma
-            )
-        # higher x face
-        if self.source != "xmax":
-            x1 = self.bounds[1][0]
-            indices = np.logical_and(x1 - self.width <= X, x1 >= X)
-            indices = np.logical_and(indices, indices_in_box)
-            x_contrib[indices] = np.exp(
-                -(X[indices] - x1 + self.width)
-                * (X[indices] - x1 + self.width)
-                / 2
-                / self.sigma
-                / self.sigma
-            )
-
-        y_contrib = np.zeros(X.shape)
-        y_contrib[indices_in_box] = 1.0
-        if self.source != "ymin":
-            y0 = self.bounds[0][1]
-            indices = np.logical_and(y0 <= Y, y0 + self.width >= Y)
-            indices = np.logical_and(indices, indices_in_box)
-            y_contrib[indices] = np.exp(
-                -(Y[indices] - y0 - self.width)
-                * (Y[indices] - y0 - self.width)
-                / 2
-                / self.sigma
-                / self.sigma
-            )
-        # higher y face
-        if self.source != "ymax":
-            y1 = self.bounds[1][1]
-            indices = np.logical_and(y1 - self.width <= Y, y1 >= Y)
-            indices = np.logical_and(indices, indices_in_box)
-            y_contrib[indices] = np.exp(
-                -(Y[indices] - y1 + self.width)
-                * (Y[indices] - y1 + self.width)
-                / 2
-                / self.sigma
-                / self.sigma
-            )
-
-        z_contrib = np.zeros(X.shape)
-        z_contrib[indices_in_box] = 1.0
-        if self.source != "zmin":
-            z0 = self.bounds[0][2]
-            indices = np.logical_and(z0 <= Z, z0 + self.width >= Z)
-            indices = np.logical_and(indices, indices_in_box)
-            z_contrib[indices] = np.exp(
-                -(Z[indices] - z0 - self.width)
-                * (Z[indices] - z0 - self.width)
-                / 2
-                / self.sigma
-                / self.sigma
-            )
-        # higher z face
-        if self.source != "zmax":
-            z1 = self.bounds[1][2]
-            indices = np.logical_and(z1 - self.width <= Z, z1 >= Z)
-            indices = np.logical_and(indices, indices_in_box)
-            z_contrib[indices] = np.exp(
-                -(Z[indices] - z1 + self.width)
-                * (Z[indices] - z1 + self.width)
-                / 2
-                / self.sigma
-                / self.sigma
-            )
-
-        total_contrib = x_contrib * y_contrib * z_contrib * self.concentration
-
+        total_contrib = doping_numerics.gaussian_doping_concentration(
+            X,
+            Y,
+            Z,
+            inside=indices_in_box,
+            bounds=self.bounds,
+            width=self.width,
+            ref_con=self.ref_con,
+            concentration=self.concentration,
+            source=self.source,
+        )
         return total_contrib.squeeze()
 
 
 class CustomDoping(AbstractDopingBox):
-    """Sets a custom doping profile in the specified box.
+    """Doping in a box given by a data array.
 
-    :class:`.CustomDoping` wraps a :class:`.SpatialDataArray` as an additive doping box so
-    arbitrary spatial doping profiles can be summed with other doping boxes in ``N_a`` and
-    ``N_d``.
+    Notes
+    -----
+    ``concentration`` is interpolated onto the mesh inside the box. The doping is zero outside
+    the box and outside the coordinates of the data. Along an axis with a single coordinate the
+    data is uniform. The doping boxes of one ``N_a`` or ``N_d`` list of a
+    :class:`SemiconductorMedium` add up where they overlap. A doping box must have a nonzero
+    size along every axis.
 
     Example
     -------
@@ -396,7 +328,7 @@ class CustomDoping(AbstractDopingBox):
 
     concentration: SpatialDataArray = Field(
         title="Doping concentration data array.",
-        description="Doping concentration data array.",
+        description="Dopant concentration.",
         json_schema_extra={"units": PERCMCUBE},
     )
 
@@ -430,4 +362,80 @@ class CustomDoping(AbstractDopingBox):
         return contrib.squeeze()
 
 
-DopingBoxType = ConstantDoping | GaussianDoping | CustomDoping
+class ProtectedDopingRef(ConstantDoping):
+    """Reference to a protected doping box with a public constant-doping surrogate.
+
+    The inherited ``center``, ``size`` and ``concentration`` are the foundry-approved public
+    surrogate and drive local construction, validation, plotting and estimates. The encrypted
+    payload carries the real doping profile (constant, Gaussian or custom) inside that same box,
+    and only the hosted solver resolves it.
+
+    Notes
+    -----
+    Add the reference to the ``N_a`` or ``N_d`` list of a semiconductor medium like any other
+    doping box. A foundry provides the reference together with its encrypted payload. The payload
+    binds the surrogate, so changing a surrogate value invalidates it.
+
+    In :class:`.Simulation`, :class:`.ModeSimulation` and :class:`.ModeSolver`, whose solvers do
+    not read doping, the reference is ignored, so a medium with a public optical part can be used
+    in the optical and the charge simulation. Elsewhere protected doping is hosted-only: local
+    plots use the surrogate (with a warning), a :class:`.VolumeMesher` takes no monitors (its mesh
+    is not returned), and a reference without its encrypted payload cannot be uploaded. A hosted heat and charge
+    simulation with protected doping runs on the accelerated charge solver
+    (``use_accelerated_solver=True``), needs a voltage sweep with at least two points and allows
+    only a :class:`.SteadyCapacitanceMonitor` that covers the whole simulation
+    (``size=(td.inf, td.inf, td.inf)``).
+
+    Example
+    -------
+    The surrogate alone, as used for local previews; a foundry package supplies the payload
+    (``td.ProtectedDopingRef.from_file(...)``).
+
+    >>> import tidy3d as td
+    >>> reference = td.ProtectedDopingRef(
+    ...     asset_id="foundry/n-implant", revision="1", concentration=1e17
+    ... )
+    """
+
+    PROTECTED_REFERENCE: ClassVar[bool] = True
+
+    asset_id: str = Field(
+        title="Protected Asset ID",
+        description="Stable public identifier bound into the protected doping payload.",
+        pattern=PROTECTED_IDENTIFIER_PATTERN,
+    )
+
+    revision: str = Field(
+        title="Protected Asset Revision",
+        description="Immutable public revision token bound into the protected doping payload.",
+        pattern=PROTECTED_IDENTIFIER_PATTERN,
+    )
+
+    asset_kind: Literal["doping"] = Field(
+        default="doping",
+        title="Protected Asset Kind",
+        description="Public schema discriminator for the protected asset class.",
+    )
+
+    schema_version: Literal["1.0"] = Field(
+        default="1.0",
+        title="Protected Reference Schema Version",
+        description="Public schema version of the protected doping reference envelope.",
+    )
+
+    encrypted_payload: ProtectedMediumEncryptedPayload | None = Field(
+        default=None,
+        title="Encrypted Payload",
+        description=(
+            "Optional package-carried encrypted solver-ready doping box. Hosted execution may "
+            "decrypt this payload with a trusted foundry runtime key."
+        ),
+    )
+
+    @property
+    def public_surrogate(self) -> ConstantDoping:
+        """Public constant doping that the encrypted payload is bound to."""
+        return ConstantDoping(center=self.center, size=self.size, concentration=self.concentration)
+
+
+DopingBoxType = ConstantDoping | GaussianDoping | CustomDoping | ProtectedDopingRef

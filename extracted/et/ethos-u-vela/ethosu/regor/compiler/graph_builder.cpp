@@ -115,9 +115,9 @@ static constexpr std::pair<tosa::Op, regor::OpType> s_aTosaMapping[] = {
     //{tosa::Op::COS,        OpType::CurrentlyUnsupported},
     //{tosa::Op::SIN,        OpType::CurrentlyUnsupported},
     //{tosa::Op::YIELD,      OpType::CurrentlyUnsupported},
-    //{tosa::Op::VARIABLE,   OpType::CurrentlyUnsupported},
-    //{tosa::Op::VARIABLE_WRITE,    OpType::CurrentlyUnsupported},
-    //{tosa::Op::VARIABLE_READ,     OpType::CurrentlyUnsupported},
+    {tosa::Op::VARIABLE,       OpType::Variable},
+    {tosa::Op::VARIABLE_WRITE, OpType::VariableWrite},
+    {tosa::Op::VARIABLE_READ,  OpType::VariableRead},
     //{tosa::Op::CONST_SHAPE,       OpType::CurrentlyUnsupported},
 };
 
@@ -287,6 +287,8 @@ void GraphBuilder::AddOutput(GraphTensor *graphTensor)
 void GraphBuilder::AddPersistent(GraphTensor *graphTensor)
 {
     auto tensor = static_cast<Tensor *>(graphTensor);
+    // A buffer on a persistent tensor is its initial data, not a constant value
+    tensor->SetHasInitialData(tensor->Buffer() != nullptr);
     _persistent.push_back(tensor->shared_from_this());
 }
 

@@ -22,11 +22,11 @@ from tidy3d.web.cache import resolve_local_cache
 
 from . import hooks
 from .backward import postprocess_adj, setup_adj
-from .constants import FLUX_MONITOR_ADJOINT_DOCS
+from .constants import AUTOGRAD_SIDECAR_CACHE_FLAG, FLUX_MONITOR_ADJOINT_DOCS
 from .context import AdjointPostprocessInputs, PreparedAdjointBatch
 from .flux_monitor import requires_flux_monitor_helpers, untracked_flux_monitor_vjp_names
-from .forward import postprocess_fwd, setup_fwd
-from .io_utils import get_autograd_flux_forward_data, get_cached_vjp_traced_fields
+from .forward import postprocess_fwd, prepare_compiled_forward
+from .io_utils import get_autograd_flux_forward_data, get_cached_derivative_results
 from .parallel_adjoint import (
     _populate_parallel_adjoint_bases,
     _warn_parallel_adjoint_fallback,
@@ -38,6 +38,8 @@ from .utils import filter_vjp_map, zero_vjp_map
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+    from flexcompute.em.derivatives import DerivativeProgram
 
     from tidy3d.components.autograd import AutogradFieldMap
 
@@ -94,7 +96,6 @@ def _prepare_adjoints_from_vjp(
 ) -> tuple[AutogradFieldMap, list[td.Simulation], bool]:
     sim_fields_original = task_context.sim_fields_original
     sim_data_orig = task_context.sim_data_orig
-    sim_fields_keys = task_context.sim_fields_keys
     max_num_adjoint_per_fwd = task_context.max_num_adjoint_per_fwd
     parallel_info = task_context.parallel_info
     task_name = task_context.task_name
@@ -164,10 +165,10 @@ def _prepare_adjoints_from_vjp(
     setup_adj_kwargs = {
         "data_fields_vjp": data_fields_vjp_for_adj,
         "sim_data_orig": sim_data_orig,
-        "sim_fields_keys": sim_fields_keys,
         "max_num_adjoint_per_fwd": max_num_adjoint_per_fwd,
         "already_filtered": True,
         "sim_data_fwd": sim_data_fwd,
+        "derivative_run": task_context.context.derivative_run,
     }
     sims_adj = setup_adj(**setup_adj_kwargs)
     if data_fields_vjp_for_adj and not sims_adj:
@@ -305,14 +306,14 @@ def _execute_prepared_adjoint_batch(
     return prepared.sim_fields_vjp_dict
 
 
-def _postprocess_adj_for_task_context(
+def _postprocess_adj_with_inputs(
     *,
-    task_context: AdjointTaskContext,
+    postprocess_inputs: AdjointPostprocessInputs,
     sim_data_adj: td.SimulationData,
 ) -> AutogradFieldMap:
     return postprocess_adj(
         sim_data_adj=sim_data_adj,
-        postprocess_inputs=AdjointPostprocessInputs.from_adjoint_task_context(task_context),
+        postprocess_inputs=postprocess_inputs,
     )
 
 
@@ -451,12 +452,9 @@ class LocalGradientStrategy(GradientStrategy):
         parallel_payloads: dict[str, ParallelAdjointPayload] = {}
 
         for task_name, task_context in task_contexts.items():
-            sim_combined = setup_fwd(
-                sim_fields=task_context.sim_fields,
-                sim_original=task_context.sim_original,
-                local_gradient=True,
-            )
-            sims_batch[task_name] = sim_combined
+            # the derivative run compiled here stays on the context: the parallel-adjoint
+            # monitors and the backward pass read the same one
+            sims_batch[task_name] = prepare_compiled_forward(task_context)
             parallel_payload = prepare_parallel_adjoint(task_context)
             if parallel_payload is None:
                 continue
@@ -475,10 +473,6 @@ class LocalGradientStrategy(GradientStrategy):
         output_paths: Mapping[str, Path] | None = None,
     ) -> dict[str, AutogradFieldMap]:
         run_kwargs_batch = dict(run_kwargs)
-        run_kwargs_batch["sim_fields_keys_dict"] = {
-            task_name: task_context.sim_fields_keys
-            for task_name, task_context in task_contexts.items()
-        }
         batch_data, _ = hooks._run_async_tidy3d(sims_batch, **run_kwargs_batch)
         field_map_fwd_dict = {
             task_name: postprocess_fwd(
@@ -581,9 +575,10 @@ class LocalGradientStrategy(GradientStrategy):
                 **run_kwargs_local,
             )
             td.log.info("Completed local batch adjoint simulations")
+            postprocess_inputs = AdjointPostprocessInputs.from_adjoint_task_context(task_context)
             return {
-                task_name_adj: _postprocess_adj_for_task_context(
-                    task_context=task_context,
+                task_name_adj: _postprocess_adj_with_inputs(
+                    postprocess_inputs=postprocess_inputs,
                     sim_data_adj=sim_data_adj,
                 )
                 for task_name_adj, sim_data_adj in batch_data_adj.items()
@@ -617,9 +612,16 @@ class LocalGradientStrategy(GradientStrategy):
                 path_dir=path_dir_adj,
                 **run_async_kwargs_local,
             )
+            task_names = set(task_name_mapping.values())
+            postprocess_inputs = {
+                task_name: AdjointPostprocessInputs.from_adjoint_task_context(
+                    batch_context[task_name]
+                )
+                for task_name in task_names
+            }
             return {
-                adj_task_name: _postprocess_adj_for_task_context(
-                    task_context=batch_context[task_name_mapping[adj_task_name]],
+                adj_task_name: _postprocess_adj_with_inputs(
+                    postprocess_inputs=postprocess_inputs[task_name_mapping[adj_task_name]],
                     sim_data_adj=sim_data_adj,
                 )
                 for adj_task_name, sim_data_adj in batch_data_adj.items()
@@ -634,18 +636,11 @@ class LocalGradientStrategy(GradientStrategy):
 
 class RemoteClientSourceStrategy(GradientStrategy):
     @staticmethod
-    def _prepare_remote_forward_task(
-        task_context: ForwardTaskContext,
-    ) -> tuple[td.Simulation, td.Simulation]:
-        sim_combined = setup_fwd(
-            sim_fields=task_context.sim_fields,
-            sim_original=task_context.sim_original,
-            local_gradient=True,
-        )
-        remote_sim = task_context.sim_original.updated_copy(
-            simulation_type="autograd_fwd", deep=False
-        )
-        return sim_combined, remote_sim
+    def _prepare_remote_forward_task(task_context: ForwardTaskContext) -> td.Simulation:
+        """The staged forward simulation, as uploaded with its derivative program."""
+
+        staged = prepare_compiled_forward(task_context)
+        return task_context.context.derivative_run.for_upload(staged, "autograd_fwd")
 
     @staticmethod
     def _store_remote_forward_result(
@@ -679,6 +674,7 @@ class RemoteClientSourceStrategy(GradientStrategy):
             path=str(path),
             workflow_type=task_type_name_of(remote_sim),
             simulation=remote_sim,
+            extra_metadata={AUTOGRAD_SIDECAR_CACHE_FLAG: True},
         )
 
     @classmethod
@@ -687,10 +683,11 @@ class RemoteClientSourceStrategy(GradientStrategy):
         *,
         task_name: str,
         remote_sim: td.Simulation,
-        sim_fields_keys: list[tuple],
         run_kwargs: dict[str, Any],
+        derivative_program: DerivativeProgram,
     ) -> tuple[td.SimulationData, str]:
         run_kwargs_local = dict(run_kwargs)
+        run_kwargs_local["derivative_program"] = derivative_program
         path = run_kwargs_local.get("path")
         if path is None:
             path_dir = run_kwargs_local.get("path_dir")
@@ -704,7 +701,6 @@ class RemoteClientSourceStrategy(GradientStrategy):
                 )
             run_kwargs_local["path"] = path
         run_kwargs_local["simulation_type"] = "autograd_fwd"
-        run_kwargs_local["sim_fields_keys"] = sim_fields_keys
         run_kwargs_local["workflow"] = Workflow(
             steps=(Step(name="execute", operation=remote_sim, cacheable=False),)
         )
@@ -731,7 +727,7 @@ class RemoteClientSourceStrategy(GradientStrategy):
         return {
             task_name_mapping[adj_task_name]
             for adj_task_name, sim_adj in remote_sims_adj.items()
-            if get_cached_vjp_traced_fields(sim_adj, verbose=verbose) is None
+            if get_cached_derivative_results(sim_adj, verbose=verbose) is None
         }
 
     @classmethod
@@ -741,14 +737,17 @@ class RemoteClientSourceStrategy(GradientStrategy):
         task_context: AdjointTaskContext,
         run_kwargs: dict[str, Any],
     ) -> str:
-        remote_sim = task_context.sim_data_orig.simulation.updated_copy(
-            simulation_type="autograd_fwd", deep=False
+        # restage with the run the adjoint context already holds, so the rerun uploads the
+        # program its adjoint simulations were built for
+        run = task_context.context.derivative_run
+        remote_sim = run.for_upload(
+            run.stage_forward(task_context.sim_data_orig.simulation), "autograd_fwd"
         )
         sim_data_orig, task_id_fwd = cls._run_remote_forward_uncached(
             task_name=task_context.task_name,
             remote_sim=remote_sim,
-            sim_fields_keys=task_context.sim_fields_keys,
             run_kwargs=run_kwargs,
+            derivative_program=run.program,
         )
         task_context.context.forward_task_id = task_id_fwd
         task_context.context.forward_task_from_cache = False
@@ -782,8 +781,10 @@ class RemoteClientSourceStrategy(GradientStrategy):
         task_context: ForwardTaskContext,
         run_kwargs: dict[str, Any],
     ) -> AutogradFieldMap:
-        sim_combined, remote_sim = self._prepare_remote_forward_task(task_context)
-        sim_combined.validate_pre_upload()
+        remote_sim = self._prepare_remote_forward_task(task_context)
+        remote_sim.validate_pre_upload()
+        # restore_simulation_if_cached itself requires the sidecar cache flag for
+        # autograd forwards, uniformly across sync/async/Job/Batch restore paths
         restored_path, task_id_fwd = webapi.restore_simulation_if_cached(
             simulation=remote_sim,
             path=run_kwargs.get("path", None),
@@ -803,7 +804,7 @@ class RemoteClientSourceStrategy(GradientStrategy):
         else:
             run_kwargs_local = dict(run_kwargs)
             run_kwargs_local["simulation_type"] = "autograd_fwd"
-            run_kwargs_local["sim_fields_keys"] = task_context.sim_fields_keys
+            run_kwargs_local["derivative_program"] = task_context.context.derivative_run.program
 
             sim_data_orig, task_id_fwd = hooks._run_tidy3d(
                 remote_sim,
@@ -825,14 +826,14 @@ class RemoteClientSourceStrategy(GradientStrategy):
     ) -> dict[str, AutogradFieldMap]:
         remote_forward_sims: dict[str, td.Simulation] = {}
         for task_context in batch_context.tasks.values():
-            sim_combined, remote_sim = self._prepare_remote_forward_task(task_context)
-            sim_combined.validate_pre_upload()
+            remote_sim = self._prepare_remote_forward_task(task_context)
+            remote_sim.validate_pre_upload()
             remote_forward_sims[task_context.task_name] = remote_sim
 
         run_async_kwargs_local = dict(batch_context.run_kwargs)
         run_async_kwargs_local["simulation_type"] = "autograd_fwd"
-        run_async_kwargs_local["sim_fields_keys_dict"] = {
-            task_name: task_context.sim_fields_keys
+        run_async_kwargs_local["derivative_programs_dict"] = {
+            task_name: task_context.context.derivative_run.program
             for task_name, task_context in batch_context.items()
         }
         sim_data_orig_dict, task_ids_fwd_dict = hooks._run_async_tidy3d(
@@ -868,8 +869,9 @@ class RemoteClientSourceStrategy(GradientStrategy):
         ) -> dict[str, AutogradFieldMap]:
             run_kwargs_local = dict(run_kwargs_base)
             run_kwargs_local["simulation_type"] = "autograd_bwd"
+            run = task_context.context.derivative_run
             remote_sims_adj = {
-                adj_task_name: sim.updated_copy(simulation_type="autograd_bwd", deep=False)
+                adj_task_name: run.for_upload(sim, "autograd_bwd")
                 for adj_task_name, sim in sims_adj_dict.items()
             }
             task_name_mapping = dict.fromkeys(sims_adj_dict, task_context.task_name)
@@ -886,12 +888,12 @@ class RemoteClientSourceStrategy(GradientStrategy):
                 run_kwargs_local["parent_tasks"] = {
                     adj_task_name: [forward_task_id] for adj_task_name in sims_adj_dict
                 }
-            vjp_fields_dict = hooks._run_async_tidy3d_bwd(
+            results = hooks._run_async_tidy3d_bwd(
                 simulations=remote_sims_adj,
                 **run_kwargs_local,
             )
             td.log.info("Completed server-side batch of adjoint simulations.")
-            return vjp_fields_dict
+            return {adj_task_name: run.vjps(r) for adj_task_name, r in results.items()}
 
         return _make_single_task_vjp_from_async(
             task_context=task_context,
@@ -917,8 +919,12 @@ class RemoteClientSourceStrategy(GradientStrategy):
         ) -> dict[str, AutogradFieldMap]:
             run_async_kwargs_local = dict(run_async_kwargs_base)
             run_async_kwargs_local["simulation_type"] = "autograd_bwd"
+            runs = {
+                adj_task_name: batch_context[task_name].context.derivative_run
+                for adj_task_name, task_name in task_name_mapping.items()
+            }
             remote_sims_adj = {
-                adj_task_name: sim.updated_copy(simulation_type="autograd_bwd", deep=False)
+                adj_task_name: runs[adj_task_name].for_upload(sim, "autograd_bwd")
                 for adj_task_name, sim in all_sims_adj.items()
             }
             vjp_miss_task_names = self._vjp_cache_miss_task_names(
@@ -938,10 +944,13 @@ class RemoteClientSourceStrategy(GradientStrategy):
                 for adj_task_name, task_name in task_name_mapping.items()
                 if task_name in forward_task_ids
             }
-            return hooks._run_async_tidy3d_bwd(
+            results = hooks._run_async_tidy3d_bwd(
                 simulations=remote_sims_adj,
                 **run_async_kwargs_local,
             )
+            return {
+                adj_task_name: runs[adj_task_name].vjps(r) for adj_task_name, r in results.items()
+            }
 
         return _make_async_vjp_common(
             task_contexts=batch_context.tasks,

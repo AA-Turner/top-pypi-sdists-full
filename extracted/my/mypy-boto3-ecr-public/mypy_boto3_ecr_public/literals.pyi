@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from mypy_boto3_ecr_public.literals import DescribeImageTagsPaginatorName
+    from mypy_boto3_ecr_public.literals import DescribeEntitledImageTagsPaginatorName
 
-    data: DescribeImageTagsPaginatorName = "describe_image_tags"
+    data: DescribeEntitledImageTagsPaginatorName = "describe_entitled_image_tags"
     ```
 """
 
@@ -22,26 +22,52 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "DescribeEntitledImageTagsPaginatorName",
+    "DescribeEntitledImagesPaginatorName",
+    "DescribeEntitledRepositoriesPaginatorName",
+    "DescribeImageScanFindingsPaginatorName",
     "DescribeImageTagsPaginatorName",
     "DescribeImagesPaginatorName",
+    "DescribePremiumRepositoriesPaginatorName",
     "DescribeRegistriesPaginatorName",
     "DescribeRepositoriesPaginatorName",
     "ECRPublicServiceName",
+    "FindingSeverityType",
     "ImageFailureCodeType",
+    "ImageScanCompleteWaiterName",
+    "ImageStatusType",
     "LayerAvailabilityType",
     "LayerFailureCodeType",
+    "ListPublisherReportsPaginatorName",
     "PaginatorName",
+    "PublisherReportGranularityType",
+    "PublisherReportTypeType",
     "RegionName",
     "RegistryAliasStatusType",
+    "RegistryPremiumStatusType",
+    "RepositoryArtifactTypeType",
+    "RepositoryBadgeType",
+    "RepositoryCategoryType",
+    "RepositoryStateType",
+    "RepositoryTypeType",
     "ResourceServiceName",
+    "ScanStatusType",
     "ServiceName",
+    "WaiterName",
 )
 
+DescribeEntitledImageTagsPaginatorName = Literal["describe_entitled_image_tags"]
+DescribeEntitledImagesPaginatorName = Literal["describe_entitled_images"]
+DescribeEntitledRepositoriesPaginatorName = Literal["describe_entitled_repositories"]
+DescribeImageScanFindingsPaginatorName = Literal["describe_image_scan_findings"]
 DescribeImageTagsPaginatorName = Literal["describe_image_tags"]
 DescribeImagesPaginatorName = Literal["describe_images"]
+DescribePremiumRepositoriesPaginatorName = Literal["describe_premium_repositories"]
 DescribeRegistriesPaginatorName = Literal["describe_registries"]
 DescribeRepositoriesPaginatorName = Literal["describe_repositories"]
+FindingSeverityType = Literal["CRITICAL", "HIGH", "INFORMATIONAL", "LOW", "MEDIUM", "UNDEFINED"]
 ImageFailureCodeType = Literal[
+    "ImageNotEligibleForDeletion",
     "ImageNotFound",
     "ImageReferencedByManifestList",
     "ImageTagDoesNotMatchDigest",
@@ -50,17 +76,51 @@ ImageFailureCodeType = Literal[
     "KmsError",
     "MissingDigestAndTag",
 ]
+ImageScanCompleteWaiterName = Literal["image_scan_complete"]
+ImageStatusType = Literal["ACTIVE", "DEPRECATED"]
 LayerAvailabilityType = Literal["AVAILABLE", "UNAVAILABLE"]
 LayerFailureCodeType = Literal["InvalidLayerDigest", "MissingLayerDigest"]
+ListPublisherReportsPaginatorName = Literal["list_publisher_reports"]
+PublisherReportGranularityType = Literal["MONTHLY", "WEEKLY"]
+PublisherReportTypeType = Literal["SUMMARY", "TRENDS"]
 RegistryAliasStatusType = Literal["ACTIVE", "PENDING", "REJECTED"]
+RegistryPremiumStatusType = Literal["DISABLED", "ENABLED"]
+RepositoryArtifactTypeType = Literal["HELM", "IMAGE"]
+RepositoryBadgeType = Literal["CIS", "FIPS", "SBOM", "SIGNED", "STIG"]
+RepositoryCategoryType = Literal[
+    "AI_ML",
+    "APPLICATION_RUNTIMES",
+    "BASE_IMAGES",
+    "CI_CD_TOOLS",
+    "DATABASES",
+    "KUBERNETES_EXTENSIONS",
+    "MONITORING",
+    "NETWORKING",
+    "SECURITY",
+    "STREAMING",
+    "WEB_SERVERS",
+]
+RepositoryStateType = Literal["AVAILABLE", "DRAFT", "HIDDEN"]
+RepositoryTypeType = Literal["FREE", "PREMIUM"]
+ScanStatusType = Literal[
+    "ACTIVE",
+    "COMPLETE",
+    "FAILED",
+    "FINDINGS_UNAVAILABLE",
+    "PENDING",
+    "SCAN_ELIGIBILITY_EXPIRED",
+    "UNSUPPORTED_IMAGE",
+]
 ECRPublicServiceName = Literal["ecr-public"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
@@ -71,7 +131,9 @@ ServiceName = Literal[
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -81,6 +143,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -93,6 +156,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -125,6 +189,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -163,10 +228,13 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
     "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -204,6 +272,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -347,6 +416,7 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
@@ -354,10 +424,12 @@ ServiceName = Literal[
     "partnercentral-account",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -413,7 +485,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -495,6 +569,16 @@ ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
 PaginatorName = Literal[
-    "describe_image_tags", "describe_images", "describe_registries", "describe_repositories"
+    "describe_entitled_image_tags",
+    "describe_entitled_images",
+    "describe_entitled_repositories",
+    "describe_image_scan_findings",
+    "describe_image_tags",
+    "describe_images",
+    "describe_premium_repositories",
+    "describe_registries",
+    "describe_repositories",
+    "list_publisher_reports",
 ]
+WaiterName = Literal["image_scan_complete"]
 RegionName = Literal["us-east-1", "us-west-2"]

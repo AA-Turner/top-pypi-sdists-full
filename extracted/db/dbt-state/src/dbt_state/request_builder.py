@@ -7,7 +7,13 @@ from time import perf_counter
 
 from dbt.config.runtime import RuntimeConfig
 from dbt.contracts.graph.manifest import Manifest
-from dbt.contracts.graph.nodes import GenericTestNode, ModelNode, SeedNode, SingularTestNode
+from dbt.contracts.graph.nodes import (
+    GenericTestNode,
+    ModelNode,
+    SeedNode,
+    SingularTestNode,
+    SnapshotNode,
+)
 from query_cache_common.constants import SUPPORTED_DIALECT_TIME_TRAVEL_DEFAULTS
 from query_cache_common.models import shared_models
 from query_cache_common.models.services import clone_service_models, sql_service_models
@@ -47,6 +53,8 @@ MICROBATCH_EVENT_TIME_END_KEY = "__microbatch_event_time_end"
 # that a docs-only change triggers an execution so the new descriptions are written to the
 # target table, even when the query result is otherwise unchanged.
 PERSISTED_DOCS_HASH_KEY = "__persisted_docs_hash"
+# dbt's dependency list, so changing a `-- depends_on:` hint triggers an execution
+DEPENDS_ON_KEY = "__depends_on"
 
 
 # Additional model configs that impact data outcomes and should be included in hash calculations
@@ -280,6 +288,7 @@ class RequestBuilder:
                 if key in node_config and node_config.get(key)
             }
             semantic_extras.update(self.persisted_docs_semantic_extras(node))
+            semantic_extras.update(self.depends_on_semantic_extras(node))
             return sql_service_models.SubmitEnrichedSQLRequest(
                 tables=table_infos,
                 query_dependencies=[],
@@ -448,6 +457,7 @@ class RequestBuilder:
             semantic_extras[MICROBATCH_EVENT_TIME_END_KEY] = end.isoformat()
 
         semantic_extras.update(self.persisted_docs_semantic_extras(node))
+        semantic_extras.update(self.depends_on_semantic_extras(node))
         return sql_service_models.SubmitEnrichedSQLRequest(
             tables=table_infos,
             query_dependencies=query_dependencies,
@@ -537,6 +547,29 @@ class RequestBuilder:
         if docs_hash is None:
             return {}
         return {PERSISTED_DOCS_HASH_KEY: docs_hash}
+
+    def depends_on_semantic_extras(self, node: ModelOrSnapshotOrTestOrSeedNode) -> t.Dict[str, str]:
+        """Build the semantic extra from dbt's dependency list for the node.
+
+        Canonicalization strips ``-- depends_on:`` comments, so changing them would otherwise
+        be a no-op. Dependencies of inlined ephemeral models are included, since dbt only
+        records those on the ephemeral model itself.
+        """
+        if not isinstance(node, (ModelNode, SnapshotNode)):
+            return {}
+        deps: t.Set[str] = set()
+        stack = list(node.depends_on.nodes)
+        while stack:
+            dep_id = stack.pop()
+            if dep_id in deps:
+                continue
+            deps.add(dep_id)
+            dep = self._manifest.nodes.get(dep_id)
+            if isinstance(dep, ModelNode) and dep.get_materialization() == "ephemeral":
+                stack.extend(dep.depends_on.nodes)
+        if not deps:
+            return {}
+        return {DEPENDS_ON_KEY: json.dumps(sorted(deps))}
 
     def build_dbt_node_state(self, node: ModelOrSnapshotOrTestNode) -> shared_models.DbtNodeState:
         calculator = create_node_hash_calculator(

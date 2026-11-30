@@ -324,7 +324,7 @@ def result_lines(run: dict[str, Any]) -> list[str]:
     contract = run.get("contract") or {}
     parts = [
         f"{label} {str(contract[key])[:12] if key == 'seed_list_sha256' else contract[key]}"
-        for key, label in (("gpu", "GPU"), ("isaac_sim", "Isaac Sim"),
+        for key, label in (("isaac_sim", "Isaac Sim"),
                            ("robolab_commit", "RoboLab"), ("robotwin_commit", "RoboTwin"),
                            ("setting", "setting"), ("seed_list_sha256", "seeds"),
                            ("bundle", "bundle"))

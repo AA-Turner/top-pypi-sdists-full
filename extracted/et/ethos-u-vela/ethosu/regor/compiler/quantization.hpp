@@ -1,5 +1,5 @@
 //
-// SPDX-FileCopyrightText: Copyright 2023-2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+// SPDX-FileCopyrightText: Copyright 2023-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 //
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -57,7 +57,21 @@ public:
     {
         return other.scales == scales && other.zeroPoints == zeroPoints;
     }
-    bool IsUnitScale() const { return Quantization::Unit().scales == scales || scales.empty(); }
+    bool IsUnitScale() const { return scales.empty() || (scales.size() == 1 && scales.front().IsUnit()); }
+    bool IsIdentity() const
+    {
+        return IsUnitScale() && (zeroPoints.empty() || (zeroPoints.size() == 1 && zeroPoints.front() == 0));
+    }
+    bool IsTruncation() const
+    {
+        return ((!quantMin.empty() && quantMin.front() == std::numeric_limits<int64_t>::min()) ||
+                (!quantMax.empty() && quantMax.front() == std::numeric_limits<int64_t>::max()));
+    }
+    void SetTruncation()
+    {
+        quantMin = {std::numeric_limits<int64_t>::min()};
+        quantMax = {std::numeric_limits<int64_t>::max()};
+    }
     explicit operator bool() const { return IsValid(); }
     Quantization &operator=(const Quantization &other)
     {

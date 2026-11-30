@@ -234,7 +234,7 @@ BUY_FROM_A_SHOP_SCENE_0_0_1 = SceneSpec.model_validate(
                     "The shop's tools are tested in process against its bundled catalogue: the tennis products, a quote of 63.97 USD summed by the tool, a test order charging nothing."
                 ],
                 "unverified": [
-                    "Not played yet: the Online Shop must be kept always on under the demo account (online-shop) for the Shopper to reach it."
+                    "Not played yet: the Online Shop must be always-on under the platform account (online-shop) for the Shopper to reach it."
                 ],
             },
         },
@@ -683,13 +683,13 @@ CROP_MONITORING_SCENE_0_0_1 = SceneSpec.model_validate(
             "recording": {
                 "path": "crop-monitoring/recording.json",
                 "taken": "2026-10-29",
-                "note": "Rehearsed on Datalayer, under the demo account.",
+                "note": "Rehearsed on Datalayer, under the platform account.",
             },
             "verified": {
                 "live": [],
                 "recorded": [],
                 "unverified": [
-                    "Its runtime is not deployed under the demo account yet, and the rehearsal has not been played."
+                    "Its runtime is not deployed under the platform account yet, and the rehearsal has not been played."
                 ],
             },
         },
@@ -1097,7 +1097,7 @@ DISASTER_ASSESSMENT_SCENE_0_0_1 = SceneSpec.model_validate(
             "recording": {
                 "path": "disaster-assessment/recording.json",
                 "taken": "2026-10-29",
-                "note": "Rehearsed on Datalayer, under the demo account.",
+                "note": "Rehearsed on Datalayer, under the platform account.",
             },
             "verified": {
                 "live": [],
@@ -1409,13 +1409,13 @@ MONTH_END_CLOSE_SCENE_0_0_1 = SceneSpec.model_validate(
             "recording": {
                 "path": "month-end-close/recording.json",
                 "taken": "2026-10-29",
-                "note": "Rehearsed on Datalayer, under the demo account.",
+                "note": "Rehearsed on Datalayer, under the platform account.",
             },
             "verified": {
                 "live": [],
                 "recorded": [],
                 "unverified": [
-                    "Its runtime is not deployed under the demo account yet, and the rehearsal has not been played."
+                    "Its runtime is not deployed under the platform account yet, and the rehearsal has not been played."
                 ],
             },
         },
@@ -2201,7 +2201,7 @@ SALES_AND_ACCOUNTING_SCENE_0_0_1 = SceneSpec.model_validate(
                     "face": "🧾",
                     "line": "I read the books and answer; I change nothing.",
                 },
-                "brief": "Answer from the Odoo books, read only, and say so when the books do not hold the answer. Show it the way the cue asked to see it, with `show_components` and never drawn in words: figures that compare as a `table`; a balance by age or by customer as a `chart`; and, when the cue says to see each one, the records themselves as `sources` — a card per invoice, its number the title and its date and what is due the passage — rather than another table. Anything that would change the books is a `choice` to approve.",
+                "brief": "Answer from the Odoo books, read only, and say so when the books do not hold the answer. Show it the way the cue asked to see it, with `show_components` and never drawn in words: figures that compare as a `table`; a balance by age or by customer as a `chart`; and, when the cue says to see each one, the records themselves as `sources` — a card per invoice, its number the title and its date and what is due the passage — rather than another table. Anything that would change the books or reach a customer — a posting, a payment reminder — is a `choice` to approve, its action doing what it does (`send`, `write`), and is not done.",
                 "overrides": {},
             },
         ],
@@ -2467,7 +2467,7 @@ SALES_AND_ACCOUNTING_SCENE_0_0_1 = SceneSpec.model_validate(
             "recording": {
                 "path": "sales-and-accounting/recording.json",
                 "taken": "2026-10-29",
-                "note": "Rehearsed on Datalayer, under the demo account.",
+                "note": "Rehearsed on Datalayer, under the platform account.",
             },
             "verified": {
                 "live": [

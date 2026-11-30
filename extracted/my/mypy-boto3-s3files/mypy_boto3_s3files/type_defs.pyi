@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Union
 
-from .literals import ImportTriggerType, IpAddressTypeType, LifeCycleStateType
+from .literals import ImportTriggerType, IpAddressTypeType, LifeCycleStateType, NetworkOriginType
 
 if sys.version_info >= (3, 12):
     from typing import NotRequired, TypedDict
@@ -33,6 +33,8 @@ __all__ = (
     "CreateAccessPointResponseTypeDef",
     "CreateFileSystemRequestTypeDef",
     "CreateFileSystemResponseTypeDef",
+    "CreateMountSessionRequestTypeDef",
+    "CreateMountSessionResponseTypeDef",
     "CreateMountTargetRequestTypeDef",
     "CreateMountTargetResponseTypeDef",
     "CreationPermissionsTypeDef",
@@ -68,6 +70,7 @@ __all__ = (
     "ListTagsForResourceRequestPaginateTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
+    "MountSessionEndpointTypeDef",
     "PaginatorConfigTypeDef",
     "PosixUserOutputTypeDef",
     "PosixUserTypeDef",
@@ -98,6 +101,19 @@ class ResponseMetadataTypeDef(TypedDict):
     HTTPHeaders: dict[str, str]
     RetryAttempts: int
     HostId: NotRequired[str]
+
+class CreateMountSessionRequestTypeDef(TypedDict):
+    fileSystemId: str
+    preferredAvailabilityZoneId: NotRequired[str]
+    networkOrigin: NotRequired[NetworkOriginType]
+
+class MountSessionEndpointTypeDef(TypedDict):
+    availabilityZoneId: NotRequired[str]
+    ipv4Address: NotRequired[str]
+    ipv6Address: NotRequired[str]
+    port: NotRequired[int]
+    mountToken: NotRequired[str]
+    issuedAt: NotRequired[datetime]
 
 class CreateMountTargetRequestTypeDef(TypedDict):
     fileSystemId: str
@@ -316,6 +332,12 @@ class UpdateMountTargetResponseTypeDef(TypedDict):
     securityGroups: list[str]
     status: LifeCycleStateType
     statusMessage: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateMountSessionResponseTypeDef(TypedDict):
+    fileSystemId: str
+    preferredAvailabilityZoneId: str
+    endpoints: list[MountSessionEndpointTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class RootDirectoryTypeDef(TypedDict):

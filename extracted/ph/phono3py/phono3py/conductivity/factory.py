@@ -6,10 +6,6 @@ Built-in methods
     Standard BTE in the relaxation time approximation.
 "std-lbte"
     Standard BTE via direct LBTE solution.
-"SMM19-rta"
-    SMM19 transport equation in RTA (experimental).
-"SMM19-lbte"
-    SMM19 transport equation via direct solution (experimental).
 "NJC23-rta"
     Green-Kubo formula in RTA.
 "NJC23-lbte"
@@ -75,6 +71,18 @@ _InternalFactory: TypeAlias = Callable[["Interaction", "CalculatorConfig"], Any]
 # External plugins are added via register_variant().
 _REGISTRY: dict[str, _InternalFactory] = {}
 
+# Methods removed from phono3py, mapped to the error message shown when one
+# of them is requested and no plugin has registered it.
+_SMM19_REMOVED_MESSAGE = (
+    "The SMM19 transport type was removed from phono3py. The Wigner "
+    "transport equation is provided by the plugin 'phono3py-wte' "
+    "(https://github.com/MSimoncelli/phono3py-wte), invoked via '--tt wte'."
+)
+_REMOVED_METHODS: dict[str, str] = {
+    "smm19-rta": _SMM19_REMOVED_MESSAGE,
+    "smm19-lbte": _SMM19_REMOVED_MESSAGE,
+}
+
 
 def _run_phonon_solver(interaction: Interaction) -> None:
     """Ensure phonons are solved (idempotent)."""
@@ -131,6 +139,7 @@ def _build_rta_calculator(
         kappa_settings=kappa_settings,
         is_isotope=config.is_isotope,
         mass_variances=config.mass_variances,
+        use_isotope_two_sided_weights=config.use_isotope_two_sided_weights,
         is_N_U=config.is_N_U,
         is_gamma_detail=config.is_gamma_detail,
         sigma_cutoff_width=config.sigma_cutoff,
@@ -209,6 +218,7 @@ def _build_lbte_calculator(
         kappa_settings=kappa_settings,
         is_isotope=config.is_isotope,
         mass_variances=config.mass_variances,
+        use_isotope_two_sided_weights=config.use_isotope_two_sided_weights,
         is_full_pp=config.is_full_pp,
         sigma_cutoff_width=config.sigma_cutoff,
         log_level=config.log_level,
@@ -272,7 +282,7 @@ def register_variant(
     Parameters
     ----------
     name : str
-        Variant name (e.g. ``"std"``, ``"SMM19"``, ``"NJC23"``).  Becomes
+        Variant name (e.g. ``"std"``, ``"NJC23"``, ``"IBDB19"``).  Becomes
         the prefix of the registered method names.
     make_velocity_solver : callable
         ``(ctx: VariantContext) -> VelocitySolver``.
@@ -336,6 +346,7 @@ def conductivity_calculator(
     sigma_cutoff: float | None = None,
     is_isotope: bool = False,
     mass_variances: NDArray[np.double] | None = None,
+    use_isotope_two_sided_weights: bool = False,
     boundary_mfp: float | None = None,
     use_ave_pp: bool = False,
     is_kappa_star: bool = True,
@@ -365,9 +376,8 @@ def conductivity_calculator(
     sigmas : sequence of (float or None)
         Smearing widths.  A None entry selects the tetrahedron method.
     method : str, optional
-        Calculation method.  Built-in: "std-rta", "std-lbte", "SMM19-rta",
-        "SMM19-lbte", "NJC23-rta", "NJC23-lbte", "IBDB19-rta",
-        "IBDB19-lbte".  Default "std-rta".
+        Calculation method.  Built-in: "std-rta", "std-lbte", "NJC23-rta",
+        "NJC23-lbte", "IBDB19-rta", "IBDB19-lbte".  Default "std-rta".
     grid_points : array-like or None, optional
         BZ grid point indices.  None uses irreducible grid points.  Default None.
     sigma_cutoff : float or None, optional
@@ -376,6 +386,10 @@ def conductivity_calculator(
         Include isotope scattering.  Default False.
     mass_variances : array-like or None, optional
         Mass variances for isotope scattering.  Default None.
+    use_isotope_two_sided_weights : bool, optional
+        Tetrahedron weights of isotope scattering are the mean of those at
+        the frequency points shifted by -1e-12 and +1e-12 THz.  See
+        ``use_two_sided_weights`` of ``Isotope``.  Default False.
     boundary_mfp : float or None, optional
         Boundary mean free path in micrometres.  Default None.
     use_ave_pp : bool, optional
@@ -425,6 +439,8 @@ def conductivity_calculator(
 
     """
     if method.lower() not in _REGISTRY:
+        if method.lower() in _REMOVED_METHODS:
+            raise NotImplementedError(_REMOVED_METHODS[method.lower()])
         raise NotImplementedError(
             f"method='{method}' is not implemented. "
             f"Registered methods: {sorted(_REGISTRY)}. "
@@ -442,6 +458,7 @@ def conductivity_calculator(
         sigma_cutoff=sigma_cutoff,
         is_isotope=is_isotope,
         mass_variances=mass_variances,
+        use_isotope_two_sided_weights=use_isotope_two_sided_weights,
         boundary_mfp=boundary_mfp,
         use_ave_pp=use_ave_pp,
         is_kappa_star=is_kappa_star,
@@ -510,11 +527,6 @@ except ImportError:
 
 try:
     import phono3py.conductivity.ibdb19  # noqa: F401, E402
-except ImportError:
-    pass
-
-try:
-    import phono3py.conductivity.smm19  # noqa: F401, E402
 except ImportError:
     pass
 

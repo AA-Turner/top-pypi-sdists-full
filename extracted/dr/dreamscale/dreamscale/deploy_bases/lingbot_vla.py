@@ -199,6 +199,6 @@ EXPORTED = ExportedBase(
 )
 BASE = DeployBase(
     family="lingbot_vla", name=NAME, label="LingBot-VLA 2.0", cli=CLI,
-    aliases=("lingbot-vla",), listed_as="lingbot-vla",
+    aliases=(C.LINGBOT_VLA_ALIAS,), creates_as=C.LINGBOT_VLA_ALIAS,
     session=Session(exported=EXPORTED, runner=runner, robots=("xarm7",)), **UNITS.sections(),
 )

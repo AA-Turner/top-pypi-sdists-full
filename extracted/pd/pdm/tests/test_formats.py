@@ -5,6 +5,7 @@ from textwrap import dedent
 from urllib.parse import quote
 
 import pytest
+import tomlkit
 
 from pdm.compat import tomllib
 from pdm.formats import MetaConvertError, flit, pipfile, poetry, requirements, setup_py
@@ -112,6 +113,26 @@ def test_convert_pipfile_version_without_operator(project, entry, expected):
     result, _ = pipfile.convert(project, pipfile_path, None)
 
     assert result["dependencies"] == [expected]
+
+
+@pytest.mark.parametrize(
+    "marker,expected",
+    [
+        ("== 'win32'", 'sys_platform == "win32"'),
+        ("in 'linux darwin'", 'sys_platform in "linux darwin"'),
+        ("not in 'linux darwin'", 'sys_platform not in "linux darwin"'),
+    ],
+)
+def test_convert_pipfile_marker_key_operator(project, marker, expected):
+    """A marker key needs a space before alphabetic operators such as `in`."""
+    pipfile_path = project.root / "Pipfile"
+    pipfile_path.write_text(
+        f'[packages]\nuvloop = {{version = ">=0.21.0", sys_platform = "{marker}"}}\n',
+        encoding="utf-8",
+    )
+    result, _ = pipfile.convert(project, pipfile_path, None)
+
+    assert result["dependencies"] == [f"uvloop>=0.21.0; {expected}"]
 
 
 @pytest.mark.parametrize(
@@ -430,6 +451,68 @@ def test_build_uv_lock_root_entry_groups_dependencies(project):
     assert "third" not in listed and "nowhere" not in listed
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_uv_lock_preserves_dependency_extra_groups(project, legacy):
+    from pdm.models.candidates import Candidate
+    from pdm.models.markers import get_marker
+    from pdm.models.repositories import Package
+    from pdm.resolver.uv import UvResolver
+
+    locked_repo = LockedRepository({}, project.sources, project.environment)
+    for name in ("foo", "base", "bar-dep", "qux-dep", "shared", "conditional"):
+        deps = ['base; extra != "disabled"'] if name == "foo" else []
+        locked_repo.add_package(Package(Candidate(parse_requirement(name), name, "1.0"), deps))
+    dependencies = [
+        "foo==1.0",
+        'bar-dep[inner]; extra == "bar"',
+        'qux-dep; extra == "qux"',
+        'shared; extra == "bar" or extra == "qux"',
+        'conditional; (extra == "bar" and os_name == "nt") or (extra == "qux" and os_name == "posix")',
+        'foo[bar]; extra == "all"',
+    ]
+    if legacy:
+        dependencies = [line.split(";")[0] for line in dependencies]
+    req = parse_requirement("foo[all,bar,qux]")
+    locked_repo.add_package(Package(Candidate(req, "foo", "1.0"), dependencies))
+
+    with uv_file_builder(project, ">=3.10", [req], locked_repo) as builder:
+        path = builder.build_uv_lock()
+        with path.open("rb") as fp:
+            data = tomllib.load(fp)
+        foo = next(p for p in data["package"] if p["name"] == "foo")
+        assert foo["dependencies"] == [{"name": "base"}]
+        for extra, platform in [("bar", "nt"), ("qux", "posix")]:
+            deps = {d["name"]: d for d in foo["optional-dependencies"][extra]}
+            expected_names = (
+                {"bar-dep", "qux-dep", "shared", "conditional", "foo"}
+                if legacy
+                else {f"{extra}-dep", "shared", "conditional"}
+            )
+            assert set(deps) == expected_names
+            if extra == "bar" or legacy:
+                assert deps["bar-dep"]["extra"] == ["inner"]
+            if not legacy:
+                assert get_marker(deps["conditional"]["marker"]) == get_marker(f'os_name == "{platform}"')
+        if not legacy:
+            assert foo["optional-dependencies"]["all"] == [{"name": "foo", "extra": ["bar"]}]
+
+        resolver = UvResolver(
+            project.environment,
+            requirements=[req],
+            target=project.environment.spec,
+            update_strategy="all",
+            strategies=set(),
+        )
+        packages = {p.candidate.identify(): p for p in resolver._parse_uv_lock(path).packages}
+        for extra in ("all", "bar", "qux"):
+            deps = [parse_requirement(line) for line in packages[f"foo[{extra}]"].dependencies]
+            assert deps[0].as_line() == "foo==1.0"
+            assert all(
+                dep.marker is not None and dep.marker.inner.only("extra") == get_marker(f'extra == "{extra}"').inner
+                for dep in deps[1:]
+            )
+
+
 def test_build_uv_pyproject_toml_keeps_dynamic_version(project):
     project.pyproject.metadata["dynamic"] = ["version"]
     del project.pyproject.metadata["version"]
@@ -737,6 +820,13 @@ def test_convert_poetry_optional_dependency_extras_matching(project):
         ("^0.0.3", "<0.0.4,>=0.0.3"),
         ("^0.0", "<0.1,>=0.0"),
         ("^0", "<1,>=0"),
+        # PEP 440 epochs must be preserved in the upper bound and excluded from release parsing.
+        ("^1!1.2.6", "<1!2.0.0,>=1!1.2.6"),
+        ("^1!2.0.1", "<1!3.0.0,>=1!2.0.1"),
+        ("^1!0.1.2", "<1!0.2.0,>=1!0.1.2"),
+        ("^1!0.0.2", "<1!0.0.3,>=1!0.0.2"),
+        ("^1!0.0", "<1!0.1,>=1!0.0"),
+        ("^2!1", "<2!2,>=2!1"),
     ],
 )
 def test_convert_poetry_caret_constraint(project, constraint, expected):
@@ -761,6 +851,10 @@ def test_convert_poetry_caret_constraint(project, constraint, expected):
         ("~0.2.3", "<0.3.0,>=0.2.3"),
         ("~0.0", "<0.1,>=0.0"),
         ("~0", "<1,>=0"),
+        ("~1!1.2.6", "<1!1.3.0,>=1!1.2.6"),
+        ("~1!1.2", "<1!1.3,>=1!1.2"),
+        ("~1!1", "<1!2,>=1!1"),
+        ("~1!0.2.3", "<1!0.3.0,>=1!0.2.3"),
     ],
 )
 def test_convert_poetry_tilde_constraint(project, constraint, expected):
@@ -876,6 +970,38 @@ def test_convert_poetry_space_separated_python_constraint(project):
     result, _ = poetry.convert(project, pyproject, ns())
 
     assert result["requires-python"] == "<4.0,>=3.8"
+
+
+@pytest.mark.parametrize(
+    "constraint,expected",
+    [
+        # Poetry reads a single `=` as an exact pin, like `==`.
+        ("=2.32.3", "==2.32.3"),
+        ("=2.32.*", "==2.32.*"),
+        ("= 2.32.3", "==2.32.3"),
+        (">=1.0,=1.5", "==1.5,>=1.0"),
+    ],
+)
+def test_convert_poetry_single_equals_constraint(project, constraint, expected):
+    pyproject = project.root / "pyproject.toml"
+    pyproject.write_text(
+        f'[tool.poetry]\nname = "demo"\nversion = "0.1.0"\n[tool.poetry.dependencies]\nfoo = "{constraint}"\n',
+        encoding="utf-8",
+    )
+    result, _ = poetry.convert(project, pyproject, ns())
+
+    assert result["dependencies"] == [f"foo{expected}"]
+
+
+def test_convert_poetry_single_equals_python_constraint(project):
+    pyproject = project.root / "pyproject.toml"
+    pyproject.write_text(
+        '[tool.poetry]\nname = "demo"\nversion = "0.1.0"\n[tool.poetry.dependencies]\npython = "=3.11.9"\n',
+        encoding="utf-8",
+    )
+    result, _ = poetry.convert(project, pyproject, ns())
+
+    assert result["requires-python"] == "==3.11.9"
 
 
 def test_convert_poetry_constraint_without_a_separator_is_rejected(project):
@@ -1206,6 +1332,48 @@ def test_export_pylock_toml(core, pdm):
         result = pdm(["export", "-f", "pylock", "-L", "pdm.no_groups.lock"])
     assert result.exit_code == 1
     assert "inherit_metadata strategy is required for pylock format" in result.stderr
+
+
+@pytest.mark.parametrize("source_lockfile", ["pdm.lock", "pylock.toml"])
+def test_export_pylock_classifies_artifact_urls(project, pdm, source_lockfile):
+    base = "https://example.invalid/packages/first-2.0.2"
+    sdist = {"url": f"{base}.tar.gz?name=other.whl", "hashes": {"sha256": "1" * 64}}
+    wheels = [
+        {"url": f"{base}-cp311-cp311-win_amd64.whl?download=1", "hashes": {"sha256": "2" * 64}},
+        {"url": f"{base}-py3-none-any.whl?download=1#fragment", "hashes": {"sha256": "3" * 64}},
+    ]
+    package = {"name": "first", "version": "2.0.2"}
+    if source_lockfile == "pdm.lock":
+        lock = {
+            "metadata": {
+                "groups": ["default"],
+                "strategy": ["inherit_metadata", "static_urls"],
+                "lock_version": "4.5.0",
+            },
+            "package": [
+                {
+                    **package,
+                    "groups": ["default"],
+                    "files": [
+                        {"url": artifact["url"], "hash": f"sha256:{artifact['hashes']['sha256']}"}
+                        for artifact in [sdist, *wheels]
+                    ],
+                }
+            ],
+        }
+    else:
+        lock = {
+            "lock-version": "1.0",
+            "created-by": "test",
+            "packages": [{**package, "sdist": sdist, "wheels": wheels}],
+        }
+    lock_path = project.root / source_lockfile
+    lock_path.write_text(tomlkit.dumps(lock), encoding="utf-8")
+
+    result = pdm(["export", "-f", "pylock", "-L", str(lock_path)], obj=project, strict=True)
+    (exported,) = tomllib.loads(result.stdout)["packages"]
+    assert exported["sdist"] == sdist
+    assert exported["wheels"] == wheels
 
 
 @pytest.mark.parametrize(

@@ -490,6 +490,13 @@ def _run(fn, **kwargs) -> None:
         raise typer.Exit(code=130) from exc
 
 
+def run_or_exit(fn, **kwargs) -> None:
+    """Run ``fn(**kwargs)`` as a command does: a DreamscaleError printed and exit 1, or exit 130
+    on Ctrl-C. A deployment base's create runs its work in it."""
+    # Through _run, which older bases still call and tests patch, so one patch holds for both.
+    _run(fn, **kwargs)
+
+
 def _ensure_extras(extras, *, label, setup_command) -> None:
     """Install the optional packages a command needs the first time it runs, then rerun it."""
     from dreamscale.extras import ensure_extras
@@ -1148,13 +1155,29 @@ def _flag(name: str) -> str:
     return "--" + name.replace("_", "-")
 
 
+def _one_of(names: list[str]) -> str:
+    """Names for help text: "A, B or C"."""
+    return ", ".join(names[:-1]) + (" or " if len(names) > 1 else "") + names[-1]
+
+
 def _base_labels(predicate=lambda base: True) -> str:
     """The listed deployment bases' names for help text, from their registry ("A, B or C");
     an unlisted base is never named."""
     from dreamscale import deploy_bases
 
     labels = [base.label for base in deploy_bases.bases() if base.listed_as and predicate(base)]
-    return ", ".join(labels[:-1]) + (" or " if len(labels) > 1 else "") + labels[-1]
+    return _one_of(labels)
+
+
+def _base_names(*others: str, mark_default: bool = False) -> str:
+    """The names `--base` lists for help text, from the registry ("A, B or C"), then
+    ``others``; with ``mark_default``, the default base's says so. An unlisted base is never
+    named."""
+    from dreamscale import deploy_bases
+
+    default = deploy_bases.default().listed_as if mark_default else None
+    return _one_of([*(f"{name} (default)" if name == default else name
+                      for name in deploy_bases.listed()), *others])
 
 
 _CREATE_HELP = (
@@ -1177,9 +1200,8 @@ def deployments_create(
     ),
     base: str | None = typer.Option(
         None, "--base",
-        help="Base model: pi0.5 (default), flux-3-action-base, lingbot-vla, hy-vla, "
-        "xiaomi-robotics-1, gr00t-n1.7, long-wam-yam, praxis-1-base or abc-vla-base. "
-        "A folder `dreamscale train download` made needs none: its base is read from it."
+        help=f"Base model: {_base_names(mark_default=True)}. A folder `dreamscale train download` "
+        "made needs none: its base is read from it."
     ),
     preset: str | None = typer.Option(
         None,
@@ -1288,8 +1310,23 @@ def deployments_create(
     ee_frame: str | None = typer.Option(
         None, "--ee-frame", help="Verne V0.5: pose frame id for your robot's end-effector poses."
     ),
+    asset_id: str | None = typer.Option(
+        None,
+        "--asset-id",
+        help="π0.5 openpi: normalization statistics asset id when the checkpoint holds several.",
+    ),
+    joint_frame: str | None = typer.Option(
+        None,
+        "--joint-frame",
+        help="MolmoAct2 SO-101: as_recorded or molmoact2_legacy.",
+    ),
+    tag: str | None = typer.Option(
+        None,
+        "--tag",
+        help="MolmoAct2: norm_stats.json tag to serve when an export holds several.",
+    ),
 ) -> None:
-    """Deploy fine-tuned weights (``_CREATE_HELP``: every registered deployment base)."""
+    """Deploy fine-tuned weights (``_CREATE_HELP``: every listed deployment base)."""
     from dreamscale.checkpoints_cmd import BASE_LABELS, downloaded_base, parse_base
 
     given = {
@@ -1298,7 +1335,8 @@ def deployments_create(
         "horizon": horizon, "executed": executed, "token_length": token_length,
         "no_state_in_prompt": no_state_in_prompt or None, "delta_mask": delta_mask, "rtc": rtc,
         "rtc_max_delay": rtc_max_delay, "arm": arm,
-        "gripper_range": gripper_range or None, "ee_frame": ee_frame,
+        "gripper_range": gripper_range or None, "ee_frame": ee_frame, "asset_id": asset_id,
+        "joint_frame": joint_frame, "tag": tag,
     }
     from dreamscale import deploy_bases
 
@@ -1357,8 +1395,7 @@ def deployments_inspect(
         "or a local π0.5 checkpoint folder (./folder; nothing is uploaded)."
     ),
     base: str = typer.Option(
-        "auto", "--base",
-        help="pi0.5, flux-3-action-base, hy-vla, praxis-1-base or auto."
+        "auto", "--base", help=f"{_base_names('auto')}."
     ),
     path: str | None = typer.Option(
         None, "--path", help="π0.5: the checkpoint in the repo, e.g. checkpoints/55000."

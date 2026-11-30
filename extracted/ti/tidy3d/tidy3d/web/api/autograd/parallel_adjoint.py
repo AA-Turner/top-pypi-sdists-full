@@ -21,7 +21,11 @@ from tidy3d.components.autograd.utils import (
 from tidy3d.components.autograd.utils import (
     adjoint_fwidth_from_simulation,
 )
-from tidy3d.components.data.monitor_data import AbstractFieldData, FieldData
+from tidy3d.components.data.monitor_data import (
+    AbstractFieldData,
+    FieldData,
+    PointCloudFieldData,
+)
 from tidy3d.components.data.sim_data import AdjointSourceInfo, make_adjoint_simulation
 from tidy3d.components.monitor import ModeMonitor
 from tidy3d.config import config
@@ -94,10 +98,16 @@ def _warn_parallel_adjoint_fallback(
 
 
 def _scale_adjoint_field_data(sim_data_adj: td.SimulationData, scale: complex) -> td.SimulationData:
-    """Return a copy of adjoint data with field monitor components scaled."""
+    """Return a copy of adjoint data with field monitor components scaled.
+
+    Point-cloud field data is scaled alongside volumetric field data: shape
+    gradients consume the ``adjoint_fld_pc_*`` monitors, so the parallel basis
+    coefficient must reach them too (D is linear in E, so one uniform factor is
+    correct for every component).
+    """
     scaled_data = []
     for monitor_data in sim_data_adj.data:
-        if isinstance(monitor_data, FieldData):
+        if isinstance(monitor_data, (FieldData, PointCloudFieldData)):
             scaled_components = {
                 key: value * scale for key, value in monitor_data.field_components.items()
             }
@@ -251,27 +261,39 @@ def _group_parallel_adjoint_bases_by_port(
         return []
 
     sim_data_stub = td.SimulationData(simulation=simulation, data=())
-    port_groups = td.SimulationData._group_adjoint_sources_by_port(
+    port_groups = sim_data_stub._group_adjoint_sources_by_port(
         adj_srcs=[source for _, source in basis_sources],
         metadata=[basis for basis, _ in basis_sources],
         adjust_fwidth=False,
+        simulation=simulation,
     )
 
     groups_out: list[tuple[list[ParallelAdjointBasis], AdjointSourceInfo]] = []
     for port_group in port_groups:
         group_sources = list(port_group.sources)
-        if len(group_sources) == 1:
-            # Source is already width-adjusted when built from the canonical basis.
-            adjoint_source_info = adjoint_source_info_single(group_sources[0], adjust_fwidth=False)
-        else:
-            src_broadband = sim_data_stub._make_broadband_source(adj_srcs=group_sources)
-            post_norm = td.SimulationData._make_post_norm_amps(adj_srcs=group_sources)
-            adjoint_source_info = AdjointSourceInfo(
-                sources=(src_broadband,),
-                post_norm=post_norm,
-                normalize_sim=True,
-            )
-        groups_out.append((list(port_group.metadata or ()), adjoint_source_info))
+        group_bases = list(port_group.metadata or ())
+        runs = sim_data_stub._split_plane_wave_port_group(
+            group_sources, plane_wave_medium=port_group.plane_wave_medium
+        )
+        for run in runs:
+            run_sources = [group_sources[i] for i in run]
+            if len(run_sources) == 1:
+                # Source is already width-adjusted when built from the canonical basis.
+                adjoint_source_info = adjoint_source_info_single(
+                    run_sources[0], adjust_fwidth=False
+                )
+            else:
+                src_broadband = sim_data_stub._make_broadband_source_with_medium(
+                    adj_srcs=run_sources,
+                    plane_wave_medium=port_group.plane_wave_medium,
+                )
+                post_norm = td.SimulationData._make_post_norm_amps(adj_srcs=run_sources)
+                adjoint_source_info = AdjointSourceInfo(
+                    sources=(src_broadband,),
+                    post_norm=post_norm,
+                    normalize_sim=True,
+                )
+            groups_out.append(([group_bases[i] for i in run], adjoint_source_info))
 
     return groups_out
 
@@ -302,7 +324,6 @@ def prepare_parallel_adjoint(
     task_context: ForwardTaskContext,
 ) -> ParallelAdjointPayload | None:
     simulation = task_context.sim_original
-    sim_fields_keys = task_context.sim_fields_keys
     task_name = task_context.task_name
     max_num_adjoint_per_fwd = task_context.max_num_adjoint_per_fwd
     if not config.adjoint.parallel_run:
@@ -335,7 +356,8 @@ def prepare_parallel_adjoint(
     if not basis_specs:
         td.log.warning("Parallel adjoint disabled because no eligible monitor outputs were found.")
         return None
-    adjoint_monitors = make_adjoint_monitors(simulation, sim_fields_keys)
+    # the derivative run compiled for the forward simulation stages the same monitors here
+    adjoint_monitors = make_adjoint_monitors(simulation, task_context.context.derivative_run)
 
     basis_sources: list[tuple[ParallelAdjointBasis, SourceType]] = []
     for basis in basis_specs:

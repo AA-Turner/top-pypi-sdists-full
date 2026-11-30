@@ -1,5 +1,5 @@
 //
-// SPDX-FileCopyrightText: Copyright 2022-2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+// SPDX-FileCopyrightText: Copyright 2022-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 //
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -109,6 +109,8 @@ enum class OpAttr : uint32_t
     CUSTOM_DOMAIN = GRAPHAPI_MAKE_ATTR(custom, string, 1),
     // PAD
     PAD_PAD_CONST = GRAPHAPI_MAKE_ATTR(pad, double, 0),
+    // Variable
+    VARIABLE_NAME = GRAPHAPI_MAKE_ATTR(variable, string, 0),
 };
 
 #endif

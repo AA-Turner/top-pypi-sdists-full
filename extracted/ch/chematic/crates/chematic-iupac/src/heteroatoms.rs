@@ -248,6 +248,7 @@ impl<'a> Namer<'a> {
         let mut locants_rev: Vec<usize> = locants.iter().map(|&p| n + 1 - p).collect();
         locants.sort_unstable();
         locants_rev.sort_unstable();
+        self.record_numbering(&chain, locants <= locants_rev, locants_rev <= locants);
         let best = locants.min(locants_rev);
 
         let count = halogen_atoms.len();
@@ -266,8 +267,10 @@ impl<'a> Namer<'a> {
             .collect::<Vec<_>>()
             .join(",");
 
-        // Omit locant for short unambiguous cases (n≤2, single halogen at terminal).
-        if n <= 2 && count == 1 {
+        // Omit locants where they are unambiguous: every position of methane
+        // is locant 1 (dichloromethane, trichloromethane), and a single
+        // halogen on ethane is always at C1 (chloroethane).
+        if n == 1 || (n == 2 && count == 1) {
             Ok(format!("{mult}{}", alkane_suffix(n)))
         } else {
             Ok(format!("{locant_str}-{mult}{}", alkane_suffix(n)))

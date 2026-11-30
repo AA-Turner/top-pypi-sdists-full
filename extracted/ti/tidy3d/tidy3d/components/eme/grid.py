@@ -6,7 +6,21 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Literal, Union
 
 import numpy as np
-from pydantic import Field, PositiveInt, field_validator, model_validator
+from flexcompute.core.validation import raise_first_error
+from flexcompute.em.eme.schema.validation_schema import (
+    MAX_NUM_EME_CELLS as _MAX_NUM_EME_CELLS,
+)
+from flexcompute.em.eme.schema.validation_schema import (
+    MAX_NUM_MODES as _MAX_NUM_MODES,
+)
+from flexcompute.em.eme.schema.validation_schema import (
+    GridDomainInput,
+)
+from flexcompute.em.eme.validation import (
+    validate,
+    validate_group_index_step,
+)
+from pydantic import Field, PositiveInt, field_validator
 
 from tidy3d.components.base import Tidy3dBaseModel
 from tidy3d.components.geometry.base import Box
@@ -18,16 +32,34 @@ from tidy3d.constants import RADIAN, fp_eps, inf
 from tidy3d.exceptions import SetupError, ValidationError
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from pydantic import NonNegativeFloat, NonNegativeInt
 
     from tidy3d.compat import Self
     from tidy3d.components.structure import Structure
     from tidy3d.components.types import Coordinate, Size
 
-# grid limits
-MAX_NUM_MODES = 1000
-MAX_NUM_EME_CELLS = 500
+MAX_NUM_MODES = _MAX_NUM_MODES
+MAX_NUM_EME_CELLS = _MAX_NUM_EME_CELLS
 MAX_NUM_REPS = 100000
+
+
+def _check_grid_spec_domain(
+    boundaries: ArrayFloat1D,
+    sim_rmin: float,
+    sim_rmax: float,
+    boundary_field: Literal["boundaries", "subgrid_boundaries"],
+) -> None:
+    """Present the first shared domain diagnostic at the legacy factory phase."""
+    spec = GridDomainInput.model_construct(
+        boundary_field=boundary_field,
+        boundaries=tuple(boundaries),
+        sim_rmin=sim_rmin,
+        sim_rmax=sim_rmax,
+        tolerance=fp_eps,
+    )
+    raise_first_error(validate(spec).diagnostics, ValidationError)
 
 
 class EMEModeSpec(ModeSpec):
@@ -43,7 +75,8 @@ class EMEModeSpec(ModeSpec):
           :meth:`.EMESimulationData.smatrix_in_basis`.
         - Default precision is ``'double'`` for accurate EME results. ``'auto'``
           resolves precision per EME cell -- double where that cell's mode solve
-          contains a good conductor, single otherwise.
+          contains a good conductor, single otherwise. Explicitly selecting
+          ``'single'`` or ``'auto'`` is deprecated; use ``'double'`` instead.
         - Includes a ``bend_medium_frame`` field to control whether media in bent
           EME cells are interpreted in the global frame or as co-rotating with the
           local waveguide frame.
@@ -56,12 +89,13 @@ class EMEModeSpec(ModeSpec):
         - Includes an ``interp_spec`` field for frequency interpolation of modes,
           which can significantly reduce cost for broadband simulations.
         - Includes an ``increasing_mode_tolerance`` field for EME-only filtering of
-          weakly increasing modes. The default treats roundoff-level negative
-          imaginary effective indices as numerical noise.
+          increasing modes; by default no modes are filtered.
+        - Does not support ``group_index_step`` because EME propagation neither uses
+          nor stores group-index or dispersion data.
     """
 
     num_modes: PositiveInt = Field(
-        1,
+        default=1,
         title="Number of modes",
         description="Number of modes solved in each EME cell. The full solved basis is "
         "available for interface testing and diagnostics, so interface memory grows "
@@ -72,7 +106,7 @@ class EMEModeSpec(ModeSpec):
     )
 
     interp_spec: ModeInterpSpec | None = Field(
-        ModeInterpSpec.cheb(num_points=5, reduce_data=True),
+        default=ModeInterpSpec.cheb(num_points=5, reduce_data=True),
         title="Mode frequency interpolation specification",
         description="Specification for computing modes at a reduced set of frequencies and "
         "interpolating to obtain results at all requested frequencies. This can significantly "
@@ -82,7 +116,7 @@ class EMEModeSpec(ModeSpec):
     )
 
     angle_theta: Literal[0.0] = Field(  # pyrefly: ignore[invalid-literal]
-        0.0,
+        default=0.0,
         title="Polar Angle",
         description="Polar angle of the propagation axis from the injection axis. Not currently "
         "supported in EME cells. Use an additional 'ModeSolverMonitor' and "
@@ -91,7 +125,7 @@ class EMEModeSpec(ModeSpec):
     )
 
     angle_phi: Literal[0.0] = Field(  # pyrefly: ignore[invalid-literal]
-        0.0,
+        default=0.0,
         title="Azimuth Angle",
         description="Azimuth angle of the propagation axis in the plane orthogonal to the "
         "injection axis. Not currently supported in EME cells. Use an additional "
@@ -101,16 +135,18 @@ class EMEModeSpec(ModeSpec):
     )
 
     precision: Literal["auto", "single", "double"] = Field(
-        "double",
+        default="double",
         title="single, double, or automatic precision in mode solver",
         description="The solver will be faster and using less memory under "
         "single precision, but more accurate under double precision. "
         "The default is ``'double'``. Choose ``'auto'`` to resolve precision per EME "
-        "cell: double where that cell's mode solve contains a good conductor, single otherwise.",
+        "cell: double where that cell's mode solve contains a good conductor, single otherwise. "
+        "Explicitly selecting ``'single'`` or ``'auto'`` is deprecated and will be removed in a "
+        "future version; use ``'double'`` instead.",
     )
 
     bend_medium_frame: Literal["global", "co_rotating"] = Field(
-        "global",
+        default="global",
         title="Bent medium frame",
         description="Interpretation of media in bent EME cells. Choose ``'global'`` when the "
         "material axes are fixed in physical space, matching the global-frame convention used "
@@ -124,15 +160,41 @@ class EMEModeSpec(ModeSpec):
     )
 
     increasing_mode_tolerance: float = Field(
-        1e-12,
+        default=inf,
         title="Increasing-mode filter tolerance",
         description="Unitless tolerance on ``-Im(n_eff)`` when filtering increasing modes "
         "from the EME propagation basis. A mode is dropped only if "
-        "``Im(n_eff) < -increasing_mode_tolerance``. Set a small positive value such as "
-        "``1e-6`` to keep weakly increasing modes caused by numerical noise; set it to "
-        "``0.0`` to apply the strict sign test.",
+        "``Im(n_eff) < -increasing_mode_tolerance``. The default, ``inf``, keeps every mode, "
+        "since the mode solver orients each mode forward: its power flows along the "
+        "propagation direction or, if it carries none, it decays along it. A guided mode whose "
+        "fields reach the PML can still have a slightly negative ``Im(n_eff)``; EME warns when "
+        "such a mode gains noticeable power over its cell, and raises an error when it grows "
+        "too much to propagate. Set ``0.0`` to drop every mode with negative ``Im(n_eff)``.",
         ge=0.0,
     )
+
+    group_index_step: Literal[False, 0] = Field(
+        default=False,
+        title="Frequency step for group index computation",
+        description="Not supported for EME cell modes. EME propagation does not use group "
+        "index, and EME mode data does not store `n_group` or dispersion quantities. "
+        "For broadband EME, list target frequencies in `EMESimulation.freqs` and use "
+        "`EMEModeSpec.interp_spec` to solve fewer modal frequencies and interpolate. "
+        "Use a standalone `ModeSolver` or `ModeSolverMonitor` when group index is needed.",
+    )
+
+    @field_validator("group_index_step", mode="before")
+    @classmethod
+    def _validate_group_index_step(cls, val: Any) -> Any:
+        """Reject group-index work that EME cannot consume or return."""
+        # The rule reads the raw value before parsing, so the spec only carries it.
+        from flexcompute.em.eme.schema.grid import (
+            EMEModeSpec as EMEModeSpecSchema,
+        )
+
+        spec = EMEModeSpecSchema.model_construct(group_index_step=val)
+        raise_first_error(validate_group_index_step(spec), SetupError)
+        return False
 
     # this method is not supported because not all ModeSpec features are supported
     # @classmethod
@@ -171,7 +233,7 @@ class EMEGridSpec(Tidy3dBaseModel, ABC):
     """
 
     num_reps: PositiveInt = Field(
-        1,
+        default=1,
         title="Number of Repetitions",
         description="Number of periodic repetitions of this EME grid. Useful for "
         "efficiently simulating long periodic structures like Bragg gratings. "
@@ -188,21 +250,10 @@ class EMEGridSpec(Tidy3dBaseModel, ABC):
     )
 
     name: str | None = Field(
-        None,
+        default=None,
         title="Name",
         description="Name of this 'EMEGridSpec'. Used in 'EMEPeriodicitySweep'.",
     )
-
-    @field_validator("num_reps")
-    @classmethod
-    def _validate_num_reps(cls, val: int) -> int:
-        """Check num_reps is not too large."""
-        if val > MAX_NUM_REPS:
-            raise SetupError(
-                f"'EMEGridSpec' has 'num_reps={val:.2e}'; "
-                f"the largest value allowed is '{MAX_NUM_REPS}'."
-            )
-        return val
 
     @abstractmethod
     def make_grid(self, center: Coordinate, size: Size, axis: Axis) -> EMEGrid:
@@ -223,6 +274,10 @@ class EMEGridSpec(Tidy3dBaseModel, ABC):
             An EME grid dividing the EME simulation into cells, as defined
             by the EME grid spec.
         """
+
+    @abstractmethod
+    def _mode_specs_with_locs(self) -> Iterator[tuple[EMEModeSpec, tuple[Any, ...]]]:
+        """Mode specifications paired with their relative authored field locations."""
 
     @property
     def real_cell_indices(self) -> int:
@@ -285,6 +340,10 @@ class EMEUniformGrid(EMEGridSpec):
         description="Mode specification for the uniform EME grid.",
     )
 
+    def _mode_specs_with_locs(self) -> Iterator[tuple[EMEModeSpec, tuple[Any, ...]]]:
+        """Mode specification paired with its relative authored field location."""
+        yield self.mode_spec, ("mode_spec",)
+
     def make_grid(self, center: Coordinate, size: Size, axis: Axis) -> EMEGrid:
         """Generate EME grid from the EME grid spec.
 
@@ -345,28 +404,10 @@ class EMEExplicitGrid(EMEGridSpec):
         "and the simulation boundary.",
     )
 
-    @model_validator(mode="after")
-    def _validate_boundaries(self) -> Self:
-        """Check that boundaries is increasing and contains one fewer element than mode_specs."""
-        val = self.boundaries
-        mode_specs = self.mode_specs
-        boundaries = val
-        if len(mode_specs) - 1 != len(boundaries):
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    "There must be exactly one fewer item in 'boundaries' than in 'mode_specs'."
-                ),
-                "boundaries",
-            )
-        if len(boundaries) > 0:
-            rmin = boundaries[0]
-            for rmax in boundaries[1:]:
-                if rmax < rmin:
-                    self._raise_validation_error_at_loc(
-                        ValidationError("The 'boundaries' must be increasing."), "boundaries"
-                    )
-                rmin = rmax
-        return self
+    def _mode_specs_with_locs(self) -> Iterator[tuple[EMEModeSpec, tuple[Any, ...]]]:
+        """Mode specifications paired with their relative authored field locations."""
+        for mode_index, mode_spec in enumerate(self.mode_specs):
+            yield mode_spec, ("mode_specs", mode_index)
 
     def make_grid(self, center: Coordinate, size: Size, axis: Axis) -> EMEGrid:
         """Generate EME grid from the EME grid spec.
@@ -389,14 +430,7 @@ class EMEExplicitGrid(EMEGridSpec):
         sim_rmin = center[axis] - size[axis] / 2
         sim_rmax = center[axis] + size[axis] / 2
         if len(self.boundaries) > 0:
-            if sim_rmin - self.boundaries[0] > fp_eps:
-                raise ValidationError(
-                    "The first item in 'boundaries' is outside the simulation domain."
-                )
-            if self.boundaries[-1] - sim_rmax > fp_eps:
-                raise ValidationError(
-                    "The last item in 'boundaries' is outside the simulation domain."
-                )
+            _check_grid_spec_domain(self.boundaries, sim_rmin, sim_rmax, "boundaries")
 
         boundaries = [sim_rmin, *list(self.boundaries), sim_rmax]
         return EMEGrid(
@@ -500,29 +534,11 @@ class EMECompositeGrid(EMEGridSpec):
         "and the simulation boundary.",
     )
 
-    @model_validator(mode="after")
-    def _validate_subgrid_boundaries(self) -> Self:
-        """Check that subgrid boundaries is increasing and contains one fewer element than subgrids."""
-        val = self.subgrid_boundaries
-        subgrids = self.subgrids
-        subgrid_boundaries = val
-        if len(subgrids) - 1 != len(subgrid_boundaries):
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    "There must be exactly one fewer item in 'subgrid_boundaries' than in 'subgrids'."
-                ),
-                "subgrid_boundaries",
-            )
-        if len(subgrid_boundaries) > 0:
-            rmin = subgrid_boundaries[0]
-            for rmax in subgrid_boundaries[1:]:
-                if rmax < rmin:
-                    self._raise_validation_error_at_loc(
-                        ValidationError("The 'subgrid_boundaries' must be increasing."),
-                        "subgrid_boundaries",
-                    )
-                rmin = rmax
-        return self
+    def _mode_specs_with_locs(self) -> Iterator[tuple[EMEModeSpec, tuple[Any, ...]]]:
+        """Mode specifications paired with their nested authored field locations."""
+        for subgrid_index, subgrid in enumerate(self.subgrids):
+            for mode_spec, loc in subgrid._mode_specs_with_locs():
+                yield mode_spec, ("subgrids", subgrid_index, *loc)
 
     def subgrid_bounds(
         self, center: Coordinate, size: Size, axis: Axis
@@ -548,14 +564,10 @@ class EMECompositeGrid(EMEGridSpec):
         bounds = []
         sim_rmin = center[axis] - size[axis] / 2
         sim_rmax = center[axis] + size[axis] / 2
-        if sim_rmin - self.subgrid_boundaries[0] > fp_eps:
-            raise ValidationError(
-                "The first item in 'subgrid_boundaries' is outside the simulation domain."
-            )
-        if self.subgrid_boundaries[-1] - sim_rmax > fp_eps:
-            raise ValidationError(
-                "The last item in 'subgrid_boundaries' is outside the simulation domain."
-            )
+        if len(self.subgrid_boundaries) == 0:
+            # Retain the composite factory's historical empty-boundary error.
+            _ = self.subgrid_boundaries[0]
+        _check_grid_spec_domain(self.subgrid_boundaries, sim_rmin, sim_rmax, "subgrid_boundaries")
         rmin = sim_rmin
         for rmax in self.subgrid_boundaries:
             bounds.append((rmin, rmax))
@@ -781,54 +793,6 @@ class EMEGrid(Box):
         title="Cell boundaries",
         description="Boundary coordinates of the EME cells.",
     )
-
-    @field_validator("mode_specs")
-    @classmethod
-    def _validate_size(cls, val: list[EMEModeSpec]) -> list[EMEModeSpec]:
-        """Check grid size and num modes."""
-        num_eme_cells = len(val)
-        if num_eme_cells > MAX_NUM_EME_CELLS:
-            raise SetupError(
-                f"Simulation has {num_eme_cells:.2e} EME cells, "
-                f"a maximum of {MAX_NUM_EME_CELLS:.2e} are allowed."
-            )
-
-        num_modes = np.max([mode_spec.num_modes for mode_spec in val])
-        if num_modes > MAX_NUM_MODES:
-            raise SetupError(
-                f"Simulation has {num_modes:.2e} EME modes, "
-                f"a maximum of {MAX_NUM_MODES:.2e} are allowed."
-            )
-        return val
-
-    @model_validator(mode="after")
-    def _validate_boundaries(self) -> Self:
-        """Check that boundaries is increasing, in simulation domain, and contains
-        one more element than 'mode_specs'."""
-        boundaries = self.boundaries
-        mode_specs = self.mode_specs
-        axis = self.axis
-        center = self.center[axis]
-        size = self.size[axis]
-        sim_rmin = center - size / 2
-        sim_rmax = center + size / 2
-        if len(mode_specs) + 1 != len(boundaries):
-            raise ValidationError(
-                "There must be exactly one more item in 'boundaries' than in 'mode_specs', "
-                "so that there is one mode spec per EME cell."
-            )
-        rmin = boundaries[0]
-        if sim_rmin - rmin > fp_eps:
-            raise ValidationError(
-                "The first item in 'boundaries' is outside the simulation domain."
-            )
-        for rmax in boundaries[1:]:
-            if rmax < rmin:
-                raise ValidationError("The 'subgrid_boundaries' must be increasing.")
-            rmin = rmax
-        if rmax - sim_rmax > fp_eps:
-            raise ValidationError("The last item in 'boundaries' is outside the simulation domain.")
-        return self
 
     @property
     def centers(self) -> Coords1D:

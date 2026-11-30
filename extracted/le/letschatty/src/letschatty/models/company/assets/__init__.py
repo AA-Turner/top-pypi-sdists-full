@@ -9,6 +9,7 @@ from .ai_agents_v2.chatty_ai_agent import *
 from .workflow_execution import *
 from .notification import *
 from .recordatorio import *
+from .button_action import *
 from .motivo import *
 from .destino_externo import *
 from .recepcion import *

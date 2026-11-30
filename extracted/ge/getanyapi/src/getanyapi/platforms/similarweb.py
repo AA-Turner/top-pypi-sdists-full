@@ -292,7 +292,7 @@ class SimilarwebNamespace:
         rate, pages per visit, visit duration, traffic sources including AI
         chatbots, top countries, and top search keywords - as normalized JSON.
 
-        Price: $0 per request plus $0.00082 per result (maximum $0.00082).
+        Price: $0.00081 per request.
 
         Example:
             res = client.similarweb.overview(domain="stripe.com")
@@ -345,7 +345,7 @@ class AsyncSimilarwebNamespace:
         rate, pages per visit, visit duration, traffic sources including AI
         chatbots, top countries, and top search keywords - as normalized JSON.
 
-        Price: $0 per request plus $0.00082 per result (maximum $0.00082).
+        Price: $0.00081 per request.
 
         Example:
             res = client.similarweb.overview(domain="stripe.com")

@@ -19,6 +19,7 @@ from dreamscale_core.internw0_deploy import (
     InternW0Camera,
 )
 
+from dreamscale.deploy_bases.session import build_runtime_contract, parse_deployment_core
 from dreamscale.policy.context import (
     EpisodeHistory,  # noqa: F401 - its first user's name
 )
@@ -51,20 +52,11 @@ class InternW0SessionDeployment:
 
     @classmethod
     def from_json(cls, data):
-        if not isinstance(data, dict) or data.get("base_model") != INTERNW0_BASE_MODEL:
-            raise ValueError("the server returned no InternW0 deployment contract")
-        try:
-            result = cls(
-                **{key: data[key] for key in (
-                    "id", "state_dim", "action_dim", "action_horizon", "executed_actions",
-                    "action_hz", "action_space", "recent_offset",
-                )},
-                cameras=tuple(InternW0Camera.model_validate(camera)
-                              for camera in data["cameras"]),
-                joint_unit=data.get("joint_unit"),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("incomplete InternW0 deployment contract") from error
+        result = cls(**parse_deployment_core(
+            data, base_model=INTERNW0_BASE_MODEL, label="InternW0",
+            keys=("action_horizon", "recent_offset"), camera=InternW0Camera.model_validate,
+            extra=lambda data: {"joint_unit": data.get("joint_unit")},
+        ))
         if (
             any(type(value) is not int or not 1 <= value <= bound for value, bound in (
                 (result.state_dim, 80),
@@ -88,29 +80,14 @@ class InternW0SessionDeployment:
 
 
 def runtime_contract(resolved, deployment):
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, InternW0SessionDeployment):
         deployment = InternW0SessionDeployment.from_json(deployment)
-    # The robot waits for each chunk and runs it from its first action (RTC off: upstream's
-    # sync loop), joint positions or not.
-    hold = "wait"
-    expected = {
-        "backend": "pytorch", "rtc": "off", "rtc_contract": None,
-        "action_hz": deployment.action_hz, "chunk_size": deployment.executed_actions,
-        "action_dim": deployment.action_dim, "action_space": deployment.action_space,
-        "hold_behavior": hold,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError("InternW0 runtime differs from the deployment's sealed contract")
-    return RuntimeContract(
+    return build_runtime_contract(
+        resolved, deployment, label="InternW0", rtc_contract=None,
+        # The robot waits for each chunk and runs it from its first action (RTC off: upstream's
+        # sync loop), joint positions or not.
+        hold_behavior="wait",
         action_hz=deployment.action_hz,
-        chunk_size=deployment.executed_actions,
-        action_dim=deployment.action_dim,
-        action_space=deployment.action_space,
-        hold_behavior=hold,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
         joint_unit=deployment.joint_unit,
         history_offsets=(deployment.recent_offset,),
         history_anchor=True,

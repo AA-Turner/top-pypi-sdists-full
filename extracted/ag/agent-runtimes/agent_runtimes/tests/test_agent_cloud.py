@@ -70,6 +70,8 @@ class Running:
     expired_at: Any = None
     uid: str = ""
     name: str = ""
+    #: What it runs, as the Operator says it.
+    kind: str = ""
 
 
 ENVIRONMENTS = [
@@ -132,17 +134,13 @@ def datalayer(monkeypatch: pytest.MonkeyPatch) -> FakeDatalayer:
 # --- what Datalayer offers ------------------------------------------------------
 
 
-def test_datalayer_is_not_offered_to_somebody_not_signed_in(tmp_path: Any) -> None:
+def test_datalayer_is_not_offered_to_somebody_not_signed_in() -> None:
     def ask(*args: Any) -> str:
         raise AssertionError("nobody is asked")
 
-    prefs = tmp_path / "agent.json"
-    assert (
-        choose_where(can_ask=True, ask=ask, cloud_offered=False, preferences=prefs)
-        == LOCAL
-    )
+    assert choose_where(can_ask=True, ask=ask, cloud_offered=False) == LOCAL
     # The flag still says so, and is refused later in a sentence.
-    assert choose_where(cloud=True, cloud_offered=False, preferences=prefs) == CLOUD
+    assert choose_where(cloud=True, cloud_offered=False) == CLOUD
 
 
 def test_only_environments_that_hold_an_agent_are_offered(
@@ -156,9 +154,10 @@ def test_only_environments_that_hold_an_agent_are_offered(
     assert [e.name for e in offer.agent_environments] == ["ai-agents-env"]
     assert [r.runtime_name for r in offer.agent_runtimes] == ["runtime-9"]
     assert agent_capable(ENVIRONMENTS[0]) and not agent_capable(ENVIRONMENTS[1])
-    # A runtime launched for a deployment serves its application only: not one to go back to.
-    kept = Running("runtime-10", "ai-agents-env", expired_at=time.time() + 900)
-    kept.deployment_uid = "d-1"
+    # An application's runtime (the Operator's kind) serves its application only: not one to go back to.
+    kept = Running(
+        "runtime-10", "ai-agents-env", expired_at=time.time() + 900, kind="application"
+    )
     datalayer.running.append(kept)
     assert [r.runtime_name for r in read_offer(datalayer).agent_runtimes] == [
         "runtime-9"
@@ -269,9 +268,88 @@ def test_attaching_launches_nothing_and_makes_the_agent_the_chosen_one(
         launch.launch_cloud("crawler", runtime="runtime-0", can_ask=False)
 
 
-def test_a_new_runtime_asks_for_an_environment_then_an_agentspec(
+class _Urls:
+    runtimes_url = "https://run1.example/"
+
+
+class _Answer:
+    def __init__(self, status_code: int, text: str = "") -> None:
+        self.status_code = status_code
+        self.text = text
+
+
+def test_an_agent_created_on_a_sandbox_s_runtime_relabels_it_through_the_operator(
     datalayer: FakeDatalayer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import httpx
+
+    posted: List[tuple] = []
+
+    def post(url: str, json: dict, headers: dict, timeout: float) -> _Answer:
+        posted.append((url, json, headers["Authorization"]))
+        return _Answer(200)
+
+    monkeypatch.setattr(httpx, "post", post)
+    datalayer._urls = _Urls()  # type: ignore[attr-defined]
+    sandbox = Running("runtime-9", "ai-agents-env", uid="01sbx", kind="sandbox")
+    datalayer.running = [sandbox]
+    monkeypatch.setattr(
+        launch,
+        "ensure_agentspec",
+        lambda url, spec, runtime_name, token, agent_setup=None: True,
+    )
+    back = launch.launch_cloud("crawler", runtime="runtime-9", can_ask=False)
+    try:
+        assert posted == [
+            (
+                "https://run1.example/api/runtimes/v1/runtimes/01sbx/agent",
+                {"agent_spec_id": "crawler"},
+                "Bearer the-token",
+            )
+        ]
+        assert sandbox.kind == "agent"
+    finally:
+        back.relay.stop()
+
+    # An agent's runtime keeps its kind: the Operator is not asked.
+    posted.clear()
+    back = launch.launch_cloud("crawler", runtime="runtime-9", can_ask=False)
+    try:
+        assert posted == []
+    finally:
+        back.relay.stop()
+
+
+def test_a_refused_relabel_is_said_and_the_relay_stopped(
+    datalayer: FakeDatalayer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda url, json, headers, timeout: _Answer(409, "an application's runtime"),
+    )
+    datalayer._urls = _Urls()  # type: ignore[attr-defined]
+    datalayer.running = [
+        Running("runtime-9", "ai-agents-env", uid="01sbx", kind="sandbox")
+    ]
+    monkeypatch.setattr(
+        launch,
+        "ensure_agentspec",
+        lambda url, spec, runtime_name, token, agent_setup=None: True,
+    )
+    with pytest.raises(
+        CloudRefused, match=r"refused to note that 01sbx now runs crawler \(409\)"
+    ):
+        launch.launch_cloud("crawler", runtime="runtime-9", can_ask=False)
+
+
+def test_a_new_runtime_asks_for_an_environment_and_runs_the_default_agentspec(
+    datalayer: FakeDatalayer, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    monkeypatch.setattr(launch, "PREFERENCES", tmp_path / "agent.json")
+    launch.set_default_agentspec("accountant")
     asked: List[str] = []
 
     def select(question: str, choices: list, default: str) -> str:
@@ -285,19 +363,16 @@ def test_a_new_runtime_asks_for_an_environment_then_an_agentspec(
         None, reconnect=False, can_ask=True, note=notes.append
     )
     try:
+        # No agentspec asked for: the person's default runs, and is said.
         assert asked == [
             "In which environment? (only those that can launch an agent can be picked)",
-            launch.AGENTSPEC_QUESTION,
         ]
         assert datalayer.created == {
             "environment": "ai-agents-env",
             "time_reservation": 10,
             "agent_spec_id": "accountant",
         }
-        # The catalogue's offered agents (the eight seed agents), by id, the first
-        # proposed: the Accountant since the Data Analyst is data-analyst
-        # (23 November 2026). Picked, so not said as a default.
-        assert not any("accountant" in line for line in notes)
+        assert any("accountant, your default agentspec" in line for line in notes)
         assert started.agent_spec_id == "accountant"
         assert started.credits == pytest.approx(0.0008 * 60 * 10)
     finally:
@@ -407,7 +482,7 @@ def test_a_runtime_gone_back_to_is_left_running_without_somebody_to_ask() -> Non
     )
     said: List[str] = []
     finish_cloud(attached, can_ask=False, say=said.append)
-    assert client.stopped == [] and "agent agents terminate runtime-9" in said[-1]
+    assert client.stopped == [] and "agent runtimes terminate runtime-9" in said[-1]
 
 
 # --- a cloud runtime, behind the relay --------------------------------------------
@@ -819,57 +894,13 @@ def test_the_cli_says_the_setup_from_its_options() -> None:
     }
 
 
-def test_the_agentspecs_offered_on_datalayer_are_the_enabled_ones() -> None:
-    from types import SimpleNamespace as Spec
-
-    specs = [
-        Spec(
-            id="crawler",
-            enabled=True,
-            description="Crawls.",
-            runtime_engine="datalayer",
-        ),
-        Spec(
-            id="chat-agent",
-            enabled=True,
-            description="Simple.",
-            runtime_engine="datalayer",
-        ),
-        Spec(id="kagent-chat", enabled=True, description="", runtime_engine="kagent"),
-        Spec(id="off", enabled=False, description="Off.", runtime_engine="datalayer"),
-        Spec(
-            id="unlisted",
-            enabled=True,
-            listed=False,
-            description="Runs by id.",
-            runtime_engine="datalayer",
-        ),
-    ]
-    assert launch.agentspec_choices(specs) == [
-        ("chat-agent — Simple.", "chat-agent"),
-        ("crawler — Crawls.", "crawler"),
-        ("kagent-chat (runs on kagent)", "kagent-chat"),
-    ]
-    seen: List[str] = []
-
-    def ask(question: str, choices: list, default: str) -> str:
-        seen.append(default)
-        return "crawler"
-
-    assert launch.choose_agentspec(specs, can_ask=True, ask=ask) == "crawler"
-    assert seen == ["chat-agent"]
-    assert launch.choose_agentspec(specs, can_ask=False) == "chat-agent"
-    with pytest.raises(KeyboardInterrupt):
-        launch.choose_agentspec(specs, can_ask=True, ask=lambda *a: None)
-
-
 def test_agent_offers_the_seed_agents_the_catalogue_enables() -> None:
-    """agentspecs 0.0.187 (the user, 14 November 2026): the cloud picker and the
-    local one offer the agents the catalogue enables and lists, the eight seed
+    """agentspecs 0.0.187 (the user, 14 November 2026): the local picker offers
+    the agents the catalogue enables and lists, the eight seed
     agents (the Traveller since 15 November 2026, the Data Analyst since
     18 November 2026, the Functional Analyst since 19 November 2026, the Belgian
-    Federal Assistant since 29 November 2026); chat-agent,
-    enabled and not listed, stays the neutral default."""
+    Federal Assistant since 29 November 2026); chat-agent, enabled and not
+    listed, is the shipped default agentspec (no picker on Datalayer)."""
     from agent_runtimes.chat import cli
     from agent_runtimes.specs.agents import get_agent_spec, list_agentspecs
 
@@ -884,8 +915,8 @@ def test_agent_offers_the_seed_agents_the_catalogue_enables() -> None:
         "terra",
         "traveller",
     ]
-    assert [value for _, value in launch.agentspec_choices(list_agentspecs())] == seed
     assert cli.offered_agentspec_ids() == seed
     simple = get_agent_spec("chat-agent")
     assert simple is not None and simple.enabled and not simple.listed
-    assert launch.choose_agentspec(list_agentspecs(), can_ask=False) == "chat-agent"
+    assert launch.SHIPPED_AGENTSPEC == "chat-agent"
+    assert "chat-agent" in {spec.id for spec in list_agentspecs()}

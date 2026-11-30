@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_acm.literals import AcmeAccountStatusType
+    from types_boto3_acm.literals import AccountScopeModeType
 
-    data: AcmeAccountStatusType = "DEACTIVATED"
+    data: AccountScopeModeType = "ALL_ACCOUNTS"
     ```
 """
 
@@ -24,6 +24,23 @@ else:
 
 __all__ = (
     "ACMServiceName",
+    "AccountScopeModeType",
+    "AcmCertificateArnMatchType",
+    "AcmCertificateExportType",
+    "AcmCertificateKeyPairOriginType",
+    "AcmCertificateManagedByType",
+    "AcmCertificateStatusType",
+    "AcmCertificateTypeType",
+    "AcmFailureReasonType",
+    "AcmMetadataCertificateExportType",
+    "AcmMetadataRevocationReasonType",
+    "AcmMetadataValidationMethodType",
+    "AcmRenewalEligibilityType",
+    "AcmRenewalStatusType",
+    "AcmRevocationReasonType",
+    "AcmUpdateStatusType",
+    "AcmUpdateTypeType",
+    "AcmValidationMethodType",
     "AcmeAccountStatusType",
     "AcmeAuthorizationBehaviorType",
     "AcmeContactType",
@@ -35,6 +52,7 @@ __all__ = (
     "AcmeEndpointDeletedWaiterName",
     "AcmeEndpointStatusType",
     "CertificateExportType",
+    "CertificateHealthSeverityType",
     "CertificateKeyPairOriginType",
     "CertificateManagedByType",
     "CertificateStatusType",
@@ -43,23 +61,60 @@ __all__ = (
     "CertificateUsageType",
     "CertificateValidatedWaiterName",
     "ComparisonOperatorType",
+    "DomainMatchType",
     "DomainScopeOptionType",
     "DomainStatusType",
     "ExtendedKeyUsageNameType",
     "FailureReasonType",
+    "FindingReasonType",
+    "FindingRuleIdType",
+    "FindingSeverityType",
+    "InventoryAggregateStatusType",
+    "InventoryAggregateType",
+    "InventoryAssociationStatusType",
+    "InventoryCertificateTypeType",
+    "InventoryHighestFindingSeverityGroupByType",
+    "InventoryKeyAlgorithmType",
+    "InventoryNotificationChannelType",
+    "InventoryNotificationDeliveryStatusCodeType",
+    "InventoryNotificationFrequencyType",
+    "InventorySortOrderType",
+    "InventoryStatusType",
+    "InventoryTierStatusType",
+    "InventoryTierType",
+    "InventoryUsageStatusType",
+    "IssuanceTypeType",
     "KeyAlgorithmType",
     "KeyUsageNameType",
+    "LifecycleManagementStatusType",
     "ListAcmeAccountsPaginatorName",
     "ListAcmeDomainValidationsPaginatorName",
     "ListAcmeEndpointsPaginatorName",
     "ListAcmeExternalAccountBindingsPaginatorName",
     "ListCertificateDomainValidationsPaginatorName",
     "ListCertificatesPaginatorName",
+    "ListInventoryFindingsPaginatorName",
+    "ListInventoryRelatedResourcesPaginatorName",
+    "ListInventoryUsagesPaginatorName",
+    "MaterialTypeType",
     "PaginatorName",
     "PrevalidationTypeType",
+    "PrivateCaCertificateAuthorityRelationshipType",
+    "PrivateCaCertificateAuthorityStatusType",
+    "PrivateCaCertificateAuthorityTypeType",
+    "PrivateCaCertificateAuthorityUsageModeType",
+    "PrivateCaCrlTypeType",
+    "PrivateCaKeyStorageSecurityStandardType",
+    "PrivateCaMetadataCertificateAuthorityStatusType",
+    "PrivateCaRevocationReasonType",
+    "PrivateCaS3ObjectAclType",
+    "ProvisioningStatusReasonCodeType",
+    "ProvisioningStatusType",
     "PublicKeyAlgorithmType",
     "RecordTypeType",
     "RegionName",
+    "RegionalScopeModeType",
+    "RelatedResourceTypeType",
     "RenewalEligibilityType",
     "RenewalStatusType",
     "ResourceServiceName",
@@ -68,17 +123,88 @@ __all__ = (
     "SearchCertificatesPaginatorName",
     "SearchCertificatesSortByType",
     "SearchCertificatesSortOrderType",
+    "SearchInventoryPaginatorName",
     "ServiceName",
     "SortByType",
+    "SortFieldType",
     "SortOrderType",
     "TimeTypeType",
+    "TotalCountRelationType",
     "UpdateStatusType",
     "UpdateTypeType",
+    "UsageTargetResourceTypeType",
     "ValidationMethodType",
     "WaiterName",
 )
 
 
+AccountScopeModeType = Literal["ALL_ACCOUNTS", "EXCLUDE", "INCLUDE"]
+AcmCertificateArnMatchType = Literal["ANY", "CURRENT"]
+AcmCertificateExportType = Literal["DISABLED", "ENABLED"]
+AcmCertificateKeyPairOriginType = Literal["ACME", "AWS_MANAGED", "CUSTOMER_PROVIDED"]
+AcmCertificateManagedByType = Literal["CLOUDFRONT"]
+AcmCertificateStatusType = Literal[
+    "EXPIRED",
+    "FAILED",
+    "INACTIVE",
+    "ISSUED",
+    "PENDING_VALIDATION",
+    "REVOKED",
+    "VALIDATION_TIMED_OUT",
+]
+AcmCertificateTypeType = Literal["AMAZON_ISSUED", "IMPORTED", "PRIVATE"]
+AcmFailureReasonType = Literal[
+    "ADDITIONAL_VERIFICATION_REQUIRED",
+    "CAA_ERROR",
+    "DOMAIN_NOT_ALLOWED",
+    "DOMAIN_VALIDATION_DENIED",
+    "INVALID_PUBLIC_DOMAIN",
+    "NO_AVAILABLE_CONTACTS",
+    "OTHER",
+    "PCA_ACCESS_DENIED",
+    "PCA_INVALID_ARGS",
+    "PCA_INVALID_ARN",
+    "PCA_INVALID_DURATION",
+    "PCA_INVALID_STATE",
+    "PCA_LIMIT_EXCEEDED",
+    "PCA_NAME_CONSTRAINTS_VALIDATION",
+    "PCA_REQUEST_FAILED",
+    "PCA_RESOURCE_NOT_FOUND",
+    "SLR_NOT_FOUND",
+]
+AcmMetadataCertificateExportType = Literal["DISABLED", "ENABLED"]
+AcmMetadataRevocationReasonType = Literal[
+    "AFFILIATION_CHANGED",
+    "A_A_COMPROMISE",
+    "CA_COMPROMISE",
+    "CERTIFICATE_HOLD",
+    "CESSATION_OF_OPERATION",
+    "KEY_COMPROMISE",
+    "PRIVILEGE_WITHDRAWN",
+    "REMOVE_FROM_CRL",
+    "SUPERCEDED",
+    "SUPERSEDED",
+    "UNSPECIFIED",
+]
+AcmMetadataValidationMethodType = Literal["DNS", "EMAIL", "HTTP"]
+AcmRenewalEligibilityType = Literal["ELIGIBLE", "INELIGIBLE"]
+AcmRenewalStatusType = Literal["FAILED", "PENDING_AUTO_RENEWAL", "PENDING_VALIDATION", "SUCCESS"]
+AcmRevocationReasonType = Literal[
+    "AFFILIATION_CHANGED",
+    "A_A_COMPROMISE",
+    "CA_COMPROMISE",
+    "CERTIFICATE_HOLD",
+    "CESSATION_OF_OPERATION",
+    "KEY_COMPROMISE",
+    "PRIVILEGE_WITHDRAWN",
+    "REMOVE_FROM_CRL",
+    "SUPERCEDED",
+    "SUPERSEDED",
+    "UNSPECIFIED",
+]
+AcmUpdateStatusType = Literal["FAILED", "PENDING_DOMAIN_VALIDATION", "SUCCESS"]
+AcmUpdateTypeType = Literal["DOMAIN_VALIDATION_METHOD"]
+AcmValidationMethodType = Literal["DNS", "EMAIL", "HTTP"]
 AcmeAccountStatusType = Literal["DEACTIVATED", "REVOKED", "VALID"]
 AcmeAuthorizationBehaviorType = Literal["PRE_APPROVED"]
 AcmeContactType = Literal["NOT_REQUIRED", "REQUIRED"]
@@ -100,6 +226,16 @@ AcmeEndpointActiveWaiterName = Literal["acme_endpoint_active"]
 AcmeEndpointDeletedWaiterName = Literal["acme_endpoint_deleted"]
 AcmeEndpointStatusType = Literal["ACTIVE", "CREATING", "DELETING", "FAILED"]
 CertificateExportType = Literal["DISABLED", "ENABLED"]
+CertificateHealthSeverityType = Literal[
+    "CRITICAL",
+    "HEALTHY",
+    "HIGH",
+    "INFORMATIONAL",
+    "LOW",
+    "MEDIUM",
+    "NOT_APPLICABLE",
+    "NOT_EVALUATED",
+]
 CertificateKeyPairOriginType = Literal["ACME", "AWS_MANAGED", "CUSTOMER_PROVIDED"]
 CertificateManagedByType = Literal["CLOUDFRONT"]
 CertificateStatusType = Literal[
@@ -116,6 +252,7 @@ CertificateTypeType = Literal["AMAZON_ISSUED", "IMPORTED", "PRIVATE"]
 CertificateUsageType = Literal["CLIENT_AND_SERVER_AUTH", "CLIENT_AUTH_ONLY"]
 CertificateValidatedWaiterName = Literal["certificate_validated"]
 ComparisonOperatorType = Literal["CONTAINS", "EQUALS"]
+DomainMatchType = Literal["CONTAINS", "EQUALS", "IN_DOMAIN"]
 DomainScopeOptionType = Literal["DISABLED", "ENABLED"]
 DomainStatusType = Literal["FAILED", "PENDING_VALIDATION", "SUCCESS"]
 ExtendedKeyUsageNameType = Literal[
@@ -151,6 +288,52 @@ FailureReasonType = Literal[
     "PCA_RESOURCE_NOT_FOUND",
     "SLR_NOT_FOUND",
 ]
+FindingReasonType = Literal["EXPIRED_NOT_IN_USE", "NOT_IN_USE", "USAGE_NOT_OBSERVABLE"]
+FindingRuleIdType = Literal[
+    "ACM_RENEWAL_OVERDUE",
+    "EXPIRED_CERTIFICATE_IN_USE",
+    "EXPIRING_SOON",
+    "NO_USAGE_EVIDENCE",
+    "NO_VALID_CERTIFICATE",
+]
+FindingSeverityType = Literal["CRITICAL", "HIGH", "INFORMATIONAL", "LOW", "MEDIUM"]
+InventoryAggregateStatusType = Literal["COMPLETE", "FAILED"]
+InventoryAggregateType = Literal[
+    "EXPIRY_WINDOW",
+    "HIGHEST_FINDING_SEVERITY",
+    "IN_USE",
+    "ISSUANCE_TYPE",
+    "KEY_ALGORITHM",
+    "REGION",
+]
+InventoryAssociationStatusType = Literal["CURRENT", "REPLACED"]
+InventoryCertificateTypeType = Literal["ACME", "IMPORTED", "OTHER", "PRIVATE_TLS", "PUBLIC_TLS"]
+InventoryHighestFindingSeverityGroupByType = Literal["CERTIFICATE_TYPE"]
+InventoryKeyAlgorithmType = Literal[
+    "EC_prime256v1",
+    "EC_secp384r1",
+    "EC_secp521r1",
+    "ED25519",
+    "ED448",
+    "OTHER",
+    "RSA_1024",
+    "RSA_2048",
+    "RSA_3072",
+    "RSA_4096",
+]
+InventoryNotificationChannelType = Literal["SNS"]
+InventoryNotificationDeliveryStatusCodeType = Literal[
+    "DELIVERED", "DELIVERY_FAILED", "PENDING_VERIFICATION", "VERIFICATION_FAILED", "VERIFIED"
+]
+InventoryNotificationFrequencyType = Literal["DAILY", "ONCE", "WEEKLY"]
+InventorySortOrderType = Literal["ASCENDING", "DESCENDING"]
+InventoryStatusType = Literal["DISABLED", "ENABLED"]
+InventoryTierStatusType = Literal["ACTIVE", "PENDING"]
+InventoryTierType = Literal["ESSENTIALS", "PRO"]
+InventoryUsageStatusType = Literal["IN_USE", "NOT_IN_USE"]
+IssuanceTypeType = Literal[
+    "AMAZON_ISSUED", "EXTERNAL", "IMPORTED", "PRIVATE_CA_DIRECT", "PRIVATE_CA_ISSUED"
+]
 KeyAlgorithmType = Literal[
     "EC_prime256v1", "EC_secp384r1", "EC_secp521r1", "RSA_1024", "RSA_2048", "RSA_3072", "RSA_4096"
 ]
@@ -167,15 +350,48 @@ KeyUsageNameType = Literal[
     "KEY_ENCIPHERMENT",
     "NON_REPUDIATION",
 ]
+LifecycleManagementStatusType = Literal["DISABLED", "ENABLED"]
 ListAcmeAccountsPaginatorName = Literal["list_acme_accounts"]
 ListAcmeDomainValidationsPaginatorName = Literal["list_acme_domain_validations"]
 ListAcmeEndpointsPaginatorName = Literal["list_acme_endpoints"]
 ListAcmeExternalAccountBindingsPaginatorName = Literal["list_acme_external_account_bindings"]
 ListCertificateDomainValidationsPaginatorName = Literal["list_certificate_domain_validations"]
 ListCertificatesPaginatorName = Literal["list_certificates"]
+ListInventoryFindingsPaginatorName = Literal["list_inventory_findings"]
+ListInventoryRelatedResourcesPaginatorName = Literal["list_inventory_related_resources"]
+ListInventoryUsagesPaginatorName = Literal["list_inventory_usages"]
+MaterialTypeType = Literal["X509_CERTIFICATE"]
 PrevalidationTypeType = Literal["DNS_PREVALIDATION"]
+PrivateCaCertificateAuthorityRelationshipType = Literal["CA_CERTIFICATE", "ISSUED_BY"]
+PrivateCaCertificateAuthorityStatusType = Literal[
+    "ACTIVE", "CREATING", "DELETED", "DISABLED", "EXPIRED", "FAILED", "PENDING_CERTIFICATE"
+]
+PrivateCaCertificateAuthorityTypeType = Literal["ROOT", "SUBORDINATE"]
+PrivateCaCertificateAuthorityUsageModeType = Literal["GENERAL_PURPOSE", "SHORT_LIVED_CERTIFICATE"]
+PrivateCaCrlTypeType = Literal["COMPLETE", "PARTITIONED"]
+PrivateCaKeyStorageSecurityStandardType = Literal[
+    "CCPC_LEVEL_1_OR_HIGHER", "FIPS_140_2_LEVEL_2_OR_HIGHER", "FIPS_140_2_LEVEL_3_OR_HIGHER"
+]
+PrivateCaMetadataCertificateAuthorityStatusType = Literal[
+    "ACTIVE", "CREATING", "DELETED", "DISABLED", "EXPIRED", "FAILED", "PENDING_CERTIFICATE"
+]
+PrivateCaRevocationReasonType = Literal[
+    "AFFILIATION_CHANGED",
+    "A_A_COMPROMISE",
+    "CERTIFICATE_AUTHORITY_COMPROMISE",
+    "CESSATION_OF_OPERATION",
+    "KEY_COMPROMISE",
+    "PRIVILEGE_WITHDRAWN",
+    "SUPERSEDED",
+    "UNSPECIFIED",
+]
+PrivateCaS3ObjectAclType = Literal["BUCKET_OWNER_FULL_CONTROL", "PUBLIC_READ"]
+ProvisioningStatusReasonCodeType = Literal["INTERNAL_FAILURE", "TRUSTED_ACCESS_DISABLED"]
+ProvisioningStatusType = Literal["DISABLED", "DISABLING", "ENABLED", "ENABLING", "FAILED"]
 PublicKeyAlgorithmType = Literal["EC_prime256v1", "EC_secp384r1", "RSA_2048"]
 RecordTypeType = Literal["CNAME"]
+RegionalScopeModeType = Literal["ALL_REGIONS", "EXCLUDE", "INCLUDE"]
+RelatedResourceTypeType = Literal["ACM_CERTIFICATE", "PCA_CERTIFICATE", "PCA_CERTIFICATE_AUTHORITY"]
 RenewalEligibilityType = Literal["ELIGIBLE", "INELIGIBLE"]
 RenewalStatusType = Literal["FAILED", "PENDING_AUTO_RENEWAL", "PENDING_VALIDATION", "SUCCESS"]
 RevocationReasonType = Literal[
@@ -217,11 +433,17 @@ SearchCertificatesSortByType = Literal[
     "VALIDATION_METHOD",
 ]
 SearchCertificatesSortOrderType = Literal["ASCENDING", "DESCENDING"]
+SearchInventoryPaginatorName = Literal["search_inventory"]
 SortByType = Literal["CREATED_AT"]
+SortFieldType = Literal[
+    "HIGHEST_FINDING_SEVERITY", "NOT_AFTER", "NOT_BEFORE", "SUBJECT", "USAGE_COUNT"
+]
 SortOrderType = Literal["ASCENDING", "DESCENDING"]
 TimeTypeType = Literal["DAYS", "HOURS", "MINUTES"]
+TotalCountRelationType = Literal["AT_LEAST", "EXACT"]
 UpdateStatusType = Literal["FAILED", "PENDING_DOMAIN_VALIDATION", "SUCCESS"]
 UpdateTypeType = Literal["DOMAIN_VALIDATION_METHOD"]
+UsageTargetResourceTypeType = Literal["EKS_POD", "HOST"]
 ValidationMethodType = Literal["DNS", "EMAIL", "HTTP"]
 ACMServiceName = Literal["acm"]
 ServiceName = Literal[
@@ -245,6 +467,7 @@ ServiceName = Literal[
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -254,6 +477,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -266,6 +490,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -298,6 +523,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -341,6 +567,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -681,7 +909,11 @@ PaginatorName = Literal[
     "list_acme_external_account_bindings",
     "list_certificate_domain_validations",
     "list_certificates",
+    "list_inventory_findings",
+    "list_inventory_related_resources",
+    "list_inventory_usages",
     "search_certificates",
+    "search_inventory",
 ]
 WaiterName = Literal[
     "acme_domain_validation_deleted",

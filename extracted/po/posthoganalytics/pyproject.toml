@@ -7,12 +7,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "posthoganalytics"
-version = "8.4.0"
+version = "8.5.0"
 description = "Integrate PostHog into any python application."
 authors = [
+    { name = "Posthog" },
     { name = "PostHog", email = "engineering@posthog.com" },
 ]
 maintainers = [
+    { name = "PostHog" },
     { name = "PostHog", email = "engineering@posthog.com" },
 ]
 license = "MIT"
@@ -142,14 +144,12 @@ packages = [
     "posthoganalytics.ai.otel",
     "posthoganalytics.mcp",
     "posthoganalytics.tracing",
-    "posthoganalytics.test",
-    "posthoganalytics.test.ai",
-    "posthoganalytics.test.ai.openai_agents",
-    "posthoganalytics.test.ai.claude_agent_sdk",
-    "posthoganalytics.test.ai.otel",
-    "posthoganalytics.test.mcp",
-    "posthoganalytics.test.tracing",
     "posthoganalytics.integrations",
+]
+
+[tool.setuptools.exclude-package-data]
+posthoganalytics = [
+    "test/**",
 ]
 
 [tool.uv]

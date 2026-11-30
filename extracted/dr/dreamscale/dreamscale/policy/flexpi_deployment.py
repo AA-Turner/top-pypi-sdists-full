@@ -19,11 +19,7 @@ from typing import Any
 from dreamscale_core import flexpi_deploy as C
 
 from dreamscale.deploy_bases.flexpi import UNITS
-from dreamscale.policy.preset_deployment import (
-    PresetCamera,
-    PresetSessionDeployment,
-    preset_runtime_contract,
-)
+from dreamscale.deploy_bases.preset import PresetSessionDeployment, preset_runtime_contract
 
 
 def _whole(value: Any, low: int, high: int) -> bool:
@@ -44,23 +40,8 @@ class FlexpiSessionDeployment(PresetSessionDeployment):
         0-1 grippers where declared, no command history, RTC off."""
         if not isinstance(data, dict) or data.get("preset") != C.CUSTOM:
             return super().from_json(data)
-        if data.get("base_model") != cls.units.name:
-            raise ValueError(f"the server returned no {cls.units.label} deployment contract")
-        try:
-            result = cls(
-                **{key: data[key] for key in (
-                    "id", "preset", "state_dim", "action_dim", "action_horizon",
-                    "executed_actions", "action_hz", "action_space", "rtc_method",
-                )},
-                cameras=tuple(PresetCamera.from_json(camera) for camera in data["cameras"]),
-                joint_unit=data.get("joint_unit"),
-                gripper_unit=data.get("gripper_unit"),
-                gripper_indices=tuple(data.get("gripper_indices") or ()),
-                rtc_max_delay=data.get("rtc_max_delay"),
-                action_history=data.get("action_history", 0),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError(f"incomplete {cls.units.label} deployment contract") from error
+        result = dataclasses.replace(cls.unchecked(data),
+                                     action_history=data.get("action_history", 0))
         views = [camera.feature for camera in result.cameras]
         hz = result.action_hz
         if (
@@ -77,8 +58,8 @@ class FlexpiSessionDeployment(PresetSessionDeployment):
             or (result.joint_unit is not None and result.joint_unit not in C.JOINT_UNITS)
             or result.gripper_unit not in (None, C.GRIPPER_UNIT)
             or (result.gripper_unit is None) != (not result.gripper_indices)
-            or len(set(result.gripper_indices)) != len(result.gripper_indices)
             or not all(_whole(i, 0, result.action_dim - 1) for i in result.gripper_indices)
+            or len(set(result.gripper_indices)) != len(result.gripper_indices)
             or result.action_history != 0
             or result.rtc_method != "off" or result.rtc_max_delay is not None
         ):

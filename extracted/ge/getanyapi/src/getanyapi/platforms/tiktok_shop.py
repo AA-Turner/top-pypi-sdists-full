@@ -816,7 +816,7 @@ class TiktokShopNamespace:
         Get TikTok Shop search autocomplete terms for a keyword: the long-tail
         queries shoppers actually type, for keyword and demand research.
 
-        Price: $0.00095 per request.
+        Price: $0.00094 per request.
 
         Example:
             res = client.tiktok_shop.search_suggestions(country="US", query="ashwagandha gummies")
@@ -1038,7 +1038,7 @@ class AsyncTiktokShopNamespace:
         Get TikTok Shop search autocomplete terms for a keyword: the long-tail
         queries shoppers actually type, for keyword and demand research.
 
-        Price: $0.00095 per request.
+        Price: $0.00094 per request.
 
         Example:
             res = client.tiktok_shop.search_suggestions(country="US", query="ashwagandha gummies")

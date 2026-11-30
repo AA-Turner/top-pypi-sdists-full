@@ -197,6 +197,7 @@ void TfLiteReader::LoadGraphs(const uint8_t *input, size_t size, const tflite::M
 
     auto tflite_subgraphs = model->subgraphs();
     assert(tflite_subgraphs);
+    int ext_subgraph_key = 0;
     for ( const auto &tflite_subgraph : *tflite_subgraphs )
     {
         std::vector<std::shared_ptr<Tensor>> tensors;
@@ -310,7 +311,7 @@ void TfLiteReader::LoadGraphs(const uint8_t *input, size_t size, const tflite::M
             {
                 // There's no IFMs -- Add a shapeless placeholder tensor because GraphIR requires IFM on all operations.
                 // Also add it to the list of placeholder tensors so we can avoid writing this tensors out later on.
-                auto tensor = std::make_shared<Tensor>(fmt::format("placeholder-for-{}-IFM", ext_key), DataType::None);
+                auto tensor = std::make_shared<Tensor>(fmt::format("placeholder-for-{}-IFM", ext_key), DataType::Int8);
                 operation->ConnectInput(TensorUsage::IFM, tensor);
                 placeholder.push_back(std::move(tensor));
             }
@@ -363,19 +364,43 @@ void TfLiteReader::LoadGraphs(const uint8_t *input, size_t size, const tflite::M
             {
                 // There's no OFM -- Add a shapeless placeholder tensor because GraphIR requires OFM on all operations.
                 // Also add it to the list of placeholder tensors so we can avoid writing this tensors out later on.
-                auto tensor = std::make_shared<Tensor>(fmt::format("placeholder-for-{}-OFM", ext_key), DataType::None);
+                auto tensor = std::make_shared<Tensor>(fmt::format("placeholder-for-{}-OFM", ext_key), DataType::Int8);
                 operation->ConnectOutput(TensorUsage::OFM, tensor);
                 placeholder.push_back(std::move(tensor));
             }
 
             if ( optDb )
             {
-                optDb->SourceOp(operation.get(), ext_key);
+                optDb->SourceOp(operation.get(), ext_key, ext_subgraph_key);
             }
 
             // Interpretation of operator options may depend on input/output tensor information,
             // so the operation must be connected to its tensors before parsing operator options.
-            if ( ignoreOps.count(builtin) != 0 )
+            std::vector<int> quantizationTensors;
+            for ( const auto &connections : {&operation->Inputs(), &operation->Outputs()} )
+            {
+                for ( const auto &connection : *connections )
+                {
+                    const auto original = static_cast<const tflite::Tensor *>(connection.tensor->Passthrough());
+                    const auto quant = original ? original->quantization() : nullptr;
+                    const auto blockwise = quant ? quant->details_as_BlockwiseQuantization() : nullptr;
+                    if ( !blockwise ) continue;
+                    for ( int index : {blockwise->scales(), blockwise->zero_points()} )
+                    {
+                        if ( index == -1 ) continue;
+                        if ( index < 0 || index >= int(tensors.size()) || index > GetUsageIndex(TensorUsage::IndexMask) )
+                            throw std::runtime_error("Invalid blockwise quantization tensor index");
+                        quantizationTensors.push_back(index);
+                    }
+                }
+            }
+            // Add metadata dependencies after inspecting connections, since ConnectInput may invalidate iterators.
+            for ( int index : quantizationTensors )
+            {
+                const auto usage = MakeTensorUsage(TensorUsage::Passthrough, index);
+                operation->ConnectInput(usage, tensors[index]).Set(tensorQuantization[tensors[index]->Uid()]);
+            }
+            if ( ignoreOps.count(builtin) != 0 || !quantizationTensors.empty() )
             {
                 operation->SetPassthrough(tflite_operator);
                 operation->SetPassthroughOp();
@@ -440,6 +465,7 @@ void TfLiteReader::LoadGraphs(const uint8_t *input, size_t size, const tflite::M
 
         // Give graph to caller
         graphs.push_back(std::move(graph));
+        ext_subgraph_key++;
 
         // Any operations which do not precede a graph output are destroyed here,
         // Most tensors which do not precede a graph output are also destroyed here.
@@ -468,10 +494,10 @@ std::shared_ptr<Tensor> TfLiteReader::ParseTensor(const tflite::Tensor *tflite_t
         const Buffer *constBuf = buffer.get();
         const uint8_t *data = constBuf->Data<uint8_t>();
         // Realign tensor if needed
-        if ( uintptr_t(data) % (DataTypeSizeBits(type) / 8) != 0 )
+        if ( uintptr_t(data) % (DataTypeStorageSizeBits(type) / 8) != 0 )
         {
             buffer = std::make_shared<Buffer>(buffer->Size(), data, false);
-            assert(uintptr_t(buffer->Data<uint8_t>()) % (DataTypeSizeBits(type) / 8) == 0);
+            assert(uintptr_t(buffer->Data<uint8_t>()) % (DataTypeStorageSizeBits(type) / 8) == 0);
         }
     }
     Shape shape;  // Defaults to shapeless
@@ -508,10 +534,17 @@ std::shared_ptr<Tensor> TfLiteReader::ParseTensor(const tflite::Tensor *tflite_t
     {
         if ( tflite_tensor->quantization()->details() )
         {
-            LOG_WARN(
-                "Tensor '{}' specifies custom quantization, which is not supported. "
-                "Attempting to proceed with standard quantization only.\n",
-                name);
+            if ( tflite_tensor->quantization()->details_as_BlockwiseQuantization() )
+            {
+                LOG_WARN("Tensor '{}' specifies blockwise quantization. Operations using it will be passed through to CPU.\n", name);
+            }
+            else
+            {
+                LOG_WARN(
+                    "Tensor '{}' specifies custom quantization, which is not supported. "
+                    "Attempting to proceed with standard quantization only.\n",
+                    name);
+            }
         }
         if ( tflite_tensor->quantization()->scale() && tflite_tensor->quantization()->zero_point() )
         {

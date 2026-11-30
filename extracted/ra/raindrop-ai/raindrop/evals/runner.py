@@ -8,6 +8,8 @@ from typing import Any
 from urllib.parse import quote, urlencode
 from uuid import uuid4
 
+from pydantic import TypeAdapter, ValidationError
+
 from .agents import AgentExecution, invoke, prepare_agent_input
 from .capture import capture_row, record_output, upload_capture
 from .client import EvalClient, replay_ingest_endpoint
@@ -18,6 +20,7 @@ from .datasets import (
     resolve_suite_evaluators,
 )
 from .models import (
+    MAX_REPETITIONS,
     Dataset,
     Destination,
     EvalProgram,
@@ -25,12 +28,16 @@ from .models import (
     LocalEvaluator,
     LocalEvaluatorContext,
     ReferenceOutput,
+    RepetitionSettings,
+    Repetitions,
     RowResult,
     Selection,
     SuiteResult,
     assess_verdict,
+    count_agent_errors,
     evaluator_name,
     parse_verdict,
+    summarize_repetitions,
 )
 from .trace_tools import without_case_context
 
@@ -45,6 +52,64 @@ def select_rows(
     if set(ids) - available:
         raise ValueError("Selection contains an unknown row")
     return [r.id for r in dataset.rows if r.id in ids]
+
+
+_REPETITIONS = TypeAdapter(Repetitions)
+
+
+def row_repetitions(
+    row_ids: list[str], repetitions: Repetitions | dict[str, Any] | None
+) -> dict[str, int]:
+    """Per-row counts for the selected rows that run more than once."""
+    if repetitions is None:
+        return {}
+    try:
+        settings = _REPETITIONS.validate_python(repetitions)
+    except ValidationError:
+        raise ValueError(
+            f"Repetitions must be an integer from 1 to {MAX_REPETITIONS}"
+        ) from None
+    if not isinstance(settings, RepetitionSettings):
+        settings = RepetitionSettings(default=settings)
+    unknown = next((row for row in settings.rows if row not in set(row_ids)), None)
+    if unknown is not None:
+        raise ValueError(f"Repetitions name a row that is not selected: {unknown}")
+    counts = {
+        row: settings.rows.get(row, settings.default or 1) for row in row_ids
+    }
+    return {row: count for row, count in counts.items() if count > 1}
+
+
+def selected_repetitions(
+    repetitions: Repetitions | dict[str, Any] | None, row_ids: list[str]
+) -> Repetitions | dict[str, Any] | None:
+    """A session covers part of a suite, so per-row counts for rows outside it do not apply."""
+    if isinstance(repetitions, RepetitionSettings):
+        repetitions = repetitions.model_dump(exclude_none=True)
+    if not isinstance(repetitions, dict) or not isinstance(repetitions.get("rows"), dict):
+        return repetitions
+    selected = set(row_ids)
+    return {
+        **repetitions,
+        "rows": {
+            row: count for row, count in repetitions["rows"].items() if row in selected
+        },
+    }
+
+
+def run_key(row_id: str, repetition: int) -> str:
+    """The key the server stores a run under: the row id, then `<row id>#<n>`."""
+    return row_id if repetition == 0 else f"{row_id}#{repetition}"
+
+
+def queued_plan(detail: dict[str, Any]) -> tuple[list[str], dict[str, int]]:
+    """The dataset rows of a queued run, in plan order, and how often each runs."""
+    runs: dict[str, set[str]] = {}
+    for row in detail["rows"]:
+        runs.setdefault(row.get("dataset_row_id") or row["row_id"], set()).add(
+            row["row_id"]
+        )
+    return list(runs), {row: len(keys) for row, keys in runs.items() if len(keys) > 1}
 
 
 async def read_details(
@@ -89,6 +154,8 @@ async def read_eval_run(
         "rows": [
             {
                 "rowId": r["row_id"],
+                "datasetRowId": r.get("dataset_row_id") or r["row_id"],
+                "repetition": r.get("repetition", 0),
                 "attempt": r["attempt"],
                 "status": r["status"],
                 "traceId": r["trace_id"],
@@ -268,6 +335,7 @@ class EvalSuiteRunSession:
         *,
         parameters: dict[str, Any] | None = None,
         run_id: str | None = None,
+        repetitions: dict[str, int] | None = None,
     ) -> None:
         self.client, self.suite, self.dataset, self.row_ids, self.destination = (
             client,
@@ -276,6 +344,15 @@ class EvalSuiteRunSession:
             row_ids,
             destination,
         )
+        self.repetitions = dict(repetitions or {})
+        # One key per planned run, grouped by dataset row. A row that runs once is keyed by its id.
+        self.run_keys = {
+            row: [run_key(row, n) for n in range(self.repetitions.get(row, 1))]
+            for row in row_ids
+        }
+        self.runs = {
+            key: (row, n) for row, keys in self.run_keys.items() for n, key in enumerate(keys)
+        }
         self.id = str(uuid4())
         self.queued_run_id = run_id
         self.execution: AgentExecution | None = (
@@ -345,15 +422,21 @@ class EvalSuiteRunSession:
                     "dataset_version_id": str(self.dataset.dataset.version_id),
                     "request_key": self.id,
                     "row_ids": self.row_ids,
+                    **({"repetitions": self.repetitions} if self.repetitions else {}),
                     **git_fields,
                 },
                 retries=2,
             )
             self.id = self.plan["replay"]["id"]
-        if (
-            self.plan["replay"]["id"] != self.id
-            or [r["row_id"] for r in self.plan["rows"]] != self.row_ids
-        ):
+        # Each dataset row is planned once, with its later runs listed under it.
+        planned = [
+            (run["row_id"], row["row_id"], run.get("repetition", 0))
+            for row in self.plan["rows"]
+            for run in [{**row, "repetition": 0}, *row.get("repetitions", [])]
+        ]
+        if self.plan["replay"]["id"] != self.id or planned != [
+            (key, *run) for key, run in self.runs.items()
+        ]:
             raise ValueError("Replay plan does not match selected rows")
         if not self.plan["ingest_url"]:
             raise ValueError("Run is already claimed")
@@ -429,22 +512,38 @@ class EvalSuiteRunSession:
         self.attempts.add(key)
         completion = asyncio.get_running_loop().create_future()
         self.active.add(completion)
-        try:
+
+        async def run_one(planned_run: str) -> RowResult:
             async with self.permits:
                 await self._ensure_ready()
-                result = await self._run_row(key[0], attempt)
+                result = await self._run_row(planned_run, attempt)
                 self.completed.append(result)
-                return self._result(
-                    "running",
-                    [result],
+                return result
+
+        try:
+            # Every planned repetition of the row runs, and all settle before a failure is
+            # reported, so `finish` never closes the replay under a run still in flight.
+            outcomes = await asyncio.gather(
+                *(run_one(planned_run) for planned_run in self.run_keys[key[0]]),
+                return_exceptions=True,
+            )
+            failure = next(
+                (item for item in outcomes if isinstance(item, BaseException)), None
+            )
+            if failure is not None:
+                raise failure
+            return self._result(
+                "running",
+                outcomes,
+                {
+                    "total": len(outcomes),
+                    "pending": 0,
+                    "done": sum(row.status == "done" for row in outcomes),
+                    "missing": sum(row.status == "missing" for row in outcomes),
+                },
+                list(
                     {
-                        "total": 1,
-                        "pending": 0,
-                        "done": int(result.status == "done"),
-                        "missing": int(result.status == "missing"),
-                    },
-                    [
-                        {
+                        verdict.evaluator: {
                             "evaluator": verdict.evaluator,
                             "runId": verdict.verdict.get("runId"),
                             "status": "completed",
@@ -452,9 +551,11 @@ class EvalSuiteRunSession:
                             "summary": None,
                             "error": None,
                         }
-                        for verdict in result.verdicts
-                    ],
-                )
+                        for row in outcomes
+                        for verdict in row.verdicts
+                    }.values()
+                ),
+            )
         finally:
             self.active.discard(completion)
             if not completion.done():
@@ -490,11 +591,24 @@ class EvalSuiteRunSession:
         return result
 
     async def _run_row(self, row_id: str, attempt: int) -> RowResult:
-        plan = next(row for row in self.plan["rows"] if row["row_id"] == row_id)
-        dataset_row = self.dataset_rows[row_id]
+        """Runs one planned run. `row_id` is the run's key; retries stay inside it."""
+        dataset_row_id, repetition = self.runs[row_id]
         columns = self.dataset.dataset.columns
-        row = replay_row(columns, dataset_row)
-        correlation = plan["correlation_id"]
+        # Built afresh for every run, so an agent that mutates its input cannot change
+        # what a later repetition or retry is given.
+        row = replay_row(columns, self.dataset_rows[dataset_row_id])
+        reported = {
+            **row.model_dump(),
+            "id": row_id,
+            "dataset_row_id": dataset_row_id,
+            "repetition": repetition,
+        }
+        correlation = next(
+            run["correlation_id"]
+            for planned in self.plan["rows"]
+            for run in [planned, *planned.get("repetitions", [])]
+            if run["row_id"] == row_id
+        )
         if attempt:
             receipt = await self._report(
                 {
@@ -556,7 +670,7 @@ class EvalSuiteRunSession:
                 }
             )
             return RowResult(
-                **row.model_dump(),
+                **reported,
                 attempt=attempt,
                 status="missing",
                 error=failure,
@@ -633,7 +747,7 @@ class EvalSuiteRunSession:
             }
             verdicts.append(assess_verdict(entry, wire, evaluator.output))
         return RowResult(
-            **row.model_dump(),
+            **reported,
             attempt=attempt,
             status="done",
             trace_id=evidence["traceId"],
@@ -688,6 +802,10 @@ class EvalSuiteRunSession:
         evaluators: list[dict[str, Any]],
         **kwargs: Any,
     ) -> SuiteResult:
+        # A retried run counts once, by its latest attempt, as it does for `passed`.
+        latest = list(
+            {row.id: row for row in sorted(rows, key=lambda row: row.attempt)}.values()
+        )
         return SuiteResult(
             run_id=self.id,
             name=self.suite.name,
@@ -697,6 +815,14 @@ class EvalSuiteRunSession:
             evaluators=evaluators,
             traces_expired=kwargs.get("traces_expired", False),
             traces_expire_at=kwargs.get("traces_expire_at"),
+            **(
+                {
+                    "repetitions": summarize_repetitions(latest),
+                    "agent_errors": count_agent_errors(latest),
+                }
+                if any(row.repetition for row in rows)
+                else {}
+            ),
         )
 
     async def finish(self) -> SuiteResult:
@@ -836,7 +962,7 @@ class EvalSuiteRunSession:
                 self.client, self.id, query_url=self.destination.query_url
             )
             replay = detail["replay"]
-            order = {row: i for i, row in enumerate(self.row_ids)}
+            order = {key: i for i, key in enumerate(self.runs)}
             result = self._result(
                 replay["status"],
                 sorted(self.completed, key=lambda r: (order[r.id], r.attempt)),
@@ -864,6 +990,7 @@ async def create_eval_suite_run(
     selection: Selection | dict[str, Any],
     destination: Destination | dict[str, Any] | None = None,
     parameters: dict[str, Any] | None = None,
+    repetitions: Repetitions | dict[str, Any] | None = None,
 ) -> EvalSuiteRunSession:
     selected = (
         selection
@@ -884,13 +1011,20 @@ async def create_eval_suite_run(
         raise ValueError("Selected dataset version does not match the suite")
     if not all(isinstance(e.evaluator, LocalEvaluator) for e in definition.evaluators):
         raise ValueError("Row-scoped sessions support local evaluators only")
+    rows = select_rows(selected.dataset, selected.row_ids)
     return EvalSuiteRunSession(
         client,
         definition,
         selected.dataset,
-        select_rows(selected.dataset, selected.row_ids),
+        rows,
         dest,
         parameters=parameters,
+        repetitions=row_repetitions(
+            rows,
+            selected_repetitions(
+                repetitions if repetitions is not None else definition.repetitions, rows
+            ),
+        ),
     )
 
 
@@ -903,7 +1037,12 @@ async def run_eval_suite(
     run_id: str | None = None,
     selection: Selection | dict[str, Any] | None = None,
     attempt: int = 0,
+    repetitions: Repetitions | dict[str, Any] | None = None,
 ) -> SuiteResult:
+    if run_id and repetitions is not None:
+        raise ValueError(
+            "Run is already planned: repetitions cannot be set together with run_id"
+        )
     dest = (
         destination
         if isinstance(destination, Destination)
@@ -933,6 +1072,7 @@ async def run_eval_suite(
             parameters
         )  # Validate before publication or claiming a run.
     row_ids = selected.row_ids if selected else None
+    counts: dict[str, int] | None = None
     if run_id:
         queued = await read_details(client, run_id, query_url=dest.query_url)
         replay = queued["replay"]
@@ -943,7 +1083,8 @@ async def run_eval_suite(
         ):
             raise ValueError("Queued run uses a different dataset version")
         definition = definition.model_copy(update={"dataset_version_id": replay["dataset_version_id"]})
-        planned = [row["row_id"] for row in queued["rows"]]
+        # A queued run already has its plan, repetitions included.
+        planned, counts = queued_plan(queued)
         if row_ids is not None and row_ids != planned:
             raise ValueError("Selected rows do not match the queued run")
         row_ids = planned
@@ -955,7 +1096,23 @@ async def run_eval_suite(
         query_url=dest.query_url,
     )
     rows = select_rows(dataset, row_ids)
+    if counts is None:
+        # A count the caller passed for a row outside the selection is a mistake; the
+        # suite's own counts cover the whole dataset, so they are narrowed to it.
+        counts = row_repetitions(
+            rows,
+            repetitions
+            if repetitions is not None
+            else selected_repetitions(suite.repetitions, rows),
+        )
     session = EvalSuiteRunSession(
-        client, suite, dataset, rows, dest, parameters=parameters, run_id=run_id
+        client,
+        suite,
+        dataset,
+        rows,
+        dest,
+        parameters=parameters,
+        run_id=run_id,
+        repetitions=counts,
     )
     return await session.run_selected(attempt=attempt)

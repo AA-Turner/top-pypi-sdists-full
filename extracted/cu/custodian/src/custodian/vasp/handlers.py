@@ -319,6 +319,8 @@ class VaspErrorHandler(ErrorHandler):
         "hnform": ["HNFORM: k-point generating"],
         "coef": ["while reading plane", "while reading WAVECAR"],
         "set_core_wf": ["internal error in SET_CORE_WF"],
+        # VASP 6 boxes this message and wraps it, so match only the part before the wrap
+        "kpoints_trans": ["internal error in GENERATE_KPOINTS_TRANS"],
         "read_error": ["Error reading item", "Error code was IERR= 5"],
         "auto_nbands": ["The number of bands has been changed"],
         "ibzkpt": ["not all point group operations"],
@@ -385,7 +387,10 @@ class VaspErrorHandler(ErrorHandler):
                         # Treat auto_nbands only as a warning, do not fail a job
                         if err == "auto_nbands":
                             if nbands := self._get_nbands_from_outcar(directory):
-                                outcar = load_outcar(os.path.join(directory, "OUTCAR"))
+                                try:
+                                    outcar = load_outcar(os.path.join(directory, "OUTCAR"))
+                                except Exception:  # Can't perform check if Outcar not valid (e.g. file being written)
+                                    continue
                                 if (nelect := outcar.nelect) and (nbands > 2 * nelect):
                                     warnings.warn(
                                         "NBANDS seems to be too high. The electronic structure may be inaccurate. "
@@ -710,6 +715,9 @@ class VaspErrorHandler(ErrorHandler):
 
         if "coef" in self.errors:
             actions.append({"file": "WAVECAR", "action": {"_file_delete": {"mode": "actual"}}})
+            chgcar = os.path.join(directory, "CHGCAR")
+            if vi["INCAR"].get("ICHARG", 0) in {0, 2} and os.path.isfile(chgcar) and os.path.getsize(chgcar) > 0:
+                actions.append({"dict": "INCAR", "action": {"_set": {"ICHARG": 1}}})
 
         if "brions" in self.errors:
             # Copy CONTCAR to POSCAR so we do not lose our progress.
@@ -884,6 +892,10 @@ class VaspErrorHandler(ErrorHandler):
                 self.error_count[key] += 1
 
         if "point_group" in self.errors and vi["INCAR"].get("ISYM", 2) > 0:
+            actions.append({"dict": "INCAR", "action": {"_set": {"ISYM": 0}}})
+
+        # Same correction as StdErrHandler: VASP may print this error to either stream.
+        if "kpoints_trans" in self.errors and vi["INCAR"].get("ISYM", 2) > 0:
             actions.append({"dict": "INCAR", "action": {"_set": {"ISYM": 0}}})
 
         if "symprec_noise" in self.errors and vi["INCAR"].get("ISYM", 2) > 0:
@@ -1092,7 +1104,7 @@ class StdErrHandler(ErrorHandler):
     is_monitor = True
 
     error_msgs: ClassVar = {
-        "kpoints_trans": ["internal error in GENERATE_KPOINTS_TRANS: number of G-vector changed in star"],
+        "kpoints_trans": VaspErrorHandler.error_msgs["kpoints_trans"],
         "out_of_memory": ["Allocation would exceed memory limit"],
         "grad_not_orth": VaspErrorHandler.error_msgs["grad_not_orth"],
     }

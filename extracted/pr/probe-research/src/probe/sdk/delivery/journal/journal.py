@@ -18,6 +18,34 @@ from ....foundation.compose.compose import fold_parts
 
 log = logging.getLogger(__name__)
 
+#: Whether this process warned that its outbox sits on a network filesystem (once per process).
+_has_warned_network_drive = False
+
+
+def warn_if_on_network_drive(directory: Path) -> None:
+    """Warn once per process when an outbox ``directory`` is on NFS, SMB, CephFS and the like: every
+    `log()` takes a file lock there, a network round trip that can wait on other machines
+    (PR #6098). The folder is kept. Never raises."""
+    global _has_warned_network_drive
+    if _has_warned_network_drive:
+        return
+    try:
+        from ....foundation.os_backend.filesystems import get_network_fstype
+        from ....foundation.safe_warn import safe_warn as _diagnostics
+
+        fstype = get_network_fstype(directory)
+        if fstype:
+            # Set only here: a first client on a local disk must not silence a later one on NFS.
+            _has_warned_network_drive = True
+            _diagnostics.warn(
+                f"probe: the outbox {directory} is on a network filesystem ({fstype}); every log() "
+                "takes a file lock there, which can wait on other machines. Set PROBE_OUTBOX_DIR to "
+                "a local disk (on Kubernetes a ReadWriteOnce block volume or pod-local /tmp, not "
+                "NFS/EFS/RWX)."
+            )
+    except Exception:  # noqa: BLE001 -- a hint, never a failure
+        pass
+
 
 if TYPE_CHECKING:
     from probe.sdk.delivery.journal.failures.pause import PauseMixin
@@ -111,6 +139,9 @@ class Journal(_JournalParts):
         #: before any refusal (a count read once refused every write: plan 0.1, DESIGN.md).
         self._pending_estimate: int | None = None
         self._recounted_at = float("-inf")
+        #: Until when (monotonic) a bounded wait for the append lock is short: the last one gave up
+        #: (`_lock_append_bounded`, PR #6098).
+        self._append_lock_busy_until = float("-inf")
         self._appends_since_statvfs = _STATVFS_EVERY
         self._last_free_ok = True
         self._headroom_warned = False

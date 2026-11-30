@@ -88,14 +88,14 @@ def sync_detailed(
     once the request's signature header is verified against that
     user's webhook secret — `X-Forgejo-Signature` on a webhook set up
     with the "Forgejo" type, `X-Gitea-Signature` on one set up with the
-    legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. Every
-    delivery means the same thing here — something changed, refresh —
-    so nothing about the payload itself is parsed.
+    legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. A
+    delivery refreshes the repository it names, except a release, which
+    no Forgejo row shows (see docs/webhooks.md).
 
     Args:
         webhook_token (str):
         body (ReceiveForgejoWebhookBody): Forgejo's own event payload — its shape isn't ours to
-            describe, and nothing here reads it.
+            describe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -131,14 +131,14 @@ def sync(
     once the request's signature header is verified against that
     user's webhook secret — `X-Forgejo-Signature` on a webhook set up
     with the "Forgejo" type, `X-Gitea-Signature` on one set up with the
-    legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. Every
-    delivery means the same thing here — something changed, refresh —
-    so nothing about the payload itself is parsed.
+    legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. A
+    delivery refreshes the repository it names, except a release, which
+    no Forgejo row shows (see docs/webhooks.md).
 
     Args:
         webhook_token (str):
         body (ReceiveForgejoWebhookBody): Forgejo's own event payload — its shape isn't ours to
-            describe, and nothing here reads it.
+            describe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -169,14 +169,14 @@ async def asyncio_detailed(
     once the request's signature header is verified against that
     user's webhook secret — `X-Forgejo-Signature` on a webhook set up
     with the "Forgejo" type, `X-Gitea-Signature` on one set up with the
-    legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. Every
-    delivery means the same thing here — something changed, refresh —
-    so nothing about the payload itself is parsed.
+    legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. A
+    delivery refreshes the repository it names, except a release, which
+    no Forgejo row shows (see docs/webhooks.md).
 
     Args:
         webhook_token (str):
         body (ReceiveForgejoWebhookBody): Forgejo's own event payload — its shape isn't ours to
-            describe, and nothing here reads it.
+            describe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -212,14 +212,14 @@ async def asyncio(
     once the request's signature header is verified against that
     user's webhook secret — `X-Forgejo-Signature` on a webhook set up
     with the "Forgejo" type, `X-Gitea-Signature` on one set up with the
-    legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. Every
-    delivery means the same thing here — something changed, refresh —
-    so nothing about the payload itself is parsed.
+    legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. A
+    delivery refreshes the repository it names, except a release, which
+    no Forgejo row shows (see docs/webhooks.md).
 
     Args:
         webhook_token (str):
         body (ReceiveForgejoWebhookBody): Forgejo's own event payload — its shape isn't ours to
-            describe, and nothing here reads it.
+            describe.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

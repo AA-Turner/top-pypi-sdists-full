@@ -66,12 +66,16 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """ Unlink the Forgejo account
 
-     Deletes the stored token pair. Forgejo has no token revocation
-    endpoint, so the grant stays at the instance until it is removed under
-    Settings, Applications, Authorized OAuth2 Applications. When a pasted
-    Forgejo token is saved, the instance URL and account name stay and the
-    dashboard goes back to that token; otherwise both are cleared. Passkey
-    sign-in is unaffected.
+     Removes everything saved for Forgejo: the token pair, the client ID, a
+    pasted token, the account name and the instance address. There is no
+    fallback, and it works with or without a sign-in. The dashboard stops
+    reading Forgejo at once, and a pending sign-in can no longer finish.
+    GitHub, the webhook token and secret, and the choices made per
+    repository stay. The Forgejo ones are deleted if a different instance is
+    saved later. Forgejo has no token revocation endpoint, so the grant
+    stays at the instance until it is removed under Settings, Applications,
+    Authorized OAuth2 Applications. Webhooks registered there stay too.
+    Passkey sign-in is unaffected.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -99,12 +103,16 @@ def sync(
 ) -> Any | Error | None:
     """ Unlink the Forgejo account
 
-     Deletes the stored token pair. Forgejo has no token revocation
-    endpoint, so the grant stays at the instance until it is removed under
-    Settings, Applications, Authorized OAuth2 Applications. When a pasted
-    Forgejo token is saved, the instance URL and account name stay and the
-    dashboard goes back to that token; otherwise both are cleared. Passkey
-    sign-in is unaffected.
+     Removes everything saved for Forgejo: the token pair, the client ID, a
+    pasted token, the account name and the instance address. There is no
+    fallback, and it works with or without a sign-in. The dashboard stops
+    reading Forgejo at once, and a pending sign-in can no longer finish.
+    GitHub, the webhook token and secret, and the choices made per
+    repository stay. The Forgejo ones are deleted if a different instance is
+    saved later. Forgejo has no token revocation endpoint, so the grant
+    stays at the instance until it is removed under Settings, Applications,
+    Authorized OAuth2 Applications. Webhooks registered there stay too.
+    Passkey sign-in is unaffected.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -127,12 +135,16 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """ Unlink the Forgejo account
 
-     Deletes the stored token pair. Forgejo has no token revocation
-    endpoint, so the grant stays at the instance until it is removed under
-    Settings, Applications, Authorized OAuth2 Applications. When a pasted
-    Forgejo token is saved, the instance URL and account name stay and the
-    dashboard goes back to that token; otherwise both are cleared. Passkey
-    sign-in is unaffected.
+     Removes everything saved for Forgejo: the token pair, the client ID, a
+    pasted token, the account name and the instance address. There is no
+    fallback, and it works with or without a sign-in. The dashboard stops
+    reading Forgejo at once, and a pending sign-in can no longer finish.
+    GitHub, the webhook token and secret, and the choices made per
+    repository stay. The Forgejo ones are deleted if a different instance is
+    saved later. Forgejo has no token revocation endpoint, so the grant
+    stays at the instance until it is removed under Settings, Applications,
+    Authorized OAuth2 Applications. Webhooks registered there stay too.
+    Passkey sign-in is unaffected.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -160,12 +172,16 @@ async def asyncio(
 ) -> Any | Error | None:
     """ Unlink the Forgejo account
 
-     Deletes the stored token pair. Forgejo has no token revocation
-    endpoint, so the grant stays at the instance until it is removed under
-    Settings, Applications, Authorized OAuth2 Applications. When a pasted
-    Forgejo token is saved, the instance URL and account name stay and the
-    dashboard goes back to that token; otherwise both are cleared. Passkey
-    sign-in is unaffected.
+     Removes everything saved for Forgejo: the token pair, the client ID, a
+    pasted token, the account name and the instance address. There is no
+    fallback, and it works with or without a sign-in. The dashboard stops
+    reading Forgejo at once, and a pending sign-in can no longer finish.
+    GitHub, the webhook token and secret, and the choices made per
+    repository stay. The Forgejo ones are deleted if a different instance is
+    saved later. Forgejo has no token revocation endpoint, so the grant
+    stays at the instance until it is removed under Settings, Applications,
+    Authorized OAuth2 Applications. Webhooks registered there stay too.
+    Passkey sign-in is unaffected.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -73,6 +73,9 @@ from bitfab.selective_replay import (
     wire_options,
 )
 from bitfab.serialize import deserialize_value
+from bitfab.service_hooks import (
+    install_for_sandboxes as install_service_hooks_for_sandboxes,
+)
 from bitfab.simulation_plan import plan_wait_slice
 from bitfab.span_meta import restore_inputs, restore_output
 from bitfab.warn_once import warn_once
@@ -3317,6 +3320,7 @@ async def _execute_item_async(
     if source_bitfab_trace_id is not None:
         replay_ctx["source_bitfab_trace_id"] = source_bitfab_trace_id
     sandboxes = _with_postgres_live_sandbox(sandboxes, db_branch_lease)
+    install_service_hooks_for_sandboxes(sandboxes)
     if sandboxes:
         replay_ctx[SANDBOX_SESSION_KEY] = _sandbox_session(
             sandboxes,

@@ -25,6 +25,7 @@ really need to return unused cached memory to the CUDA driver.
 from __future__ import annotations
 
 import gc
+import math
 import os
 import numpy as np
 from scipy.io import loadmat as scipy_loadmat
@@ -149,11 +150,40 @@ def clear_gpu_memory(xp=None, clear_fft_plans=False):
                 pass
     xp.get_default_memory_pool().free_all_blocks()
 
+def print_gpu_memory_state(xp, label="GPU"):
 
-def _clear_gpu_memory(xp):
-    """Backward-compatible alias for :func:`clear_gpu_memory`."""
-    clear_gpu_memory(xp=xp, clear_fft_plans=True)
+    xp.cuda.get_current_stream().synchronize()
 
+    free_bytes, total_bytes = xp.cuda.runtime.memGetInfo()
+    pool = xp.get_default_memory_pool()
+    cache = xp.fft.config.get_plan_cache()
+
+    gib = 1024**3
+
+    print(f"\n[{label}]")
+    print(f"  Driver free   : {free_bytes/gib:.2f} GiB")
+    print(f"  Pool used     : {pool.used_bytes()/gib:.2f} GiB")
+    print(f"  Pool cached   : {pool.free_bytes()/gib:.2f} GiB")
+    print(f"  FFT plan bytes: {cache.get_curr_memsize()/gib:.2f} GiB")
+    print(f"  FFT plan count: {cache.get_curr_size()}")
+
+def gpu_mem_checkpoint(label, xp=cp):
+
+    xp.cuda.get_current_stream().synchronize()
+
+    pool = xp.get_default_memory_pool()
+    free, total = xp.cuda.runtime.memGetInfo()
+
+    gib = 1024**3
+
+    print(
+        f"\n[{label}]\n"
+        f"  CUDA free : {free / gib:.2f} GiB\n"
+        f"  CUDA total: {total / gib:.2f} GiB\n"
+        f"  Pool used : {pool.used_bytes() / gib:.2f} GiB\n"
+        f"  Pool free : {pool.free_bytes() / gib:.2f} GiB\n"
+        f"  Pool total: {pool.total_bytes() / gib:.2f} GiB"
+    )
 
 def get_gpu_memory_info(xp=None):
     """Return physical and CuPy-pool memory information for the active device.
@@ -223,20 +253,29 @@ def get_available_host_memory_bytes():
     return None
 
 
-def get_transfer_chunk_frames(ring_frames, frame_bytes, host_staging_fraction=1.0 / 16.0):
+def get_transfer_chunk_frames(
+    ring_frames,
+    frame_bytes,
+    host_staging_fraction=1.0 / 16.0,
+    n_buffers=2,
+    target_segments=None,
+):
     """Choose a transfer chunk from ring capacity and available host RAM.
 
-    Two pinned staging buffers are used. Their combined target size is limited
-    to a fraction of currently available host RAM, not to a fixed byte count.
-    The chunk is also kept below half the GPU ring so computation and transfer
-    can overlap.
+    ``n_buffers`` pinned buffers share the host staging budget. When
+    ``target_segments`` is provided, the chunk is also limited to preserve
+    approximately that many independently reusable segments in the GPU ring.
     """
     ring_frames = int(ring_frames)
     frame_bytes = int(frame_bytes)
-    if ring_frames <= 0 or frame_bytes <= 0:
-        raise ValueError("ring_frames and frame_bytes must be positive.")
+    n_buffers = int(n_buffers)
+
+    if ring_frames <= 0 or frame_bytes <= 0 or n_buffers <= 0:
+        raise ValueError("ring_frames, frame_bytes and n_buffers must be positive.")
     if not (0.0 < float(host_staging_fraction) <= 1.0):
         raise ValueError("host_staging_fraction must be in (0, 1].")
+    if target_segments is not None and int(target_segments) <= 0:
+        raise ValueError("target_segments must be positive or None.")
 
     available_host = get_available_host_memory_bytes()
     if available_host is None:
@@ -244,10 +283,17 @@ def get_transfer_chunk_frames(ring_frames, frame_bytes, host_staging_fraction=1.
     else:
         host_budget = int(available_host * float(host_staging_fraction))
 
-    # Each of the two staging buffers has half of the aggregate pinned budget.
-    max_frames_per_stage = max(1, host_budget // (2 * frame_bytes))
-    overlap_limit = max(1, ring_frames // 2)
-    return max(1, min(overlap_limit, max_frames_per_stage))
+    max_frames_per_stage = max(
+        1,
+        host_budget // (n_buffers * frame_bytes),
+    )
+
+    if target_segments is None:
+        ring_limit = max(1, ring_frames // 2)
+    else:
+        ring_limit = max(1, ring_frames // int(target_segments))
+
+    return max(1, min(max_frames_per_stage, ring_limit))
 
 
 def allocate_pinned_staging_buffers(frame_shape, requested_frames, n_buffers=2, dtype=np.float32):
@@ -301,8 +347,8 @@ def get_iq_envelope_kernel():
     """Return the lazily compiled CUDA kernel for streaming I/Q demodulation.
 
     Each thread processes one spatial voxel. Filter states persist between
-    time steps, and the squared envelope is written directly into the caller's
-    output/ring buffer. No per-frame device-side output image is allocated.
+    time steps, and the envelope or squared envelope is written directly into
+    the caller's output/ring buffer.
     """
     global _IQ_ENVELOPE_KERNEL
     if not CUPY_AVAILABLE:
@@ -317,12 +363,9 @@ extern "C" __global__ void iq_envelope_step(
     double* __restrict__ i_state1, double* __restrict__ i_state2,
     double* __restrict__ q_state1, double* __restrict__ q_state2,
     float* __restrict__ output,
-    float* __restrict__ debug_pressure, float* __restrict__ debug_env2,
-    const int debug_index, const int time_index,
-    const long long output_slot, const int global_output_index,
+    const long long output_slot,
     const int K, const double c_phase, const double s_phase,
-    const double alpha, const int write_output,
-    const int debug_enabled, const int output_sqrt)
+    const double alpha, const int write_output, const int output_sqrt)
 {
     const int k = blockDim.x * blockIdx.x + threadIdx.x;
     if (k >= K) return;
@@ -335,10 +378,6 @@ extern "C" __global__ void iq_envelope_step(
         pv = ((const double*)p)[p_index];
     } else {
         pv = (double)((const float*)p)[p_index];
-    }
-
-    if (debug_enabled && k == debug_index) {
-        debug_pressure[time_index] = (float)pv;
     }
 
     const double beta = 1.0 - alpha;
@@ -361,9 +400,6 @@ extern "C" __global__ void iq_envelope_step(
         const unsigned long long offset =
             (unsigned long long)output_slot * (unsigned long long)K + (unsigned long long)k;
         output[offset] = value;
-        if (debug_enabled && k == debug_index) {
-            debug_env2[global_output_index] = e2;
-        }
     }
 }
 """,
@@ -464,8 +500,7 @@ def get_frequency(fileName, num_elements, dx):
     """Return the dominant spatial-frequency bin of an activation pattern.
 
     The helper accepts the filename conventions used throughout AOT-biomaps:
-    ``<hex>_<angle>``, ``field_<hex>_<angle>.hdr``, ``<hex>`` and paths to
-    any of those forms. The angle and file extension do not affect the result.
+    ``<hex>_<angle>``, ``field_<hex>_<angle>.hdr``, ``<hex>`` and paths to any of those forms. The angle and file extension do not affect the result.
 
     Parameters
     ----------
@@ -474,9 +509,7 @@ def get_frequency(fileName, num_elements, dx):
     num_elements : int
         Number of transducer elements represented by the pattern.
     dx : float
-        Element pitch in metres. It is validated for API compatibility; the
-        returned integer is a normalized FFT-bin index, so ``dx`` cancels
-        from the normalization.
+        Element pitch in metres. It is validated for API compatibility; the returned integer is a normalized FFT-bin index, so ``dx`` cancels from the normalization.
 
     Returns
     -------
@@ -503,24 +536,20 @@ def get_frequency(fileName, num_elements, dx):
     if stem.startswith("field_"):
         stem = stem[len("field_"):]
 
-    # Pattern IDs are stored as '<hex>_<encoded angle>'; a bare hex string is
-    # also accepted by experimental-import and pattern-generation routines.
+    # Pattern IDs are stored as '<hex>_<encoded angle>'; a bare hex string is also accepted by experimental-import and pattern-generation routines.
     pattern_hex = stem.split("_")[0].strip().replace(" ", "")
     if not pattern_hex:
         raise ValueError(f"Cannot extract a hexadecimal pattern from {fileName!r}.")
     try:
         int(pattern_hex, 16)
     except ValueError as exc:
-        raise ValueError(
-            f"Invalid hexadecimal activation pattern {pattern_hex!r} in {fileName!r}."
-        ) from exc
+        raise ValueError(f"Invalid hexadecimal activation pattern {pattern_hex!r} in {fileName!r}.") from exc
 
     profile = hex_to_binary_profile(pattern_hex, n_elements)
     if pattern_hex and all(character.lower() == "f" for character in pattern_hex):
         return 0
 
-    # rFFT includes the Nyquist bin for even-length patterns. That bin is a
-    # valid alternating-element activation (period of two elements).
+    # rFFT includes the Nyquist bin for even-length patterns. That bin is a valid alternating-element activation (period of two elements).
     spectrum = np.fft.rfft(profile)
     positive_spectrum = np.abs(spectrum[1:])
     if positive_spectrum.size == 0 or not np.any(positive_spectrum):
@@ -738,6 +767,133 @@ def to_pipeline_layout(field, time_axis=-1, xp=None):
         return xp.ascontiguousarray(field.transpose(0, 2, 1))
     raise ValueError("time_axis must be 0 or 2.")
 
+def resample_host_history_gpu(source, sizes, GPUdevice, work_directory, show_log=True):
+    """Apply time, z and x band-limited resampling to a host history.
+
+    Intermediate results are memmaps. The final result is returned as a
+    NumPy ndarray to preserve the existing batch API.
+    """
+    current = source
+    sizes = tuple(int(v) for v in sizes)
+
+    for axis, target_length in enumerate(sizes):
+        if int(current.shape[axis]) == target_length:
+            continue
+
+        new_shape = list(current.shape)
+        new_shape[axis] = target_length
+        new_shape = tuple(new_shape)
+
+        # Keep intermediate arrays on disk. The final axis operation writes directly to the returned host ndarray.
+        if axis == 2:
+            destination = np.empty(new_shape, dtype=np.float32)
+        else:
+            intermediate_path = os.path.join(work_directory, f"aot_resampled_axis_{axis}.npy")
+            destination = np.lib.format.open_memmap(intermediate_path, mode="w+", dtype=np.float32, shape=new_shape)
+
+        resample_bandlimited(current, axis=axis, M=target_length, xp=cp, out=destination) # Use the existing resampler. With xp=cp and a NumPy  memmap destination, it transfers only one orthogonal tile at a time.
+
+        current = destination
+
+    # If no axis needed resampling, or the last changed axis was 0/1, copy out of a temporary memmap before its temporary directory is removed.
+    if isinstance(current, np.memmap):
+        return np.array(current, dtype=np.float32, copy=True)
+    return current
+
+def calculate_hilbert_memmap_gpu(
+    pressure,
+    GPUdevice,
+    generation_type="envelope_squared",
+    workspace_fraction=0.45,
+    workspace_multiplier=12.0,
+    show_log=True,
+):
+    """
+    Calculate the analytic envelope of a host-resident pressure history.
+
+    The history is stored as (Nt, Nz, Nx). Spatial tiles are transferred
+    to the GPU using the layout (Nz_tile, Nx_tile, Nt), ensuring that
+    the temporal FFT axis is contiguous.
+
+    GPU memory budgeting includes both free driver memory and reusable
+    CuPy memory-pool blocks.
+    """
+
+    if generation_type not in ("envelope", "envelope_squared"):
+        raise ValueError("Invalid generation_type.")
+
+    if not CUPY_AVAILABLE:
+        raise RuntimeError("CuPy is required.")
+
+    if not (0.0 < workspace_fraction <= 1.0):
+        raise ValueError("workspace_fraction must be in (0, 1].")
+
+    Nt, Nz, Nx = map(int, pressure.shape)
+
+    if Nt < 2:
+        raise ValueError("At least two temporal samples are required.")
+
+    if show_log:
+        print("[AOT-biomaps] Preparing GPU Hilbert processing.")
+
+    with cp.cuda.Device(int(GPUdevice)):
+        cp.cuda.get_current_stream().synchronize()
+        gc.collect()
+
+        # ---------------------------------------------------------
+        # 1. Actual GPU memory budget
+        # ---------------------------------------------------------
+        free_bytes, total_bytes = cp.cuda.runtime.memGetInfo()
+        pool = cp.get_default_memory_pool()
+        pool_free = int(pool.free_bytes())
+        pool_used = int(pool.used_bytes())
+        allocatable_bytes = int(free_bytes) + pool_free
+        usable_bytes = int(allocatable_bytes * workspace_fraction) 
+        bytes_per_spatial_voxel = max(1, int(Nt * np.dtype(np.float32).itemsize * workspace_multiplier)) # Input + complex spectrum + inverse transform and additional FFT workspace.
+        spatial_voxel_budget = max(1, usable_bytes // bytes_per_spatial_voxel)
+
+        # ---------------------------------------------------------
+        # 2. Select spatial tile dimensions
+        # ---------------------------------------------------------
+        aspect_ratio = Nx / Nz # Preserve approximately the aspect ratio of the full grid.
+        x_chunk = min(Nx, max(1, int(math.sqrt(spatial_voxel_budget * aspect_ratio))))
+        z_chunk = min(Nz, max(1, spatial_voxel_budget // x_chunk))
+        estimated_voxels = x_chunk * z_chunk
+        n_tiles = (math.ceil(Nz / z_chunk) * math.ceil(Nx / x_chunk))
+
+        if show_log:
+            gib = 1024**3
+            print(f"[AOT-biomaps] GPU memory:\n  Driver free : {free_bytes / gib:.2f} GiB\n  Pool used   : {pool_used / gib:.2f} GiB\n  Pool cached : {pool_free / gib:.2f} GiB\n  Allocatable : {allocatable_bytes / gib:.2f} GiB\n  Workspace   : {usable_bytes / gib:.2f} GiB")
+            print(f"[AOT-biomaps] Hilbert tile: {z_chunk} x {x_chunk} spatial voxels, Nt={Nt}, {n_tiles} tiles.")
+
+        # ---------------------------------------------------------
+        # 3. Process spatial tiles
+        # ---------------------------------------------------------
+        for z0 in range(0, Nz, z_chunk):
+            z1 = min(z0 + z_chunk, Nz)
+            current_z = z1 - z0
+            for x0 in range(0, Nx, x_chunk):
+                x1 = min(x0 + x_chunk, Nx)
+                current_x = x1 - x0
+                # Host layout: (Nt, Nz_tile, Nx_tile)
+                # GPU layout:  (Nz_tile, Nx_tile, Nt)
+                host_tile = np.ascontiguousarray(pressure[:, z0:z1, x0:x1].transpose(1, 2, 0), dtype=np.float32)
+                block = cp.asarray(host_tile)
+                del host_tile
+                calculate_envelope_squared(block, xp=cp, chunk_size=current_z, in_place=True, time_axis=-1, show_log=False) # The complete temporal signal is contiguous.
+                if generation_type == "envelope":
+                    cp.sqrt(block, out=block)
+                host_result = cp.asnumpy(block) # Return the processed tile to host layout.
+                pressure[:, z0:z1, x0:x1] = (host_result.transpose(2, 0, 1))
+                del host_result
+                del block
+            if show_log:
+                print(f"[AOT-biomaps] GPU Hilbert: z={z1}/{Nz}")
+
+        if hasattr(pressure, "flush"):
+            pressure.flush()
+    return pressure
+
 def hilbert_transform(field, xp=None, axis=-1, show_log=False):
     """Compute the real Hilbert quadrature using one-sided FFTs.
 
@@ -799,7 +955,6 @@ def hilbert_transform(field, xp=None, axis=-1, show_log=False):
     trim[axis] = slice(0, n_time)
     return quadrature[tuple(trim)]
 
-
 def hilbert_analytic(field, xp=None, show_log=False):
     """Return the analytic signal ``field + 1j * hilbert_transform(field)``.
 
@@ -815,15 +970,10 @@ def hilbert_analytic(field, xp=None, show_log=False):
     del quadrature
     return analytic
 
-
 def calculate_envelope_squared(field, xp=None, chunk_size=None, in_place=True, time_axis=-1, show_log=False):
     """Compute the squared analytic envelope in spatial chunks.
-
-    The time axis must be last. When ``in_place`` is true and the input is
-    float32, the output overwrites the input. Chunk size is estimated from the
-    currently available VRAM after the output storage has been selected.
-    CuPy's memory pool and FFT plan cache are retained between chunks so that
-    temporary allocations can be reused rather than repeatedly reallocated.
+    The time axis must be last. When ``in_place`` is true and the input is float32, the output overwrites the input. Chunk size is estimated from the currently available VRAM after the output storage has been selected.
+    CuPy's memory pool and FFT plan cache are retained between chunks so that temporary allocations can be reused rather than repeatedly reallocated.
 
     Parameters
     ----------
@@ -881,119 +1031,224 @@ def calculate_envelope_squared(field, xp=None, chunk_size=None, in_place=True, t
         del quadrature
     return output
 
+def calculate_envelope(field, xp=None, chunk_size=None, in_place=True,
+                        show_log=False, time_axis=-1):
+    """Compute the analytic-signal envelope in place when possible.
 
-def calculate_envelope(field, xp=None, chunk_size=None, in_place=True, show_log=False):
-    """Compute the analytic-signal envelope in place when possible."""
+    ``time_axis`` is forwarded to :func:`calculate_envelope_squared`.
+    It is appended to the signature to preserve existing positional calls.
+    """
     xp = _get_xp(xp)
-    envelope_squared = calculate_envelope_squared(
-        field,
-        xp=xp,
-        chunk_size=chunk_size,
-        in_place=in_place,
-        show_log=show_log,
-    )
+    envelope_squared = calculate_envelope_squared(field, xp=xp, chunk_size=chunk_size, in_place=in_place, time_axis=time_axis, show_log=show_log)
     xp.sqrt(envelope_squared, out=envelope_squared)
     return envelope_squared
 
+def resample_bandlimited(field, axis, M, xp=None, chunk_size=None, out=None):
+    """Anti-aliased spectral resampling along one axis using rFFT.
 
-def resample_bandlimited(field, axis, M, xp=None, chunk_size=None):
-    """
-    Perform anti-aliased spectral resampling along one axis using rFFT.
-    The one-sided spectrum is truncated or zero-padded to the target size and
-    tapered near the cutoff to suppress Gibbs ringing. Processing is chunked
-    along an orthogonal axis when required by available GPU memory.
+    The spectral truncation, raised-cosine taper and ``M/N`` scaling are the same as in the original implementation. ``out`` is an optional destination array. In particular, with ``xp=cp`` a NumPy array or memmap can be used as
+    both the source and destination: each orthogonal tile is transferred to the GPU, transformed there, and copied back without allocating the complete output in VRAM.
 
-    Args:
-        field (ndarray): Real-valued array to resample (typically float32).
-        axis (int): Axis along which to resample.
-        M (int): Target length along axis. If M == field.shape[axis], field is returned unchanged.
-        xp (module, optional): Array namespace (cupy or numpy). Defaults to CuPy if available, else NumPy.
-        chunk_size (int, optional): Number of slices along the orthogonal chunking axis per iteration. If None, determined dynamically from available VRAM.
+    Parameters
+    ----------
+    field : ndarray
+        Real-valued input array.
+    axis : int
+        Axis along which to resample.
+    M : int
+        Target length along ``axis``.
+    xp : module, optional
+        NumPy or CuPy namespace. With CuPy, ``field`` and/or ``out`` may be host-resident NumPy arrays or memmaps; processing is still performed on the GPU tile by tile.
+    chunk_size : int, optional
+        Number of slices along the orthogonal chunking axis per iteration.
+    out : ndarray, optional
+        Preallocated destination with the target shape and float32 dtype. It may be a NumPy memmap when ``xp=cp``.
 
-    Returns:
-        ndarray: Resampled float32 array with shape[axis] == M.
+    Returns
+    -------
+    ndarray
+        Resampled array, either allocated in ``xp`` or written to ``out``.
     """
     xp = _get_xp(xp)
-    N = field.shape[axis]
-    if M == N:
-        return field
+    if getattr(xp, "__name__", "numpy") not in ("numpy", "cupy"):
+        raise TypeError("xp must be numpy or cupy.")
+    if field.ndim < 1:
+        raise ValueError("field must have at least one dimension.")
 
-    # Allocate output before estimating the temporary FFT chunk size.
+    axis = int(axis) % field.ndim
+    N = int(field.shape[axis])
+    M = int(M)
+    if M <= 0:
+        raise ValueError("M must be positive.")
+
     shape_out = list(field.shape)
     shape_out[axis] = M
-    out = xp.empty(tuple(shape_out), dtype=xp.float32)
+    shape_out = tuple(shape_out)
 
-    ortho_axis = 1 if axis == 0 else 0
-    N_ortho = field.shape[ortho_axis]
+    use_cupy = getattr(xp, "__name__", "numpy") == "cupy"
+    field_is_cupy = bool(CUPY_AVAILABLE and isinstance(field, cp.ndarray))
 
-    # Both the input and output FFT plans may be active during resampling.
+    if not use_cupy and field_is_cupy:
+        raise TypeError("A CuPy input requires xp=cp.")
+
+    if out is None:
+        if M == N:
+            return field
+        out = xp.empty(shape_out, dtype=xp.float32)
+        out_is_cupy = use_cupy
+    else:
+        if tuple(out.shape) != shape_out:
+            raise ValueError(f"out has shape {out.shape}; expected {shape_out}.")
+        if np.dtype(out.dtype) != np.dtype(np.float32):
+            raise TypeError("out must have dtype float32.")
+        out_is_cupy = bool(CUPY_AVAILABLE and isinstance(out, cp.ndarray))
+        if out_is_cupy and not use_cupy:
+            raise TypeError("A CuPy output requires xp=cp.")
+
+    if field.ndim == 1:
+        ortho_axis = None # Select an orthogonal axis so each FFT sees its complete transform line.
+        n_ortho = 1
+    else:
+        ortho_axis = 1 if axis == 0 else 0
+        n_ortho = int(field.shape[ortho_axis])
+
     if chunk_size is None:
-        chunk_size = _get_dynamic_chunk_size(field.shape, ortho_axis, xp=xp, multiplier=16.0)
-    chunk_size = max(1, min(chunk_size, N_ortho))
+        if use_cupy:
+            if ortho_axis is None:
+                chunk_size = 1
+            else:
+                chunk_size = _get_dynamic_chunk_size(field.shape, ortho_axis, xp=xp, multiplier=16.0)
+        else:
+            chunk_size = n_ortho
+            if ortho_axis is not None and isinstance(field, np.ndarray):
+                bytes_per_slice = max(1, int(field.nbytes) // n_ortho)
+                chunk_size = min(chunk_size, max(1, int(4 * 2**30 // bytes_per_slice)))
+    chunk_size = max(1, min(int(chunk_size), n_ortho))
 
-    # Build anti-aliasing raised-cosine taper along the frequency axis
     Mk = M // 2 + 1
     cut = min(N // 2 + 1, Mk)
     kc = min(N, M) / 2.0
 
-    kb = xp.arange(cut, dtype=xp.float32)
-    w = xp.where(kb <= 0.70 * kc, 1.0, xp.where(kb <= kc, 0.5 * (1.0 + xp.cos(xp.pi * (kb - 0.70 * kc) / (0.30 * kc))), 0.0))
-    w = w.reshape([cut if ax == axis else 1 for ax in range(field.ndim)])
-    del kb
-
+    fft_module = scipy_fft if not use_cupy else xp.fft
+    kb = xp.arange(cut, dtype=xp.float32) # The window is small (one value per retained frequency) and reused for every tile.
+    window_1d = xp.ones((cut,), dtype=xp.float32) if kc <= 0 else xp.where(kb <= 0.70 * kc, 1.0, xp.where(kb <= kc, 0.5 * (1.0 + xp.cos( xp.pi * (kb - 0.70 * kc) / (0.30 * kc))), 0.0)).astype(xp.float32, copy=False)
+    window_shape = [1] * field.ndim
+    window_shape[axis] = cut
+    window = window_1d.reshape(window_shape)
     scale = xp.float32(M / N)
 
-    fft_module = scipy_fft if getattr(xp, "__name__", "numpy") == "numpy" else xp.fft
+    def write_identity_copy():
+        """Copy source to a supplied destination without a full-size temporary."""
+        if ortho_axis is None:
+            slices = (slice(None),)
+            if use_cupy:
+                source_block = field if field_is_cupy else cp.asarray(field)
+                if out_is_cupy:
+                    cp.copyto(out, source_block)
+                else:
+                    np.copyto(out, cp.asnumpy(source_block))
+            else:
+                np.copyto(out, field)
+            return
 
-    for i in range(0, N_ortho, chunk_size):
-        end = min(i + chunk_size, N_ortho)
+        for start in range(0, n_ortho, chunk_size):
+            stop = min(start + chunk_size, n_ortho)
+            slices = [slice(None)] * field.ndim
+            slices[ortho_axis] = slice(start, stop)
+            slices = tuple(slices)
+            source_block = field[slices]
+            if use_cupy:
+                if not field_is_cupy:
+                    source_block = cp.asarray(np.ascontiguousarray(source_block, dtype=np.float32))
+                if out_is_cupy:
+                    out[slices] = source_block
+                else:
+                    out[slices] = cp.asnumpy(source_block)
+            else:
+                out[slices] = source_block
 
-        sl_in = [slice(None)] * field.ndim
-        sl_in[ortho_axis] = slice(i, end)
+    if M == N:
+        write_identity_copy()
+        if hasattr(out, "flush"):
+            out.flush()
+        return out
 
-        E_chunk = fft_module.rfft(field[tuple(sl_in)], axis=axis)
+    for start in range(0, n_ortho, chunk_size):
+        stop = min(start + chunk_size, n_ortho)
 
-        E2_shape = list(E_chunk.shape)
-        E2_shape[axis] = Mk
-        E2_chunk = xp.zeros(tuple(E2_shape), dtype=E_chunk.dtype)
+        if ortho_axis is None:
+            slices = (slice(None),)
+        else:
+            slices_list = [slice(None)] * field.ndim
+            slices_list[ortho_axis] = slice(start, stop)
+            slices = tuple(slices_list)
+        source_block = field[slices]
+        if use_cupy:
+            if not field_is_cupy:
+                source_block = cp.asarray(np.ascontiguousarray(source_block, dtype=np.float32))
+        else:
+            source_block = np.asarray(source_block)
 
-        sl_cut = [slice(None)] * E_chunk.ndim
-        sl_cut[axis] = slice(0, cut)
-        E2_chunk[tuple(sl_cut)] = E_chunk[tuple(sl_cut)] * w
-        del E_chunk
+        spectrum = fft_module.rfft(source_block, axis=axis)
 
-        out_chunk = fft_module.irfft(E2_chunk, n=M, axis=axis)
-        del E2_chunk
+        padded_shape = list(spectrum.shape)
+        padded_shape[axis] = Mk
+        padded_spectrum = xp.zeros(tuple(padded_shape), dtype=spectrum.dtype)
 
-        out_chunk *= scale
-        out[tuple(sl_in)] = out_chunk
-        del out_chunk
+        cut_slice = [slice(None)] * spectrum.ndim
+        cut_slice[axis] = slice(0, cut)
+        cut_slice = tuple(cut_slice)
+        padded_spectrum[cut_slice] = spectrum[cut_slice] * window
+        del spectrum
+        result_block = fft_module.irfft(padded_spectrum, n=M, axis=axis)
+        del padded_spectrum
 
-    del w
+        result_block *= scale
+
+        if out_is_cupy:
+            out[slices] = result_block
+        elif use_cupy:
+            out[slices] = cp.asnumpy(result_block)
+        else:
+            out[slices] = result_block
+
+        del result_block
+
+    del window, window_1d
+    if hasattr(out, "flush"):
+        out.flush()
     return out
 
-def resample_field(field, target_sizes, xp=None):
-    """Resample an ``(Nx, Nz, Nt)`` field to target ``(Nt, Nz, Nx)`` sizes.
+def resample_field(field, target_sizes, xp=None, time_axis=-1):
+    """Resample a 3-D field to target sizes while preserving its axis layout.
 
-    The field is resampled in time, z, then x. The input grid layout remains
-    ``(Nx, Nz, Nt)`` until :func:`to_pipeline_layout` is called.
+    ``target_sizes`` is expressed in pipeline order ``(Nt, Nz, Nx)``.
+    For a native ``(Nx, Nz, Nt)`` input (``time_axis=-1``), the output is
+    converted to pipeline layout ``(Nt, Nz, Nx)``. For ``(Nt, Nx, Nz)`` input
+    (``time_axis=0``), the output keeps that input ordering after resampling.
     """
     xp = _get_xp(xp)
+    if field.ndim != 3:
+        raise ValueError("field must be a 3-D array.")
     if len(target_sizes) != 3:
         raise ValueError("target_sizes must be (Nt_target, Nz_target, Nx_target).")
+
     nt_target, nz_target, nx_target = (int(v) for v in target_sizes)
     time_axis = int(time_axis) % field.ndim
-    if time_axis == field.ndim - 1:      # (Nx, Nz, Nt)
-        field = resample_bandlimited(field, 2, nt_target, xp)
-        field = resample_bandlimited(field, 1, nz_target, xp)
-        field = resample_bandlimited(field, 0, nx_target, xp)
-    elif time_axis == 0:                 # (Nt, Nx, Nz)
-        field = resample_bandlimited(field, 0, nt_target, xp)
-        field = resample_bandlimited(field, 1, nx_target, xp)
-        field = resample_bandlimited(field, 2, nz_target, xp)
-    else:
-        raise ValueError("time_axis must be 0 or the last axis.")
-    return field
+
+    if time_axis == field.ndim - 1:  # (Nx, Nz, Nt) -> (Nt, Nz, Nx)
+        field = resample_bandlimited(field, 2, nt_target, xp=xp)
+        field = resample_bandlimited(field, 1, nz_target, xp=xp)
+        field = resample_bandlimited(field, 0, nx_target, xp=xp)
+        return to_pipeline_layout(field, time_axis=2, xp=xp)
+
+    if time_axis == 0:  # (Nt, Nx, Nz), retain (Nt, Nx, Nz) ordering
+        field = resample_bandlimited(field, 0, nt_target, xp=xp)
+        field = resample_bandlimited(field, 1, nx_target, xp=xp)
+        field = resample_bandlimited(field, 2, nz_target, xp=xp)
+        return field
+
+    raise ValueError("time_axis must be 0 or the last axis.")
 
 def compute_target_sizes(Nx, Nz, Nt, dx, dz, dt, target_dt, target_dx, target_dz):
     """Compute output dimensions and their effective sample spacings.
@@ -1013,7 +1268,6 @@ def compute_target_sizes(Nx, Nz, Nt, dx, dz, dt, target_dt, target_dx, target_dz
     dz_effective = (Nz * dz) / nz_target
     dx_effective = (Nx * dx) / nx_target
     return (nt_target, nz_target, nx_target), (dt_effective, dz_effective, dx_effective)
-
 
 def tukey_window(N, alpha=0.5):
     """

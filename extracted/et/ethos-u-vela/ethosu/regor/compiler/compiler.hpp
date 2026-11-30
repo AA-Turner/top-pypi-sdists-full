@@ -171,8 +171,7 @@ private:
 
     std::vector<std::unique_ptr<Graph>>
     CompileGraphs(IncrementalLinearAllocator &readOnlyAllocator, std::vector<TensorAddressMap> &tensorAddressMaps);
-    std::unique_ptr<CompiledGraph> CompileGraph(
-        Graph *graph, std::unordered_map<std::string, Graph *> &graphs, IncrementalLinearAllocator &readOnlyAllocator);
+    std::unique_ptr<CompiledGraph> CompileGraph(Graph *graph, IncrementalLinearAllocator &readOnlyAllocator);
     std::vector<std::unique_ptr<Graph>> LinkGraphs(std::unique_ptr<CompiledGraph> &&result, std::vector<TensorAddressMap> &tensorAddressMaps);
 
     Compiler &operator=(const Compiler &) = delete;

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: nooa
-Version: 0.0.12
+Version: 0.0.13
 Summary: Code-generating agent orchestration system with event sourcing and serialized execution
 Project-URL: Homepage, https://github.com/NVIDIA-NeMo/labs-OO-Agents
 Project-URL: Repository, https://github.com/NVIDIA-NeMo/labs-OO-Agents
@@ -20,10 +20,10 @@ Requires-Python: <3.14,>=3.12
 Requires-Dist: anyio>=4.15.1
 Requires-Dist: filelock>=3.29.4; sys_platform == 'win32'
 Requires-Dist: httpx>=0.27.0
-Requires-Dist: litellm!=1.106.0,!=1.106.0.dev2,!=1.106.0.dev3,!=1.106.0rc1,!=1.106.0rc2,!=1.106.0rc3,!=1.106.0rc4,!=1.106.1,!=1.106.2,!=1.106.3,!=1.106.4,!=1.106.5,!=1.106.6,!=1.106.7,!=1.107.0.dev1,!=1.107.0.dev2,!=1.107.0.dev3,!=1.107.0rc1,!=1.107.0rc2,!=1.107.0rc3,!=1.108.0,!=1.108.0rc1,!=1.108.1,>=1.97.0
+Requires-Dist: litellm!=1.101.0,!=1.101.0rc2,!=1.101.1,!=1.101.2,!=1.102.0,!=1.102.0rc2,!=1.102.1,!=1.103.0,!=1.103.0rc1,!=1.104.0rc1,!=1.106.0,!=1.106.0.dev2,!=1.106.0.dev3,!=1.106.0rc1,!=1.106.0rc2,!=1.106.0rc3,!=1.106.0rc4,!=1.106.1,!=1.106.2,!=1.106.3,!=1.106.4,!=1.106.5,!=1.106.6,!=1.106.7,!=1.107.0.dev1,!=1.107.0.dev2,!=1.107.0.dev3,!=1.107.0rc1,!=1.107.0rc2,!=1.107.0rc3,!=1.108.0,!=1.108.0rc1,!=1.108.1,>=1.100.4
 Requires-Dist: msgpack>=1.2.1
 Requires-Dist: openinference-instrumentation-litellm>=0.1.30
-Requires-Dist: pydantic>=2.14
+Requires-Dist: pydantic>=2.14.2
 Requires-Dist: urllib3>=2.8.0
 Provides-Extra: acp
 Requires-Dist: nooa-acp; extra == 'acp'
@@ -32,6 +32,8 @@ Requires-Dist: arc-agi>=0.9.8; extra == 'arc'
 Requires-Dist: arcengine>=0.9.3; extra == 'arc'
 Requires-Dist: pillow>=10.0; extra == 'arc'
 Requires-Dist: rich>=13.0; extra == 'arc'
+Provides-Extra: atom
+Requires-Dist: nooa-atom; extra == 'atom'
 Provides-Extra: bench
 Requires-Dist: nooa-bench; extra == 'bench'
 Provides-Extra: cli
@@ -163,7 +165,7 @@ uv add "nooa[cli,memory]"       # several at once
 | Package | Extra | What it adds |
 |---|---|---|
 | `nooa-cli` | `nooa[cli]` | the `nooa` command, trace-viewer command, eval runner |
-| `nooa-acp` | `nooa[acp]` | coding agent for Agent Client Protocol hosts such as Zed — [setup](packages/nooa-acp/README.md) |
+| `nooa-acp` | `nooa[acp]` | **deprecated, replaced by nooa-atom (last release)**: coding agent for Agent Client Protocol hosts such as Zed — [setup](https://github.com/NVIDIA-NeMo/labs-OO-Agents/blob/main/packages/nooa-acp/README.md) |
 | `nooa-memory` | `nooa[memory]` | long-term memory subsystem (`MemoryManager`) |
 | `nooa-bench` | `nooa[bench]` | `BenchAgent` and the Harbor benchmark runner |
 
@@ -183,7 +185,7 @@ workspace packages.
 uv add "nooa @ git+https://github.com/NVIDIA-NeMo/labs-OO-Agents.git@main"
 
 # pinned to a release tag
-uv add "nooa @ git+https://github.com/NVIDIA-NeMo/labs-OO-Agents.git@v0.0.7"
+uv add "nooa @ git+https://github.com/NVIDIA-NeMo/labs-OO-Agents.git@v0.0.12"
 ```
 
 </details>
@@ -226,7 +228,9 @@ llm = get_llm_client("my-model")
 See [Connect setup](https://github.com/NVIDIA-NeMo/labs-OO-Agents/blob/main/docs/model-connect.md)
 for providers, model settings, editing, and diagnostic stages.
 
-You can also construct clients directly using
+NOOA uses LiteLLM as its provider abstraction layer, allowing agents to use
+supported models and endpoints without changing agent code. You can also
+construct clients directly using
 [LiteLLM-supported model names](https://docs.litellm.ai/), with your endpoint
 and credentials. See [Model configuration](https://github.com/NVIDIA-NeMo/labs-OO-Agents/blob/main/docs/model-configuration.md).
 
@@ -301,6 +305,7 @@ from nooa.media import Image
 from nooa.unifiedllm import get_llm_client
 
 # This alias must allow image input and use an endpoint that accepts it.
+# Create it with `uv run nooa connect` (alias `vision`, image input enabled).
 vision = get_llm_client("vision")
 
 class PhotoReader(Agent, llm=vision):

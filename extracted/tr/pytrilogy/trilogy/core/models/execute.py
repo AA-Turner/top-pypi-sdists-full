@@ -294,6 +294,9 @@ class CTE:
             raise NotImplementedError(
                 "Multiple join derived concepts not yet supported."
             )
+        # Own the list: callers pass a node's or a source's, which the
+        # optimizers grow in place.
+        self.output_columns = assume_unique(list(self.output_columns))
 
     @classmethod
     def from_datasource(cls, datasource: BuildDatasource) -> DatasourceCTE:
@@ -828,7 +831,13 @@ class CTE:
         computed it per row hands this CTE the same fan-out; MAX of a value the
         grain determines is that value. When the CTE's own condition implies
         the predicate, its own CASE is elided to bare content, which the grain
-        determines, and it stays a group key."""
+        determines, and it stays a group key.
+
+        Decided on the CTE's final shape, not stamped by its source: the
+        optimizer re-grains groups after planning (`CollapseSingleParent`,
+        `MergeIrrelevantGroupBy`), and a filter collapsed at the old grain can
+        be an aggregate's argument at the new one (seam 47 of
+        `docs/query_gen_simplification_audit_2026_10.md`)."""
 
         if not (
             self.group_to_grain
@@ -1774,6 +1783,10 @@ class QueryDatasource:
             if pairing in unique_pairs:
                 raise SyntaxError(f"Duplicate join {join!s}")
             unique_pairs.add(pairing)
+        # Own the lists: a node hands over its own on every resolve and keeps
+        # growing them, which would rewrite every earlier resolution.
+        self.input_concepts = assume_unique(list(self.input_concepts))
+        self.output_concepts = assume_unique(list(self.output_concepts))
         self._fold_inferred_nullables()
         self.zero_filled = zero_filled_counts(
             self.output_concepts,
@@ -2890,7 +2903,7 @@ def merge_ctes(ctes: list[CTE | UnionCTE]) -> UniqueList[CTE | UnionCTE]:
 def _collect_datasource_addresses(
     source: QueryDatasource,
     seen_sources: set[int],
-    found: dict[tuple[str, str], Address],
+    found: dict[tuple[str, str, str], Address],
 ) -> None:
     if id(source) in seen_sources:
         return
@@ -2900,7 +2913,8 @@ def _collect_datasource_addresses(
             _collect_datasource_addresses(datasource, seen_sources, found)
         elif isinstance(datasource.address, Address):
             address = datasource.address
-            found.setdefault((address.location, address.type.value), address)
+            key = (address.location, address.type.value, address.source_args)
+            found.setdefault(key, address)
 
 
 def collect_source_addresses(ctes: Sequence[CTE | UnionCTE]) -> list[Address]:
@@ -2909,7 +2923,7 @@ def collect_source_addresses(ctes: Sequence[CTE | UnionCTE]) -> list[Address]:
     Used to give the dialect a chance to materialize sources the generated SQL
     can only reference by name (see ``BaseDialect.prepare_sources``).
     """
-    found: dict[tuple[str, str], Address] = {}
+    found: dict[tuple[str, str, str], Address] = {}
     seen_sources: set[int] = set()
     for cte in ctes:
         _collect_datasource_addresses(cte.source, seen_sources, found)

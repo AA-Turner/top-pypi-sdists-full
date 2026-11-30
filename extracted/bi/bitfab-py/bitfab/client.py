@@ -35,13 +35,10 @@ from typing_extensions import ParamSpec
 
 from bitfab import (
     baml_auto_trace,
-    github_calls,
-    google_calls,
     jev,
-    linear_calls,
     provider_calls,
     service_calls,
-    slack_calls,
+    service_hooks,
     subtree,
 )
 from bitfab.baml import run_function_with_baml
@@ -137,6 +134,7 @@ from bitfab.span_origin import (
     SpanInstrumentation,
     make_span_origin,
 )
+from bitfab.span_tree import SPAN_SHAPE_FIELD, span_shape_of
 from bitfab.spans import SpansClient
 from bitfab.thread_propagation import install as install_thread_propagation
 from bitfab.timestamp import now_iso_timestamp
@@ -1636,10 +1634,7 @@ class Bitfab:
         provider_calls.install_import_hook(self._patched_integrations)
         provider_calls.instrument_loaded_clients()
         service_calls.register_client(self)
-        google_calls.install()
-        github_calls.install()
-        slack_calls.install()
-        linear_calls.install()
+        service_hooks.install_recorded(self._disabled_integrations)
         start_commit_ref_resolution()
         self._simulation_plan.refresh()
 
@@ -1662,6 +1657,7 @@ class Bitfab:
         span_id = raw_span.get("id") if isinstance(raw_span, dict) else None
         if not isinstance(trace_id, str) or not isinstance(span_id, str):
             return False
+        self.http_client.span_tree.drop(trace_id, span_id)
         return self.http_client.trace_completion.abort(trace_id, span_id)
 
     def _send_trace_payload(
@@ -6467,6 +6463,8 @@ class Bitfab:
 
         if declared_node:
             payload[DECLARED_IN_CODE_FIELD] = True
+
+        payload[SPAN_SHAPE_FIELD] = span_shape_of(raw_args, raw_kwargs, result)
 
         if experiment_id is not None:
             payload["experimentId"] = experiment_id

@@ -8,6 +8,12 @@ from typing import TYPE_CHECKING, Any, Literal
 import autograd.numpy as anp
 import numpy as np
 from autograd import elementwise_grad, grad
+from flexcompute.core.validation import raise_first_error
+from flexcompute.em.invdes.validation import (
+    validate_eps_bound_order,
+    validate_eps_bounds_not_below_one,
+    validate_ssp_grid,
+)
 from pydantic import Field, PositiveFloat, field_validator, model_validator
 
 import tidy3d as td
@@ -45,7 +51,7 @@ class DesignRegion(InvdesBaseModel, abc.ABC):
     )
 
     transformations: tuple[TransformationType, ...] = Field(
-        (),
+        default=(),
         title="Transformations",
         description="Transformations that get applied from first to last on the parameter array."
         "The end result of the transformations should be the material density of the design region "
@@ -55,7 +61,7 @@ class DesignRegion(InvdesBaseModel, abc.ABC):
     )
 
     penalties: tuple[PenaltyType, ...] = Field(
-        (),
+        default=(),
         title="Penalties",
         description="Set of penalties that get evaluated on the material density. Note that the "
         "penalties are applied after ``transformations`` are applied. Penalty weights can be set "
@@ -72,17 +78,24 @@ class DesignRegion(InvdesBaseModel, abc.ABC):
     @field_validator("eps_bounds")
     @classmethod
     def _validate_ge_one(cls, v: tuple[float, float]) -> tuple[float, float]:
-        if any(vi < 1 for vi in v):
-            raise ValueError("Each value in 'eps_bounds' must be '>=1.0'.")
+        from flexcompute.em.invdes.schema.region import (
+            TopologyDesignRegion as TopologyDesignRegionSchema,
+        )
+
+        carrier = TopologyDesignRegionSchema.model_construct(eps_bounds=v)
+        raise_first_error(validate_eps_bounds_not_below_one(carrier), ValueError)
         return v
 
+    # A model validator, not a construction-time check: it has to run before the validators that
+    # evaluate the transformations, which would otherwise report a reversed bound first.
     @model_validator(mode="after")
     def _validate_eps_bounds(self) -> Self:
-        if self.eps_bounds[1] < self.eps_bounds[0]:
-            raise ValidationError(
-                f"Maximum relative permittivity ({self.eps_bounds[1]}) must be "
-                f"greater than minimum relative permittivity ({self.eps_bounds[0]})."
-            )
+        from flexcompute.em.invdes.schema.region import (
+            TopologyDesignRegion as TopologyDesignRegionSchema,
+        )
+
+        carrier = TopologyDesignRegionSchema.model_construct(eps_bounds=self.eps_bounds)
+        raise_first_error(validate_eps_bound_order(carrier), ValidationError)
         return self
 
     @property
@@ -166,31 +179,14 @@ class TopologyDesignRegion(DesignRegion):
     )
 
     uniform: tuple[bool, bool, bool] = Field(
-        (False, False, True),
+        default=(False, False, True),
         title="Uniform",
         description="Axes along which the design should be uniform. By default, the structure "
         "is assumed to be uniform, i.e. invariant, in the z direction.",
     )
 
-    transformations: tuple[TransformationType, ...] = Field(
-        (),
-        title="Transformations",
-        description="Transformations that get applied from first to last on the parameter array."
-        "The end result of the transformations should be the material density of the design region "
-        ". With floating point values between (0, 1), 0 corresponds to the minimum relative "
-        "permittivity and 1 corresponds to the maximum relative permittivity. "
-        "Specific permittivity values given the density array are determined by ``eps_bounds``.",
-    )
-    penalties: tuple[PenaltyType, ...] = Field(
-        (),
-        title="Penalties",
-        description="Set of penalties that get evaluated on the material density. Note that the "
-        "penalties are applied after ``transformations`` are applied. Penalty weights can be set "
-        "inside of the penalties directly through the ``.weight`` field.",
-    )
-
     override_structure_dl: PositiveFloat | Literal[False] | None = Field(
-        None,
+        default=None,
         title="Design Region Override Structure",
         description="Defines grid size when adding an ``override_structure`` to the "
         "``Simulation.grid_spec`` corresponding to this design region. "
@@ -201,7 +197,7 @@ class TopologyDesignRegion(DesignRegion):
     )
 
     priority: int | None = Field(
-        None,
+        default=None,
         title="Priority",
         description="Priority of the structure applied in structure overlapping region. "
         "The material property in the overlapping region is dictated by the structure "
@@ -213,10 +209,22 @@ class TopologyDesignRegion(DesignRegion):
     @model_validator(mode="after")
     def _run_validation_checks(self) -> Self:
         """Run topology-specific validation checks after model initialization."""
+        self._validate_ssp_grid()
         self._validate_eps_values()
         self._validate_penalty_value()
         self._validate_gradients()
         return self
+
+    def _validate_ssp_grid(self) -> None:
+        """Validate SSP stencil dimensions and the actual design-cell spacings.
+
+        Runs first in ``_run_validation_checks``, before the checks that evaluate the transformations
+        on the same grid, so a bad grid reports first.
+        """
+        from tidy3d.em.translate.components import from_component
+
+        if diagnostics := validate_ssp_grid(from_component(self)):
+            self._raise_validation_error_at_loc(diagnostics[0].message, *diagnostics[0].path)
 
     def _validate_eps_values(self) -> None:
         """Validate the epsilon values by evaluating the transformations."""
@@ -288,7 +296,16 @@ class TopologyDesignRegion(DesignRegion):
     def params_shape(self) -> tuple[int, int, int]:
         """Shape of the parameters array in (x, y, z), given the ``pixel_size`` and bounds."""
         side_lengths = np.array(self.size)
-        num_pixels = np.ceil(side_lengths / self.pixel_size)
+        pixels_per_side = side_lengths / self.pixel_size
+        if any(transformation.projection != "tanh" for transformation in self.transformations):
+            # Preserve square SSP cells when calculated integer multiples round upward.
+            nearest_integer = np.rint(pixels_per_side)
+            pixels_per_side = np.where(
+                np.isclose(pixels_per_side, nearest_integer, rtol=1e-12, atol=0),
+                nearest_integer,
+                pixels_per_side,
+            )
+        num_pixels = np.ceil(pixels_per_side)
         # TODO: if the structure is infinite but the simulation is finite, need reduced bounds
         num_pixels[np.logical_or(np.isinf(num_pixels), self.uniform)] = 1
         return tuple(int(n) for n in num_pixels)

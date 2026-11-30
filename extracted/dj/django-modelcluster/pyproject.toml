@@ -4,7 +4,7 @@ requires = [ "setuptools>=71" ]
 
 [project]
 name = "django-modelcluster"
-version = "6.5"
+version = "6.5.1"
 description = "Django extension to allow working with 'clusters' of models as a single unit, independently of the database"
 readme = "README.rst"
 keywords = [ "cluster", "django", "model" ]
@@ -27,6 +27,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
 ]
 dependencies = [
   "django>=4.2",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import gc
 import os
 from collections.abc import Callable
@@ -31,6 +32,8 @@ class RecordVideo(BaseWrapper[AgentID, ObsType, ActionType]):
     ):
         """Wraps an AEC environment with to output interval-based recordings.
 
+        Frames are copied when retained, so renderers may reuse their output buffers.
+
         Args:
             env (ParallelEnv): The parallel environment that will be trapped.
             video_folder (str): The folder where the recordings will be stored.
@@ -60,8 +63,8 @@ class RecordVideo(BaseWrapper[AgentID, ObsType, ActionType]):
 
         if env.render_mode in {None, "human", "ansi"}:  # type: ignore
             raise ValueError(
-                f"Render mode is {env.render_mode}, which is incompatible with RecordVideo.",  # type: ignore
-                "Initialize your environment with a render_mode that returns an image, such as rgb_array.",
+                f"Render mode is {env.render_mode}, which is incompatible with RecordVideo. "  # type: ignore
+                "Initialize your environment with a render_mode that returns an image, such as rgb_array."
             )
 
         if episode_trigger is None and step_trigger is None:
@@ -113,11 +116,11 @@ class RecordVideo(BaseWrapper[AgentID, ObsType, ActionType]):
         if isinstance(frame, list):
             if len(frame) == 0:
                 return
-            self.render_history += frame
+            self.render_history.extend(copy.copy(image) for image in frame)
             frame = frame[-1]
 
         if isinstance(frame, np.ndarray):
-            self.recorded_frames.append(frame)
+            self.recorded_frames.append(frame.copy())
         else:
             self.stop_recording()
             gymnasium.logger.warn(
@@ -161,7 +164,7 @@ class RecordVideo(BaseWrapper[AgentID, ObsType, ActionType]):
         """Compute the render frames as specified by render_mode attribute during initialization of the environment."""
         render_out = self.env.render()
         if self.recording and isinstance(render_out, list):
-            self.recorded_frames += render_out
+            self.recorded_frames.extend(copy.copy(frame) for frame in render_out)
 
         if len(self.render_history) > 0:
             tmp_history = self.render_history
@@ -215,5 +218,9 @@ class RecordVideo(BaseWrapper[AgentID, ObsType, ActionType]):
 
     def __del__(self) -> None:
         """Warn the user in case last video wasn't saved."""
-        if len(self.recorded_frames) > 0:
+        # `__init__` can raise before `recorded_frames` is assigned, and `__del__`
+        # still runs on the half-built wrapper. Reading the attribute directly
+        # raised an AttributeError that Python reports as "Exception ignored in",
+        # on top of the error that actually stopped construction.
+        if getattr(self, "recorded_frames", None):
             gymnasium.logger.warn("Unable to save last video! Did you call close()?")

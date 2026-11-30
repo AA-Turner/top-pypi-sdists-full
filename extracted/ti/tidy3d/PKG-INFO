@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tidy3d
-Version: 2.12.2
+Version: 2.13.0
 Summary: A fast FDTD solver
 Project-URL: Homepage, https://github.com/flexcompute/tidy3d
 Project-URL: Repository, https://github.com/flexcompute/tidy3d
@@ -19,12 +19,12 @@ Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.10
 Requires-Dist: autograd<2.0.0,>=1.7.0
 Requires-Dist: boto3<2.0.0,>=1.28.0
-Requires-Dist: certifi>=2026.10.19
 Requires-Dist: click<9.0.0,>=8.1.0
+Requires-Dist: cryptography!=48.0.1,>=44.0.0; platform_system != 'Darwin' or platform_machine != 'x86_64'
 Requires-Dist: cryptography==48.0.1; platform_system == 'Darwin' and platform_machine == 'x86_64'
 Requires-Dist: dask<2027.0.0,>=2025.12.0
-Requires-Dist: fastmcp<4,>=3.4.4
-Requires-Dist: filelock<4.0.0,>=3.20.1
+Requires-Dist: filelock<5.0.0,>=3.20.1
+Requires-Dist: flexcompute-core==0.1.0
 Requires-Dist: h5netcdf<2.0.0,>=1.0.2
 Requires-Dist: h5py<3.17,>=3.0.0; python_version < '3.14'
 Requires-Dist: h5py<3.17,>=3.16.0; python_version >= '3.14'
@@ -34,7 +34,7 @@ Requires-Dist: matplotlib<4.0.0,>=3.10.0
 Requires-Dist: numpy<2.5.0,>=2.2.6
 Requires-Dist: pandas<4.0,>=2.2
 Requires-Dist: pydantic-settings<3.0.0,>=2.10.0
-Requires-Dist: pydantic<3,>=2.10.3
+Requires-Dist: pydantic<3,>=2.12.0
 Requires-Dist: pyjwt<3.0.0,>=2.10.1
 Requires-Dist: pyroots<0.6.0,>=0.5.0
 Requires-Dist: pyyaml<7.0.0,>=6.0.3
@@ -43,13 +43,15 @@ Requires-Dist: responses<0.27.0,>=0.25.8
 Requires-Dist: rich<16.0,>=13.0
 Requires-Dist: scipy!=1.15.0,!=1.15.1,!=1.15.2,<2.0,>=1.14
 Requires-Dist: shapely<3.0,>=2.1.0
+Requires-Dist: tidy3d-mcp==0.16.12
 Requires-Dist: toml<0.11.0,>=0.10.2
 Requires-Dist: tomlkit<0.16.0,>=0.13.2
 Requires-Dist: typing-extensions<5.0.0,>=4.15.0
-Requires-Dist: xarray<2026.5.0,>=2023.08
+Requires-Dist: urllib3<3.0.0,>=2.0.0
+Requires-Dist: xarray<2026.8.0,>=2023.08
 Provides-Extra: design
 Requires-Dist: bayesian-optimization<4.0.0,>=2.0.0; extra == 'design'
-Requires-Dist: pygad==3.7.0; extra == 'design'
+Requires-Dist: pygad==3.9.2; extra == 'design'
 Requires-Dist: pyswarms<2.0.0,>=1.3.0; extra == 'design'
 Provides-Extra: dev
 Requires-Dist: bayesian-optimization<4.0.0,>=2.0.0; extra == 'dev'
@@ -77,9 +79,9 @@ Requires-Dist: openpyxl<4.0.0,>=3.1.5; extra == 'dev'
 Requires-Dist: pre-commit<5,>=4; extra == 'dev'
 Requires-Dist: psutil<8.0.0,>=7.2.1; extra == 'dev'
 Requires-Dist: pydata-sphinx-theme<0.20.0,>=0.13.3; extra == 'dev'
-Requires-Dist: pygad==3.7.0; extra == 'dev'
+Requires-Dist: pygad==3.9.2; extra == 'dev'
 Requires-Dist: pylint<5.0.0,>=4.0.4; extra == 'dev'
-Requires-Dist: pyrefly==1.1.1; extra == 'dev'
+Requires-Dist: pyrefly==1.4.0; extra == 'dev'
 Requires-Dist: pyswarms<2.0.0,>=1.3.0; extra == 'dev'
 Requires-Dist: pytest-cov<8.0.0,>=6.0.0; extra == 'dev'
 Requires-Dist: pytest-env<2.0.0,>=1.1.5; extra == 'dev'
@@ -91,6 +93,7 @@ Requires-Dist: pyvista[jupyter]<0.48.0,>=0.45; extra == 'dev'
 Requires-Dist: rtree==1.4.1; extra == 'dev'
 Requires-Dist: ruff==0.14.1; extra == 'dev'
 Requires-Dist: scikit-rf<3.0.0,>=1.9.0; extra == 'dev'
+Requires-Dist: scipy-stubs<2.0,>=1.15.3; extra == 'dev'
 Requires-Dist: signac<3.0.0,>=2.3.0; extra == 'dev'
 Requires-Dist: sphinx-book-theme<2.0.0,>=1.0.1; extra == 'dev'
 Requires-Dist: sphinx-copybutton<0.6.0,>=0.5.2; extra == 'dev'
@@ -104,12 +107,12 @@ Requires-Dist: sphinxemoji<0.4.0,>=0.3.2; extra == 'dev'
 Requires-Dist: tmm<0.3.0,>=0.2.0; extra == 'dev'
 Requires-Dist: torch<3.0.0,>=2.2.0; (sys_platform != 'darwin') and extra == 'dev'
 Requires-Dist: torch<3.0.0,>=2.2.0; (sys_platform == 'darwin') and extra == 'dev'
-Requires-Dist: towncrier<26.0.0,>=25.8.0; extra == 'dev'
+Requires-Dist: towncrier<27.0.0,>=25.8.0; extra == 'dev'
 Requires-Dist: tox<5.0.0,>=4.33.0; extra == 'dev'
 Requires-Dist: trame-vtk<3.0.0,>=2.0.0; extra == 'dev'
 Requires-Dist: trame-vuetify<4.0.0,>=2.0.0; extra == 'dev'
 Requires-Dist: trame<4.0.0,>=3.0.0; extra == 'dev'
-Requires-Dist: trimesh<5.0.0,>=4.6; extra == 'dev'
+Requires-Dist: trimesh<6.0.0,>=4.6; extra == 'dev'
 Requires-Dist: vtk<10.0.0,>=9.6.0; extra == 'dev'
 Requires-Dist: zizmor<2.0.0,>=1.20.0; extra == 'dev'
 Provides-Extra: docs
@@ -138,14 +141,48 @@ Requires-Dist: sphinx<9.0.0,>=6; extra == 'docs'
 Requires-Dist: sphinxemoji<0.4.0,>=0.3.2; extra == 'docs'
 Requires-Dist: tmm<0.3.0,>=0.2.0; extra == 'docs'
 Provides-Extra: extras
-Requires-Dist: tidy3d-extras==2.12.2; extra == 'extras'
+Requires-Dist: tidy3d-extras==2.13.0; extra == 'extras'
 Provides-Extra: gdstk
 Requires-Dist: gdstk<1.1,>=0.9.49; extra == 'gdstk'
 Provides-Extra: heatcharge
 Requires-Dist: networkx<4.0.0,>=2.6.3; extra == 'heatcharge'
 Requires-Dist: rtree==1.4.1; extra == 'heatcharge'
-Requires-Dist: trimesh<5.0.0,>=4.6; extra == 'heatcharge'
+Requires-Dist: trimesh<6.0.0,>=4.6; extra == 'heatcharge'
 Requires-Dist: vtk<10.0.0,>=9.6.0; extra == 'heatcharge'
+Provides-Extra: notebooks
+Requires-Dist: bayesian-optimization<4.0.0,>=2.0.0; extra == 'notebooks'
+Requires-Dist: cma<5.0.0,>=4.4.1; extra == 'notebooks'
+Requires-Dist: colour-science<0.5.0,>=0.4.7; (python_version >= '3.11') and extra == 'notebooks'
+Requires-Dist: dill<0.5.0,>=0.4.0; extra == 'notebooks'
+Requires-Dist: gdstk<1.1,>=0.9.49; extra == 'notebooks'
+Requires-Dist: grcwa<0.2.0,>=0.1.2; extra == 'notebooks'
+Requires-Dist: holoviews<2.0.0,>=1.23.0; extra == 'notebooks'
+Requires-Dist: hvplot<1.0.0,>=0.12.0; extra == 'notebooks'
+Requires-Dist: ipython<9.0.0,>=8.38.0; extra == 'notebooks'
+Requires-Dist: ipywidgets<9.0.0,>=8.1.0; extra == 'notebooks'
+Requires-Dist: jinja2<4.0.0,>=3.1.2; extra == 'notebooks'
+Requires-Dist: jupyter-bokeh<5.0.0,>=4.0.5; extra == 'notebooks'
+Requires-Dist: jupyter<2.0.0,>=1.1.1; extra == 'notebooks'
+Requires-Dist: memory-profiler<0.62.0,>=0.61.0; extra == 'notebooks'
+Requires-Dist: nbconvert<8.0.0,>=7.17.0; extra == 'notebooks'
+Requires-Dist: networkx<4.0.0,>=2.6.3; extra == 'notebooks'
+Requires-Dist: ngsolve<7.0.0,>=6.2.2608; extra == 'notebooks'
+Requires-Dist: openpyxl<4.0.0,>=3.1.5; extra == 'notebooks'
+Requires-Dist: pillow<13,>=10; extra == 'notebooks'
+Requires-Dist: plotly>=5.0; extra == 'notebooks'
+Requires-Dist: prefab<2.0.0,>=1.6.0; extra == 'notebooks'
+Requires-Dist: pygad==3.9.2; extra == 'notebooks'
+Requires-Dist: pyswarms<2.0.0,>=1.3.0; extra == 'notebooks'
+Requires-Dist: pyvista[jupyter]<0.48.0,>=0.45; extra == 'notebooks'
+Requires-Dist: rtree==1.4.1; extra == 'notebooks'
+Requires-Dist: scikit-rf<3.0.0,>=1.9.0; extra == 'notebooks'
+Requires-Dist: signac<3.0.0,>=2.3.0; extra == 'notebooks'
+Requires-Dist: tmm<0.3.0,>=0.2.0; extra == 'notebooks'
+Requires-Dist: torch<3.0.0,>=2.2.0; (sys_platform != 'darwin') and extra == 'notebooks'
+Requires-Dist: torch<3.0.0,>=2.2.0; (sys_platform == 'darwin') and extra == 'notebooks'
+Requires-Dist: triangle<20260101,>=20250106; (python_version < '3.14' and (sys_platform == 'win32' or (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64'))) and extra == 'notebooks'
+Requires-Dist: trimesh<6.0.0,>=4.6; extra == 'notebooks'
+Requires-Dist: vtk<10.0.0,>=9.6.0; extra == 'notebooks'
 Provides-Extra: pytorch
 Requires-Dist: torch<3.0.0,>=2.2.0; (sys_platform != 'darwin') and extra == 'pytorch'
 Requires-Dist: torch<3.0.0,>=2.2.0; (sys_platform == 'darwin') and extra == 'pytorch'
@@ -172,11 +209,12 @@ Requires-Dist: pytest-timeout<3.0.0,>=2.4.0; extra == 'tests'
 Requires-Dist: pytest-xdist<4.0.0,>=3.6.1; extra == 'tests'
 Requires-Dist: pytest<10.0.0,>=8.1; extra == 'tests'
 Requires-Dist: rtree==1.4.1; extra == 'tests'
-Requires-Dist: trimesh<5.0.0,>=4.6; extra == 'tests'
+Requires-Dist: trimesh<6.0.0,>=4.6; extra == 'tests'
 Provides-Extra: trimesh
+Requires-Dist: flexcompute-core[trimesh]; extra == 'trimesh'
 Requires-Dist: networkx<4.0.0,>=2.6.3; extra == 'trimesh'
 Requires-Dist: rtree==1.4.1; extra == 'trimesh'
-Requires-Dist: trimesh<5.0.0,>=4.6; extra == 'trimesh'
+Requires-Dist: trimesh<6.0.0,>=4.6; extra == 'trimesh'
 Provides-Extra: vtk
 Requires-Dist: vtk<10.0.0,>=9.6.0; extra == 'vtk'
 Description-Content-Type: text/markdown
@@ -190,10 +228,9 @@ Name](https://img.shields.io/badge/pypi-tidy3d-blue?style=for-the-badge)](https:
 [![License: LGPL-2.1](https://img.shields.io/badge/license-LGPL--2.1-blue?style=for-the-badge)](LICENSE)
 [![Ruff](https://img.shields.io/badge/code%20style-ruff-5A4FCF?style=for-the-badge)](https://github.com/astral-sh/ruff)
 ![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/daquinteroflex/4702549574741e87deaadba436218ebd/raw/tidy3d_extension.json)
+[![Notebooks](https://img.shields.io/badge/Demo-Live%20notebooks-8A2BE2?style=for-the-badge)](https://www.flexcompute.com/tidy3d/learning-center/example-library/)
 
-[![Notebooks](https://img.shields.io/badge/Demo-Live%20notebooks-8A2BE2?style=for-the-badge)](https://github.com/flexcompute/tidy3d-notebooks)
-
-![](https://raw.githubusercontent.com/flexcompute/tidy3d/main/img/Tidy3D-logo.svg)
+![](https://docs.flexcompute.com/projects/tidy3d/en/latest/_static/img/Tidy3D-logo.svg)
 
 Tidy3D is a software package for solving extremely large electrodynamics problems using the finite-difference time-domain (FDTD) method. It can be controlled through either an [open source python package](https://github.com/flexcompute/tidy3d) or a [web-based graphical user interface](https://tidy3d.simulation.cloud).
 
@@ -204,7 +241,7 @@ This repository contains the python API to allow you to:
 * Submit and manage simulations running on Flexcompute's servers.
 * Download and postprocess the results from the simulations.
 
-![](https://raw.githubusercontent.com/flexcompute/tidy3d/main/img/snippet.png)
+![](https://docs.flexcompute.com/projects/tidy3d/en/latest/_static/img/snippet.png)
 
 ## Installation
 
@@ -240,10 +277,24 @@ web.configure("XXX")
 To test the authentication, you may try importing the web interface via.
 
 ```
-python -c "import tidy3d; tidy3d.web.test()"
+python -c "import tidy3d.web as web; web.test()"
 ```
 
 It should pass without any errors if the API key is set up correctly.
+
+### Troubleshooting
+
+If an installation, authentication, upload, or connection problem persists, generate a diagnostic report to share with [Tidy3D support](https://www.flexcompute.com/tidy3d/technical-support/):
+
+```bash
+tidy3d troubleshoot report
+```
+
+The command prompts for a short problem description and collects Python, package, configuration, and connectivity information. Use `--no-connection` for an offline report or `--output tidy3d-support-report.txt` to save it.
+
+Review the report before sharing it. Narrative answers and traceback files are included verbatim, and the environment section contains local paths and installed package versions. Do not share reports created with `--private-network-details` outside your institution.
+
+See the [troubleshooting guide](https://docs.flexcompute.com/projects/tidy3d/en/latest/troubleshoot.html) for the environment-only and connection-only commands and all available options. You can also run `tidy3d troubleshoot --help` or `tidy3d troubleshoot report --help`.
 
 To get started, our documentation has a lot of [examples](https://docs.flexcompute.com/projects/tidy3d/en/latest/notebooks/docs/index.html) for inspiration.
 
@@ -253,13 +304,13 @@ To get started, our documentation has a lot of [examples](https://docs.flexcompu
 |--------------------|----------------------------------------------------------------------------------|
 | Installation Guide | https://docs.flexcompute.com/projects/tidy3d/en/latest/install.html              |
 | Documentation      | https://docs.flexcompute.com/projects/tidy3d/en/latest/index.html                |
-| Example Library    | https://docs.flexcompute.com/projects/tidy3d/en/latest/notebooks/docs/index.html |
-| FAQ                | https://docs.flexcompute.com/projects/tidy3d/en/latest/faq/docs/index.html       |
+| Example Library    | https://www.flexcompute.com/tidy3d/learning-center/example-library/ |
+| FAQ                | https://www.flexcompute.com/tidy3d/learning-center/faq/             |
 
 
 ## FlexAgent MCP
 
-FlexAgent connects AI clients to Tidy3D through the Model Context Protocol (MCP). For AI coding agents, install the Tidy3D plugin from the Flexcompute plugin marketplace. The plugin provides Tidy3D guidance and MCP registration; for now, configure MCP clients to launch the Python package runtime through `uvx tidy3d mcp`.
+FlexAgent connects AI clients to Tidy3D through the Model Context Protocol (MCP). For AI coding agents, install the Tidy3D plugin from the Flexcompute plugin marketplace. The plugin provides Tidy3D guidance and MCP registration backed by the independently released `tidy3d-mcp` runtime.
 
 **Claude Code**
 
@@ -276,7 +327,7 @@ If Claude Code is already running, reload plugins after installation:
 /reload-plugins
 ```
 
-**Codex**
+**Codex CLI (v0.122.0+)**
 
 Add the Flexcompute marketplace:
 
@@ -286,6 +337,10 @@ codex plugin marketplace add flexcompute/plugin-marketplace
 
 Then open Codex, run `/plugins`, choose the Flexcompute marketplace, and install Tidy3D.
 
+**ChatGPT desktop app (Work or Codex)**
+
+Clone the [Flexcompute plugin marketplace](https://github.com/flexcompute/plugin-marketplace) and open the folder in the app. In Plugins, choose **Flexcompute Plugins** and install **Tidy3D**.
+
 Configure Tidy3D through `uvx`:
 
 ```bash
@@ -294,10 +349,16 @@ uvx tidy3d configure
 
 You can also set `SIMCLOUD_APIKEY` instead of running the configure command.
 
-For advanced manual MCP setup, launch the server directly:
+For advanced manual MCP setup, use Tidy3D's integrated command. It delegates to the same runtime shipped by `tidy3d-mcp` and forwards all remaining command-line arguments:
 
 ```bash
 uvx tidy3d mcp
+```
+
+If you install the standalone runtime package directly, its equivalent command is:
+
+```bash
+tidy3d-mcp
 ```
 
 For raw MCP client config, run the same command:
@@ -314,15 +375,10 @@ For raw MCP client config, run the same command:
 ```
 
 
-## Related Source Repositories
-
-| Name              | Repository                                      |
-|-------------------|-------------------------------------------------|
-| Source Code       | https://github.com/flexcompute/tidy3d           |
-| Notebooks Source  | https://github.com/flexcompute/tidy3d-notebooks |
-| FAQ Source Code   | https://github.com/flexcompute/tidy3d-faq       |
-
 ## Issues / Feedback / Bug Reporting
+
+For development testing, see [tests/README.md](tests/README.md), including the
+weekly client performance suite and its runtime/peak-RAM measurement artifacts.
 
 Your feedback helps us immensely!
 
@@ -331,4 +387,4 @@ For more general discussions, questions, comments, anything else, open a topic i
 
 ## License
 
-[GNU LGPL](https://github.com/flexcompute/tidy3d/blob/main/LICENSE)
+[GNU LGPL](https://github.com/flexcompute/tidy3d/blob/develop/LICENSE)

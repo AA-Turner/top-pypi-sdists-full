@@ -1,9 +1,8 @@
-import json
 import os
 from datetime import datetime
 from typing import Optional
 
-from fivetran_connector_sdk_common.logger import Logging
+from fivetran_connector_sdk_common.logger import Logging, format_log_line
 from fivetran_connector_sdk_common import constants
 from fivetran_connector_sdk_common.constants import ROOT_LOCATION, SDK_LOGGING_PREFIX
 
@@ -86,9 +85,7 @@ def print_library_log(message: str, level: Logging.Level = Logging.Level.INFO, d
         print(Logging.colorize(message, level))
     else:
         message_origin = "library_dev" if dev_log else "library"
-        escaped_message = json.dumps(SDK_LOGGING_PREFIX + message)
-        log_message = f'{{"level":"{level.name}", "message": {escaped_message}, "message_origin": "{message_origin}"}}'
-        print(log_message)
+        print(format_log_line(level.name, SDK_LOGGING_PREFIX + message, message_origin))
 
 
 def add_icon_to_log_message(message: str, log_icon: Logging.LogIcon):

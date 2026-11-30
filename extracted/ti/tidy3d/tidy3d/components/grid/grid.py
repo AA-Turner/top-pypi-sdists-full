@@ -5,12 +5,17 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from flexcompute.em.numerical.raw import grid as grid_numerics
+from flexcompute.em.numerical.raw.spatial import (
+    cell_sizes as _compute_1d_cell_sizes,
+)
 from pydantic import Field
 
 from tidy3d.components.base import Tidy3dBaseModel, cached_property
 from tidy3d.components.data.data_array import DataArray, ScalarFieldDataArray, SpatialDataArray
 from tidy3d.components.data.utils import UnstructuredGridDataset
 from tidy3d.components.types import ArrayFloat1D
+from tidy3d.em.translate.grid import core_schema
 from tidy3d.exceptions import SetupError
 
 if TYPE_CHECKING:
@@ -31,18 +36,6 @@ MIN_CELL_SIZE_TOLERANCE = 0.05  # 5%
 
 # Maximum number of minimal cell size locations to return
 MAX_MIN_SIZE_LOCATIONS = 10
-
-
-def _compute_1d_cell_sizes(coord: np.ndarray) -> np.ndarray:
-    """Compute 1D cell sizes from coordinate centers."""
-    if coord.size <= 1:
-        return np.array([1.0], dtype=float)
-
-    diff = coord[1:] - coord[:-1]
-    diff_left = np.pad(diff, ((1, 0)), mode="edge")
-    diff_right = np.pad(diff, ((0, 1)), mode="edge")
-
-    return 0.5 * (diff_left + diff_right)
 
 
 class Coords(Tidy3dBaseModel):
@@ -410,6 +403,8 @@ class Grid(Tidy3dBaseModel):
     >>> yee_grid = grid.yee
     """
 
+    _core_schema = core_schema
+
     boundaries: Coords = Field(
         title="Boundary Coordinates",
         description="x,y,z coordinates of the boundaries between cells, defining the FDTD grid.",
@@ -642,21 +637,16 @@ class Grid(Tidy3dBaseModel):
     def __getitem__(self, coord_key: str) -> Coords:
         """quickly get the grid element by grid[key]."""
 
-        coord_dict = {
-            "centers": self.centers,
-            "sizes": self.sizes,
-            "boundaries": self.boundaries,
-            "Ex": self.yee.E.x,
-            "Ey": self.yee.E.y,
-            "Ez": self.yee.E.z,
-            "Hx": self.yee.H.x,
-            "Hy": self.yee.H.y,
-            "Hz": self.yee.H.z,
-        }
-        if coord_key not in coord_dict:
-            raise SetupError(f"key {coord_key} not found in grid with {list(coord_dict.keys())} ")
-
-        return coord_dict.get(coord_key)
+        if coord_key in ("centers", "sizes", "boundaries"):
+            return getattr(self, coord_key)
+        # Construct only the requested component; building the full Yee grid here
+        # repeats unrelated coordinate validation for every adjoint sample set.
+        if coord_key in ("Ex", "Ey", "Ez"):
+            return self._yee_e(axis="xyz".index(coord_key[1]))
+        if coord_key in ("Hx", "Hy", "Hz"):
+            return self._yee_h(axis="xyz".index(coord_key[1]))
+        keys = ["centers", "sizes", "boundaries", "Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
+        raise SetupError(f"key {coord_key} not found in grid with {keys} ")
 
     def _yee_e(self, axis: Axis) -> Coords:
         """E field yee lattice sites for axis."""
@@ -754,11 +744,15 @@ class Grid(Tidy3dBaseModel):
                 box_max = pts_max[dim]
                 # Check if the cell boundary after current min is close to the box min,
                 # if it is close enough then choose that to be the new minimum cell index
-                if min_ind + 1 < num_cells and np.isclose(box_min, cell_bounds[min_ind + 1]):
+                if min_ind + 1 < num_cells and grid_numerics.is_on_grid_boundary(
+                    cell_bounds, min_ind + 1, box_min
+                ):
                     inds_list[dim][0] += 1
                 # Same but for the max cell boundary. If the current cell boundary is close to the box bounds,
                 # then it is considered equal and the stop index should be incremented
-                if max_ind < num_cells and np.isclose(box_max, cell_bounds[max_ind]):
+                if max_ind < num_cells and grid_numerics.is_on_grid_boundary(
+                    cell_bounds, max_ind, box_max
+                ):
                     inds_list[dim][1] += 1
 
         return [(ind_min, ind_max) for ind_min, ind_max in inds_list]

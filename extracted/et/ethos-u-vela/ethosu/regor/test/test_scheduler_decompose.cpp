@@ -57,6 +57,221 @@ std::unique_ptr<SchedulerOperation> CreateOperation(OpType opType, const Shape &
 
 };  // namespace
 
+TEST_CASE("test_scheduler_decompose - partial-depth slices respect effective dimensionality")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto ctx = DecompositionContext(arch.get());
+
+    const auto &[ifmShape, sliceOffset, sliceShape, expectedTensorShape, expectedSliceOffset,
+        expectedSliceShape] = GENERATE(table<Shape, Shape, Shape, Shape, Shape, Shape>({
+        {Shape(1, 2, 3, 8), Shape(0, 0, 0, 2), Shape(1, 2, 3, 4), Shape(1, 2, 3, 8), Shape(0, 0, 0, 2), Shape(1, 2, 3, 4)},
+        {Shape(1, 2, 3, 8), Shape(0, 0, 1, 2), Shape(1, 2, 1, 4), Shape(1, 2, 3, 8), Shape(0, 0, 1, 2), Shape(1, 2, 1, 4)},
+        {Shape(1, 2, 3, 8), Shape(0, 0, 1, 2), Shape(1, 1, 2, 4), Shape(1, 2, 3, 8), Shape(0, 0, 1, 2), Shape(1, 1, 2, 4)},
+        {Shape(1, 2, 3, 8), Shape(0, 0, 1, 2), Shape(1, 2, 2, 4), Shape(1, 2, 3, 8), Shape(0, 0, 1, 2), Shape(1, 2, 2, 4)},
+        {Shape(2, 2, 3, 8), Shape(1, 0, 0, 2), Shape(1, 2, 3, 4), Shape(2, 2, 3, 8), Shape(1, 0, 0, 2), Shape(1, 2, 3, 4)},
+        {Shape(2, 2, 3, 8), Shape(1, 0, 1, 2), Shape(1, 2, 1, 4), Shape(2, 2, 3, 8), Shape(1, 0, 1, 2), Shape(1, 2, 1, 4)},
+        {Shape(2, 2, 3, 8), Shape(1, 0, 1, 2), Shape(1, 1, 2, 4), Shape(2, 2, 3, 8), Shape(1, 0, 1, 2), Shape(1, 1, 2, 4)},
+        {Shape(2, 2, 3, 8), Shape(1, 0, 1, 2), Shape(1, 2, 2, 4), Shape(2, 2, 3, 8), Shape(1, 0, 1, 2), Shape(1, 2, 2, 4)},
+        {Shape(4, 2, 3, 8), Shape(1, 0, 0, 2), Shape(2, 2, 3, 4), Shape(1, 24, 8), Shape(0, 6, 2), Shape(1, 12, 4)},
+        {Shape({1, 32, 3, 32, 2}), Shape({0, 0, 0, 0, 1}), Shape({1, 32, 3, 32, 1}), Shape(1, 3072, 2), Shape(0, 0, 1), Shape(1, 3072, 1)},
+    }));
+    CAPTURE(ifmShape, sliceOffset, sliceShape);
+
+    auto ifm = CreateSchedulerTensor("IFM", ifmShape, DataType::Int8);
+    auto ofm = CreateSchedulerTensor("OFM", sliceShape, DataType::Int8);
+    auto op = CreateSchedulerOperation(OpType::Abs, TensorUsage::IFM0, ifm, TensorUsage::OFM, ofm);
+    op->Input(TensorUsage::IFM0)->slice = TensorSlice(sliceOffset, sliceShape);
+
+    auto decomposedOps = DecomposeElementwise(ctx, std::move(op));
+
+    REQUIRE(decomposedOps.size() == 1);
+    const auto *ifmConn = decomposedOps[0]->Input(TensorUsage::IFM0);
+    const auto *ofmConn = decomposedOps[0]->Output(TensorUsage::OFM);
+    REQUIRE(ifmConn->shape == expectedTensorShape);
+    REQUIRE(ifmConn->slice.offset == expectedSliceOffset);
+    REQUIRE(ifmConn->slice.shape == expectedSliceShape);
+    REQUIRE(ofmConn->shape == expectedSliceShape);
+}
+
+TEST_CASE("test_scheduler_decompose - effectively 3D slices retain their coordinates")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto ctx = DecompositionContext(arch.get());
+    const auto opType = GENERATE(OpType::Add, OpType::Mul);
+    const auto slicedUsage = GENERATE(TensorUsage::IFM0, TensorUsage::IFM1, TensorUsage::OFM);
+    const auto &[fullShape, sliceShape] = GENERATE(table<Shape, Shape>({
+        {Shape(3, 8), Shape(3, 4)},
+        {Shape(2, 3, 8), Shape(2, 3, 4)},
+        {Shape(1, 2, 3, 8), Shape(1, 2, 3, 4)},
+        {Shape({1, 1, 2, 3, 8}), Shape({1, 1, 2, 3, 4})},
+    }));
+    CAPTURE(opType, slicedUsage, fullShape);
+    auto op = CreateOperation(opType, slicedUsage == TensorUsage::IFM0 ? fullShape : sliceShape,
+        slicedUsage == TensorUsage::IFM1 ? fullShape : sliceShape, slicedUsage == TensorUsage::OFM ? fullShape : sliceShape);
+    auto *ifm0 = op->Input(TensorUsage::IFM0);
+    auto *ifm1 = op->Input(TensorUsage::IFM1);
+    auto *ofm = op->Output(TensorUsage::OFM);
+    for ( auto *conn : {ifm0, ifm1, ofm} )
+    {
+        conn->slice = TensorSlice(conn->shape.WithZeros(), conn->shape);
+    }
+    const Shape sliceOffset = fullShape.WithZeros().With(-1, 2);
+    auto *sliced = slicedUsage == TensorUsage::OFM ? ofm : op->Input(slicedUsage);
+    sliced->slice = TensorSlice(sliceOffset, sliceShape);
+
+    auto ops = DecomposeElementwise(ctx, std::move(op));
+    REQUIRE(ops.size() == 1);
+    ifm0 = ops[0]->Input(TensorUsage::IFM0);
+    ifm1 = ops[0]->Input(TensorUsage::IFM1);
+    ofm = ops[0]->Output(TensorUsage::OFM);
+    sliced = slicedUsage == TensorUsage::OFM ? ofm : ops[0]->Input(slicedUsage);
+    REQUIRE(sliced->shape == fullShape);
+    REQUIRE(sliced->slice.offset == sliceOffset);
+    for ( auto *conn : {ifm0, ifm1, ofm} )
+    {
+        REQUIRE(conn->slice.shape == sliceShape);
+        if ( conn != sliced )
+        {
+            REQUIRE(conn->shape == sliceShape);
+            REQUIRE(conn->slice.offset == sliceShape.WithZeros());
+        }
+    }
+}
+
+TEST_CASE("test_scheduler_decompose - compact slices with explicit full-volume counterparts")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto ctx = DecompositionContext(arch.get());
+    const auto opType = GENERATE(OpType::Add, OpType::Mul);
+    const auto slicedUsage = GENERATE(TensorUsage::IFM0, TensorUsage::IFM1, TensorUsage::OFM);
+    const bool explicitFullSlice = GENERATE(false, true);
+    const Shape fullShape(2, 2, 3, 8);
+    const Shape sliceShape(2, 2, 3, 4);
+    auto op = CreateOperation(opType, slicedUsage == TensorUsage::IFM0 ? fullShape : sliceShape,
+        slicedUsage == TensorUsage::IFM1 ? fullShape : sliceShape, slicedUsage == TensorUsage::OFM ? fullShape : sliceShape);
+    auto *ifm0 = op->Input(TensorUsage::IFM0);
+    auto *ifm1 = op->Input(TensorUsage::IFM1);
+    auto *ofm = op->Output(TensorUsage::OFM);
+    for ( auto *conn : {ifm0, ifm1, ofm} )
+    {
+        if ( explicitFullSlice ) conn->slice = TensorSlice(conn->shape.WithZeros(), conn->shape);
+    }
+    auto *sliced = slicedUsage == TensorUsage::OFM ? ofm : op->Input(slicedUsage);
+    sliced->slice = TensorSlice(Shape(0, 0, 0, 2), sliceShape);
+
+    auto ops = DecomposeElementwise(ctx, std::move(op));
+    REQUIRE(ops.size() == 1);
+    ifm0 = ops[0]->Input(TensorUsage::IFM0);
+    ifm1 = ops[0]->Input(TensorUsage::IFM1);
+    ofm = ops[0]->Output(TensorUsage::OFM);
+    sliced = slicedUsage == TensorUsage::OFM ? ofm : ops[0]->Input(slicedUsage);
+    REQUIRE(sliced->shape == Shape(1, 12, 8));
+    REQUIRE(sliced->slice.offset == Shape(0, 0, 2));
+    REQUIRE(sliced->SliceShape() == Shape(1, 12, 4));
+    for ( auto *conn : {ifm0, ifm1, ofm} )
+    {
+        REQUIRE(conn->SliceShape() == Shape(1, 12, 4));
+        if ( conn != sliced )
+        {
+            REQUIRE(conn->shape == Shape(1, 12, 4));
+            REQUIRE_FALSE(conn->slice.shape);
+            REQUIRE_FALSE(conn->slice.offset);
+        }
+    }
+}
+
+TEST_CASE("test_scheduler_decompose - slice compaction preserves scalar inputs")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto ctx = DecompositionContext(arch.get());
+    const bool slicedOutput = GENERATE(false, true);
+    const Shape fullShape(2, 2, 3, 8);
+    const Shape sliceShape(2, 2, 3, 4);
+    const Shape scalarShape(1, 1, 1, 1);
+    auto op = CreateOperation(OpType::Add, slicedOutput ? sliceShape : fullShape, scalarShape, slicedOutput ? fullShape : sliceShape);
+    auto *sliced = slicedOutput ? op->Output(TensorUsage::OFM) : op->Input(TensorUsage::IFM0);
+    sliced->slice = TensorSlice(Shape(0, 0, 0, 2), sliceShape);
+    op->Input(TensorUsage::IFM1)->slice = TensorSlice(scalarShape.WithZeros(), scalarShape);
+    auto ops = DecomposeElementwise(ctx, std::move(op));
+    REQUIRE(ops.size() == 1);
+    REQUIRE(ops[0]->Input(TensorUsage::IFM0)->SliceShape() == Shape(1, 12, 4));
+    REQUIRE(ops[0]->Output(TensorUsage::OFM)->SliceShape() == Shape(1, 12, 4));
+    const auto *scalar = ops[0]->Input(TensorUsage::IFM1);
+    REQUIRE(scalar->shape == scalarShape);
+    REQUIRE(scalar->slice.shape == scalarShape);
+    REQUIRE(scalar->slice.offset == scalarShape.WithZeros());
+}
+
+TEST_CASE("test_scheduler_decompose - sliced batch broadcast retains all output batches")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto ctx = DecompositionContext(arch.get());
+    const auto slicedUsage = GENERATE(TensorUsage::IFM0, TensorUsage::IFM1);
+    const Shape fullShape(9, 5, 33, 17);
+    const Shape sliceShape(1, 5, 33, 17);
+    auto op = CreateOperation(OpType::Add, fullShape, fullShape, fullShape);
+    op->Input(slicedUsage)->slice = TensorSlice(Shape(4, 0, 0, 0), sliceShape);
+    auto ops = DecomposeElementwise(ctx, std::move(op));
+    REQUIRE(ops.size() == 9);
+    for ( int i = 0; i < int(ops.size()); ++i )
+    {
+        REQUIRE(ops[i]->Output(TensorUsage::OFM)->slice.offset == Shape(i, 0, 0, 0));
+        REQUIRE(ops[i]->Output(TensorUsage::OFM)->SliceShape() == sliceShape);
+        REQUIRE(ops[i]->Input(slicedUsage)->slice.offset == Shape(4, 0, 0, 0));
+        REQUIRE(ops[i]->Input(slicedUsage)->SliceShape() == sliceShape);
+    }
+}
+
+TEST_CASE("test_scheduler_decompose - multiple partial slices remain unmodified")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto ctx = DecompositionContext(arch.get());
+    const bool slicedOutput = GENERATE(false, true);
+    const Shape fullShape(2, 2, 3, 8);
+    const Shape sliceShape(2, 2, 3, 4);
+    auto op = CreateOperation(OpType::Add, fullShape, slicedOutput ? sliceShape : fullShape, slicedOutput ? fullShape : sliceShape);
+    op->Input(TensorUsage::IFM0)->slice = TensorSlice(Shape(0, 0, 0, 2), sliceShape);
+    auto *second = slicedOutput ? op->Output(TensorUsage::OFM) : op->Input(TensorUsage::IFM1);
+    second->slice = TensorSlice(Shape(0, 0, 0, 2), sliceShape);
+    auto ops = DecomposeElementwise(ctx, std::move(op));
+    REQUIRE(ops.size() == 2);
+    for ( int i = 0; i < int(ops.size()); ++i )
+    {
+        const auto *ifm0 = ops[i]->Input(TensorUsage::IFM0);
+        REQUIRE(ifm0->shape == fullShape);
+        REQUIRE(ifm0->slice.offset == Shape(i, 0, 0, 2));
+        REQUIRE(ifm0->slice.shape == sliceShape.WithBatch(1));
+        second = slicedOutput ? ops[i]->Output(TensorUsage::OFM) : ops[i]->Input(TensorUsage::IFM1);
+        REQUIRE(second->shape == fullShape);
+        REQUIRE(second->slice.offset == Shape(i, 0, 0, 2));
+        REQUIRE(second->slice.shape == sliceShape.WithBatch(1));
+    }
+}
+
+TEST_CASE("test_scheduler_decompose - sliced Rescale retains spatial and channel axes")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    auto ctx = DecompositionContext(arch.get());
+    const Shape fullShape(3, 14, 9, 9);
+    const Shape sliceShape(2, 14, 9, 9);
+    auto op = CreateOperation(OpType::Rescale, sliceShape, fullShape);
+    op->Input(TensorUsage::IFM0)->slice = TensorSlice(sliceShape.WithZeros(), sliceShape);
+    op->Output(TensorUsage::OFM)->slice = TensorSlice(Shape(1, 0, 0, 0), sliceShape);
+    auto ops = DecomposeElementwise(ctx, std::move(op));
+    REQUIRE(ops.size() == 2);
+    for ( int i = 0; i < int(ops.size()); ++i )
+    {
+        const auto *ifm0 = ops[i]->Input(TensorUsage::IFM0);
+        const auto *ofm = ops[i]->Output(TensorUsage::OFM);
+        REQUIRE(ifm0->shape == sliceShape);
+        REQUIRE(ifm0->slice.shape == sliceShape.WithBatch(1));
+        REQUIRE(ifm0->slice.offset == Shape(i, 0, 0, 0));
+        REQUIRE(ofm->shape == fullShape);
+        REQUIRE(ofm->slice.shape == sliceShape.WithBatch(1));
+        REQUIRE(ofm->slice.offset == Shape(i + 1, 0, 0, 0));
+    }
+}
+
 TEST_CASE("test_scheduler_decompose")
 {
     auto arch = CreateArchDefault<ArchEthosU85>(1024);

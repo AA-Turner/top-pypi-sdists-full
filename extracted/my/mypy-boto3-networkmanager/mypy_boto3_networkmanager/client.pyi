@@ -42,6 +42,7 @@ from .paginator import (
     GetNetworkRoutesPaginator,
     GetNetworkTelemetryPaginator,
     GetSitesPaginator,
+    GetSseConnectRoutesPaginator,
     GetTransitGatewayConnectPeerAssociationsPaginator,
     GetTransitGatewayRegistrationsPaginator,
     ListAttachmentNatConfigurationsPaginator,
@@ -57,6 +58,9 @@ from .paginator import (
     ListCoreNetworkRoutingInformationPaginator,
     ListCoreNetworksPaginator,
     ListPeeringsPaginator,
+    ListSseConnectsPaginator,
+    ListSseConnectTransitGatewayAttachmentsPaginator,
+    ListSSERegionsPaginator,
 )
 from .type_defs import (
     AcceptAttachmentRequestTypeDef,
@@ -95,6 +99,12 @@ from .type_defs import (
     CreateSiteResponseTypeDef,
     CreateSiteToSiteVpnAttachmentRequestTypeDef,
     CreateSiteToSiteVpnAttachmentResponseTypeDef,
+    CreateSseConnectAttachmentRequestTypeDef,
+    CreateSseConnectAttachmentResponseTypeDef,
+    CreateSseConnectRequestTypeDef,
+    CreateSseConnectResponseTypeDef,
+    CreateSseConnectTransitGatewayAttachmentRequestTypeDef,
+    CreateSseConnectTransitGatewayAttachmentResponseTypeDef,
     CreateTransitGatewayPeeringRequestTypeDef,
     CreateTransitGatewayPeeringResponseTypeDef,
     CreateTransitGatewayRouteTableAttachmentRequestTypeDef,
@@ -126,6 +136,10 @@ from .type_defs import (
     DeleteResourcePolicyRequestTypeDef,
     DeleteSiteRequestTypeDef,
     DeleteSiteResponseTypeDef,
+    DeleteSseConnectRequestTypeDef,
+    DeleteSseConnectResponseTypeDef,
+    DeleteSseConnectTransitGatewayAttachmentRequestTypeDef,
+    DeleteSseConnectTransitGatewayAttachmentResponseTypeDef,
     DeregisterTransitGatewayRequestTypeDef,
     DeregisterTransitGatewayResponseTypeDef,
     DescribeGlobalNetworksRequestTypeDef,
@@ -191,6 +205,14 @@ from .type_defs import (
     GetSitesResponseTypeDef,
     GetSiteToSiteVpnAttachmentRequestTypeDef,
     GetSiteToSiteVpnAttachmentResponseTypeDef,
+    GetSseConnectAttachmentRequestTypeDef,
+    GetSseConnectAttachmentResponseTypeDef,
+    GetSseConnectRequestTypeDef,
+    GetSseConnectResponseTypeDef,
+    GetSseConnectRoutesRequestTypeDef,
+    GetSseConnectRoutesResponseTypeDef,
+    GetSseConnectTransitGatewayAttachmentRequestTypeDef,
+    GetSseConnectTransitGatewayAttachmentResponseTypeDef,
     GetTransitGatewayConnectPeerAssociationsRequestTypeDef,
     GetTransitGatewayConnectPeerAssociationsResponseTypeDef,
     GetTransitGatewayPeeringRequestTypeDef,
@@ -229,6 +251,12 @@ from .type_defs import (
     ListOrganizationServiceAccessStatusResponseTypeDef,
     ListPeeringsRequestTypeDef,
     ListPeeringsResponseTypeDef,
+    ListSseConnectsRequestTypeDef,
+    ListSseConnectsResponseTypeDef,
+    ListSseConnectTransitGatewayAttachmentsRequestTypeDef,
+    ListSseConnectTransitGatewayAttachmentsResponseTypeDef,
+    ListSSERegionsRequestTypeDef,
+    ListSSERegionsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     PutAttachmentRoutingPolicyLabelRequestTypeDef,
@@ -270,6 +298,8 @@ from .type_defs import (
     UpdateNetworkResourceMetadataResponseTypeDef,
     UpdateSiteRequestTypeDef,
     UpdateSiteResponseTypeDef,
+    UpdateSseConnectRequestTypeDef,
+    UpdateSseConnectResponseTypeDef,
     UpdateVpcAttachmentRequestTypeDef,
     UpdateVpcAttachmentResponseTypeDef,
 )
@@ -286,6 +316,7 @@ class Exceptions(BaseClientExceptions):
     ClientError: type[BotocoreClientError]
     ConflictException: type[BotocoreClientError]
     CoreNetworkPolicyException: type[BotocoreClientError]
+    DryRunOperation: type[BotocoreClientError]
     InternalServerException: type[BotocoreClientError]
     ResourceNotFoundException: type[BotocoreClientError]
     ServiceQuotaExceededException: type[BotocoreClientError]
@@ -510,6 +541,36 @@ class NetworkManagerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#create_site_to_site_vpn_attachment)
         """
 
+    def create_sse_connect(
+        self, **kwargs: Unpack[CreateSseConnectRequestTypeDef]
+    ) -> CreateSseConnectResponseTypeDef:
+        """
+        Creates an Amazon VPC SSE connect (SSE connect).
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_sse_connect.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#create_sse_connect)
+        """
+
+    def create_sse_connect_attachment(
+        self, **kwargs: Unpack[CreateSseConnectAttachmentRequestTypeDef]
+    ) -> CreateSseConnectAttachmentResponseTypeDef:
+        """
+        Creates an attachment between an SSE connect and a Cloud WAN core network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_sse_connect_attachment.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#create_sse_connect_attachment)
+        """
+
+    def create_sse_connect_transit_gateway_attachment(
+        self, **kwargs: Unpack[CreateSseConnectTransitGatewayAttachmentRequestTypeDef]
+    ) -> CreateSseConnectTransitGatewayAttachmentResponseTypeDef:
+        """
+        Creates an attachment between an SSE connect and a transit gateway.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/create_sse_connect_transit_gateway_attachment.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#create_sse_connect_transit_gateway_attachment)
+        """
+
     def create_transit_gateway_peering(
         self, **kwargs: Unpack[CreateTransitGatewayPeeringRequestTypeDef]
     ) -> CreateTransitGatewayPeeringResponseTypeDef:
@@ -664,6 +725,26 @@ class NetworkManagerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_site.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#delete_site)
+        """
+
+    def delete_sse_connect(
+        self, **kwargs: Unpack[DeleteSseConnectRequestTypeDef]
+    ) -> DeleteSseConnectResponseTypeDef:
+        """
+        Deletes an SSE connect.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_sse_connect.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#delete_sse_connect)
+        """
+
+    def delete_sse_connect_transit_gateway_attachment(
+        self, **kwargs: Unpack[DeleteSseConnectTransitGatewayAttachmentRequestTypeDef]
+    ) -> DeleteSseConnectTransitGatewayAttachmentResponseTypeDef:
+        """
+        Deletes an SSE connect transit gateway attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/delete_sse_connect_transit_gateway_attachment.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#delete_sse_connect_transit_gateway_attachment)
         """
 
     def deregister_transit_gateway(
@@ -995,6 +1076,49 @@ class NetworkManagerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_sites)
         """
 
+    def get_sse_connect(
+        self, **kwargs: Unpack[GetSseConnectRequestTypeDef]
+    ) -> GetSseConnectResponseTypeDef:
+        """
+        Returns information about an SSE connect, including its state, link status,
+        Regions, and peer health.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sse_connect.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_sse_connect)
+        """
+
+    def get_sse_connect_attachment(
+        self, **kwargs: Unpack[GetSseConnectAttachmentRequestTypeDef]
+    ) -> GetSseConnectAttachmentResponseTypeDef:
+        """
+        Returns information about an attachment between an SSE connect and a Cloud WAN
+        core network.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sse_connect_attachment.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_sse_connect_attachment)
+        """
+
+    def get_sse_connect_routes(
+        self, **kwargs: Unpack[GetSseConnectRoutesRequestTypeDef]
+    ) -> GetSseConnectRoutesResponseTypeDef:
+        """
+        Lists the routes of an SSE connect in a Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sse_connect_routes.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_sse_connect_routes)
+        """
+
+    def get_sse_connect_transit_gateway_attachment(
+        self, **kwargs: Unpack[GetSseConnectTransitGatewayAttachmentRequestTypeDef]
+    ) -> GetSseConnectTransitGatewayAttachmentResponseTypeDef:
+        """
+        Returns information about an SSE connect transit gateway attachment, including
+        the ID of the underlying transit gateway attachment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_sse_connect_transit_gateway_attachment.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_sse_connect_transit_gateway_attachment)
+        """
+
     def get_transit_gateway_connect_peer_associations(
         self, **kwargs: Unpack[GetTransitGatewayConnectPeerAssociationsRequestTypeDef]
     ) -> GetTransitGatewayConnectPeerAssociationsResponseTypeDef:
@@ -1189,6 +1313,36 @@ class NetworkManagerClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_peerings.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#list_peerings)
+        """
+
+    def list_sse_regions(
+        self, **kwargs: Unpack[ListSSERegionsRequestTypeDef]
+    ) -> ListSSERegionsResponseTypeDef:
+        """
+        Lists the Regions where an SSE provider is available.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_sse_regions.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#list_sse_regions)
+        """
+
+    def list_sse_connect_transit_gateway_attachments(
+        self, **kwargs: Unpack[ListSseConnectTransitGatewayAttachmentsRequestTypeDef]
+    ) -> ListSseConnectTransitGatewayAttachmentsResponseTypeDef:
+        """
+        Lists the SSE connect transit gateway attachments in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_sse_connect_transit_gateway_attachments.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#list_sse_connect_transit_gateway_attachments)
+        """
+
+    def list_sse_connects(
+        self, **kwargs: Unpack[ListSseConnectsRequestTypeDef]
+    ) -> ListSseConnectsResponseTypeDef:
+        """
+        Lists the SSE connects in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/list_sse_connects.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#list_sse_connects)
         """
 
     def list_tags_for_resource(
@@ -1405,6 +1559,16 @@ class NetworkManagerClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#update_site)
         """
 
+    def update_sse_connect(
+        self, **kwargs: Unpack[UpdateSseConnectRequestTypeDef]
+    ) -> UpdateSseConnectResponseTypeDef:
+        """
+        Updates the description or the Regions of an SSE connect.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/update_sse_connect.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#update_sse_connect)
+        """
+
     def update_vpc_attachment(
         self, **kwargs: Unpack[UpdateVpcAttachmentRequestTypeDef]
     ) -> UpdateVpcAttachmentResponseTypeDef:
@@ -1582,6 +1746,17 @@ class NetworkManagerClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_sse_connect_routes"]
+    ) -> GetSseConnectRoutesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["get_transit_gateway_connect_peer_associations"]
     ) -> GetTransitGatewayConnectPeerAssociationsPaginator:
         """
@@ -1738,6 +1913,39 @@ class NetworkManagerClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_peerings"]
     ) -> ListPeeringsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_sse_regions"]
+    ) -> ListSSERegionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_sse_connect_transit_gateway_attachments"]
+    ) -> ListSseConnectTransitGatewayAttachmentsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/networkmanager/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_networkmanager/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_sse_connects"]
+    ) -> ListSseConnectsPaginator:
         """
         Create a paginator for an operation.
 

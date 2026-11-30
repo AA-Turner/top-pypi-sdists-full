@@ -1,20 +1,20 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: flask-marshmallow
-Version: 1.5.0
+Version: 1.6.0
 Summary: Flask + marshmallow for beautiful APIs
 Maintainer-email: Steven Loria <oss@stevenloria.com>, Stephen Rosen <sirosen0@gmail.com>
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-Expression: MIT
 Classifier: Environment :: Web Environment
 Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: English
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
 License-File: LICENSE
 Requires-Dist: Flask>=2.2
@@ -24,6 +24,7 @@ Requires-Dist: marshmallow-sqlalchemy>=1.4.0 ; extra == "sqlalchemy"
 Project-URL: Funding, https://opencollective.com/marshmallow
 Project-URL: Issues, https://github.com/marshmallow-code/flask-marshmallow/issues
 Provides-Extra: sqlalchemy
+Import-Name: flask_marshmallow
 
 *****************
 Flask-Marshmallow

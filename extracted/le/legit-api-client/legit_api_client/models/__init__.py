@@ -231,7 +231,6 @@ from legit_api_client.models.scan_now_status_actor import ScanNowStatusActor
 from legit_api_client.models.scan_now_target_status import ScanNowTargetStatus
 from legit_api_client.models.scan_now_trigger_error import ScanNowTriggerError
 from legit_api_client.models.scan_now_trigger_error_reason import ScanNowTriggerErrorReason
-from legit_api_client.models.scan_now_trigger_status import ScanNowTriggerStatus
 from legit_api_client.models.scanned_entity_type import ScannedEntityType
 from legit_api_client.models.scm_type import ScmType
 from legit_api_client.models.sdlc_asset_dto import SdlcAssetDto

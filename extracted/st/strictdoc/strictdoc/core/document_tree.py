@@ -1,9 +1,9 @@
 from typing import Dict, List, Optional
 
-from strictdoc.backend.sdoc.models.document import SDocDocument
-from strictdoc.backend.sdoc.models.document_grammar import DocumentGrammar
 from strictdoc.core.file_system.file_tree import FileTree
 from strictdoc.core.file_system.source_tree import SourceTree
+from strictdoc.formats.sdoc.models.document import SDocDocument
+from strictdoc.formats.sdoc.models.document_grammar import DocumentGrammar
 
 
 class DocumentTree:
@@ -42,11 +42,6 @@ class DocumentTree:
 
     def get_document_by_path(self, doc_full_path: str) -> SDocDocument:
         document = self.map_docs_by_paths[doc_full_path]
-        return document
-
-    def get_document_by_rel_path(self, doc_rel_path: str) -> SDocDocument:
-        assert isinstance(doc_rel_path, str), doc_rel_path
-        document = self.map_docs_by_rel_paths[doc_rel_path]
         return document
 
     def get_grammar_by_filename(

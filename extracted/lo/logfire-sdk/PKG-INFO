@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: logfire-sdk
-Version: 6.0.1
+Version: 6.1.0
 Summary: The best Python observability tool! 🪵🔥
 Project-URL: Homepage, https://pydantic.dev/logfire
 Project-URL: Source, https://github.com/pydantic/logfire
@@ -24,14 +24,13 @@ Classifier: Operating System :: Unix
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: certifi>=2026.10.19
 Requires-Dist: executing>=2.0.1
 Requires-Dist: opentelemetry-api<1.46.0,>=1.39.0
@@ -42,7 +41,6 @@ Requires-Dist: opentelemetry-semantic-conventions<0.67b0,>=0.60b0
 Requires-Dist: protobuf>=4.23.4
 Requires-Dist: requests>=2.31.0
 Requires-Dist: rich>=13.4.2
-Requires-Dist: tomli>=2.0.1; python_version < '3.11'
 Requires-Dist: typing-extensions>=4.13.0
 Provides-Extra: agent-sandboxes
 Requires-Dist: pydantic-monty-client>=1.6.0; extra == 'agent-sandboxes'
@@ -74,7 +72,7 @@ Requires-Dist: opentelemetry-instrumentation-fastapi>=0.42b0; extra == 'fastapi'
 Provides-Extra: flask
 Requires-Dist: opentelemetry-instrumentation-flask>=0.42b0; extra == 'flask'
 Provides-Extra: fleet
-Requires-Dist: logfire-fleet-otel<0.3,>=0.2.1; (python_version >= '3.11') and extra == 'fleet'
+Requires-Dist: logfire-fleet-otel<0.3,>=0.2.1; extra == 'fleet'
 Provides-Extra: gateway
 Requires-Dist: httpx>=0.27.0; extra == 'gateway'
 Requires-Dist: starlette>=0.37.0; extra == 'gateway'

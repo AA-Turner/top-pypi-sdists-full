@@ -25,7 +25,9 @@ from .invdes import (
     ConicFilter,
     ErosionDilationPenalty,
     FilterAndProject,
+    FilterAndProjectResult,
     GaussianFilter,
+    LengthScaleConstraint,
     grey_indicator,
     initialize_params_from_simulation,
     make_circular_filter,
@@ -35,6 +37,7 @@ from .invdes import (
     make_filter,
     make_filter_and_project,
     make_gaussian_filter,
+    make_length_scale_constraint,
     ramp_projection,
     smoothed_projection,
     symmetrize_diagonal,
@@ -42,17 +45,42 @@ from .invdes import (
     symmetrize_rotation,
     tanh_projection,
 )
-from .optimizers import Adam, adam, apply_updates, optimize
+from .optimizers import (
+    Adam,
+    adam,
+    apply_updates,
+    optimize,
+)
 from .primitives import gaussian_filter, interpolate_spline
+from .safe_update import (
+    BacktrackingSafeUpdate,
+    BatchedConstraintChecker,
+    ConstraintChecker,
+    CoordinateRecovery,
+    SafeUpdate,
+    SafeUpdateResult,
+    ScalarConstraintChecker,
+    SpeculativePrefixRecovery,
+)
 from .utilities import chain, get_kernel_size_px, make_kernel, scalar_objective
 
 __all__ = [
     "Adam",
+    "BacktrackingSafeUpdate",
+    "BatchedConstraintChecker",
     "CircularFilter",
     "ConicFilter",
+    "ConstraintChecker",
+    "CoordinateRecovery",
     "ErosionDilationPenalty",
     "FilterAndProject",
+    "FilterAndProjectResult",
     "GaussianFilter",
+    "LengthScaleConstraint",
+    "SafeUpdate",
+    "SafeUpdateResult",
+    "ScalarConstraintChecker",
+    "SpeculativePrefixRecovery",
     "adam",
     "add_at",
     "apply_updates",
@@ -78,6 +106,7 @@ __all__ = [
     "make_filter_and_project",
     "make_gaussian_filter",
     "make_kernel",
+    "make_length_scale_constraint",
     "morphological_gradient",
     "morphological_gradient_external",
     "morphological_gradient_internal",

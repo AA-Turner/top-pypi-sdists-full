@@ -30,23 +30,10 @@
 namespace regor
 {
 
-namespace
+void PrintAllocation(const MemArea &memArea, LiveRangeGraph &lrGraph, Address totalSize, Address sizeLimit)
 {
-
-// Implementation of the linear allocator
-Address LinearAllocateLiveRanges(LiveRangeGraph &lrGraph, int alignment)
-{
-    Address address = 0;
-    for ( const auto &lr : lrGraph.LiveRanges() )
-    {
-        lr->SetAddress(address);
-        address += RoundAway<int>(lr->size, alignment);
-    }
-    return address;
-}
-
-void PrintAllocation(LiveRangeGraph &lrGraph, Address totalSize)
-{
+    LOG_PRINT("{0:#^{1}}\n", "", 80);
+    LOG_PRINT("Allocation, memory {}, usage mask: {}\n", memArea.memory->Name(), memArea.usage.ToString());
     LOG_PRINT("{0:10} - {1:10}: {2:>10} - {3:>10}: {4:11}: {5:12}: {6:14} : {7}\n", "Start Time", "End Time",
         "Start Addr", "End Addr", "Tensor Size", "Memory Usage", "Format", "Name");
     const auto &ref_lrs = lrGraph.LiveRanges();
@@ -76,6 +63,7 @@ void PrintAllocation(LiveRangeGraph &lrGraph, Address totalSize)
         }
     }
 
+    bool coloured = Logging::Out.Supports(Logging::LogContext::CAP_COLOUR);
     for ( const auto &lr : lrs )
     {
         if ( lr->tensors.empty() )
@@ -89,32 +77,16 @@ void PrintAllocation(LiveRangeGraph &lrGraph, Address totalSize)
         std::sort(tensors.begin(), tensors.end(), [](const auto *a, const auto *b) { return a->Name() < b->Name(); });
         for ( const auto &tens : tensors )
         {
-            LOG_PRINT("{0:10} - {1:10}: {2:#10x} - {3:#10x}: {4:11}: {5:12}: {6:14} : {7}\n", lr->startTime, lr->endTime, address,
-                address + lr->size, lr->size, peakUsageDuringLiveRange, EnumToString<TensorFormat>(tens->format), tens->Name());
+            bool fits = address + lr->size <= sizeLimit;
+            LOG_PRINT("{0:10} - {1:10}: {2:#10x} - {3:#10x}: {4:11}: {5:12}: {6:14} : {7} {8}\n", lr->startTime, lr->endTime,
+                address, address + lr->size, lr->size, peakUsageDuringLiveRange, EnumToString<TensorFormat>(tens->format),
+                tens->Name(), StyledText{fits ? "" : "[*NO FIT*]", fmt::fg(fmt::color::red), !fits && coloured});
         }
     }
-    LOG_PRINT("Allocation Peak Tensor Size: {} bytes == {} KiB\n", totalSize, double(totalSize) / 1024.0);
+    LOG_PRINT("Allocation Peak Tensor Size: {} bytes == {:.2f} KiB\n", totalSize, double(totalSize) / 1024.0);
 }
 
-Address Allocate(LiveRangeGraph &lrGraph, const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps,
-    Schedule *schedule, const MemArea &targetMemory, TensorAllocator allocator, int alignment, Address sizeLimit)
-{
-    lrGraph.ExtractLiveRangesFromCascades(schedOps, schedule, targetMemory, false);
-    Address totalSize = 0;
-    if ( allocator == TensorAllocator::LinearAlloc )
-    {
-        totalSize = LinearAllocateLiveRanges(lrGraph, alignment);
-    }
-    else if ( allocator == TensorAllocator::HillClimb )
-    {
-        totalSize = HillClimbAllocateLiveRanges(lrGraph, alignment, sizeLimit);
-    }
-    return totalSize;
-}
-
-}  // namespace
-
-Address IncrementalLinearAllocator::Allocate(LiveRangeGraph *lrGraph, int alignment, bool verboseAllocation)
+Address IncrementalLinearAllocator::Allocate(LiveRangeGraph *lrGraph, int alignment)
 {
     for ( const auto &lr : lrGraph->LiveRanges() )
     {
@@ -135,27 +107,29 @@ Address IncrementalLinearAllocator::Allocate(LiveRangeGraph *lrGraph, int alignm
             }
         }
     }
-    if ( verboseAllocation )
-    {
-        LOG_PRINT("{0:#^{1}}\n", "", 80);
-        LOG_PRINT("Tensor Allocation for {}:\n", _name);
-        PrintAllocation(*lrGraph, _highestAddress);
-    }
+
     return _highestAddress;
 }
 
-void AllocateTensors(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule, LiveRangeGraph &lrGraph,
-    const MemArea &memArea, TensorAllocator allocator, int alignment, bool verboseAllocation, Address sizeLimit)
+Address AllocateTensors(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule,
+    LiveRangeGraph &lrGraph, const MemArea &memArea, TensorAllocator allocator, int alignment, Address sizeLimit)
 {
-    auto totalSize = Allocate(lrGraph, schedOps, schedule, memArea, allocator, alignment, sizeLimit);
-    if ( verboseAllocation )
+    lrGraph.ExtractLiveRangesFromCascades(schedOps, schedule, memArea, false);
+    Address totalSize = 0;
+    if ( allocator == TensorAllocator::LinearAlloc )
     {
-        LOG_PRINT("{0:#^{1}}\n", "", 80);
-        LOG_PRINT("Allocation, memory {}, usage mask: {}\n", memArea.memory->Name(), memArea.usage.ToString());
-        PrintAllocation(lrGraph, totalSize);
+        for ( const auto &lr : lrGraph.LiveRanges() )
+        {
+            lr->SetAddress(totalSize);
+            totalSize += RoundAway<Address>(lr->size, alignment);
+        }
     }
-    assert(totalSize <= std::numeric_limits<int>::max() && "Memory usage overflow");
-    schedule->memoryUsage[memArea] = int(totalSize);
+    else if ( allocator == TensorAllocator::HillClimb )
+    {
+        totalSize = HillClimbAllocateLiveRanges(lrGraph, alignment, sizeLimit);
+    }
+    schedule->memoryUsage[memArea] = totalSize;
+    return totalSize;
 }
 
 }  // namespace regor

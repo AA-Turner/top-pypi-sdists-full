@@ -48,6 +48,7 @@ protected:
     Architecture *_arch = nullptr;
     DecompositionContext _ctx;
     bool _disableChaining = false;
+    bool _separatePersistentRegion = false;
     std::vector<std::unique_ptr<SchedulerOperation>> _schedList;
     std::unordered_map<Tensor *, std::shared_ptr<SchedulerTensor>> _tensorMap;
     std::unordered_map<Hash128, UniqueId> _bufferEquivalenceIdMap;
@@ -55,7 +56,8 @@ protected:
     const Graph *_graph = nullptr;
 
 public:
-    SchedulerPacking(Architecture *arch, bool disableChaining, const std::unordered_map<UniqueId, UniqueId> &tensorEquivalenceIdMap);
+    SchedulerPacking(Architecture *arch, bool disableChaining,
+        const std::unordered_map<UniqueId, UniqueId> &tensorEquivalenceIdMap, bool separatePersistentRegion = false);
 
 public:
     std::vector<std::unique_ptr<SchedulerOperation>> Process(const Graph *graph);
@@ -71,7 +73,8 @@ private:
     void PackOperations();
     void ReorderOperations();
 
-    int CanPack(const SchedulerOperation *schedOp, const SchedulerOperation *prevOp, const SchedulerOperation *op, const int prevOpKey) const;
+    bool CanPack(const SchedulerOperation *schedOp, const SchedulerOperation *prevOp,
+        const SchedulerOperation *lastNonFusedOp, const SchedulerOperation *op) const;
     void InitSchedulerConnection(SchedulerConnection *schedConn, TensorUsage usage,
         const std::shared_ptr<SchedulerTensor> &tensor, const TensorConnection &conn);
     void InitSchedulerTensor(SchedulerTensor *schedTensor, Tensor *tensor);

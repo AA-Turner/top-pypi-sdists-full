@@ -695,7 +695,8 @@ OIIO_PLUGIN_EXPORTS_END
 // For TIFF 4.4 and earlier, we need someplace to store an error message from
 // the global TIFF error handler. To avoid thread oddities, we have the
 // storage area buffering error messages be thread-specific.
-static thread_local std::string thread_error_msg;
+OIIO_TLS_OBJECT(thread_error_msg, std::string)
+
 static atomic_int handler_set;
 static spin_mutex handler_mutex;
 
@@ -704,7 +705,7 @@ static spin_mutex handler_mutex;
 std::string&
 oiio_tiff_last_error()
 {
-    return thread_error_msg;
+    return thread_error_msg();
 }
 
 
@@ -1429,6 +1430,8 @@ TIFFInput::readspec(bool read_meta)
         }
         if (m_photometric == PHOTOMETRIC_SEPARATED)
             m_spec.alpha_channel = -1;  // ignore alpha in CMYK
+        if (m_spec.alpha_channel >= m_spec.nchannels)
+            m_spec.alpha_channel = -1;
         if (m_spec.alpha_channel >= 0
             && m_spec.alpha_channel < m_spec.nchannels) {
             while (m_spec.channelnames.size() < size_t(m_spec.nchannels))
@@ -1485,8 +1488,8 @@ TIFFInput::readspec(bool read_meta)
     if (s)
         m_emulate_mipmap = true;
     if (s && !strcmp(s, "Shadow")) {
-        for (int c = 0; c < m_spec.nchannels; ++c)
-            m_spec.channelnames[c] = "z";
+        for (auto& name : m_spec.channelnames)
+            name = "z";
     }
 
     // Set miplevels attribute in MIP emulation case (m_emulate_mipmap = true).
@@ -1795,6 +1798,11 @@ TIFFInput::readspec_photometric()
         m_spec.format = TypeDesc::UINT8;
         m_spec.channelformats.clear();
         m_photometric = PHOTOMETRIC_RGB;
+        // The RGBA interface yields at most 4 channels per pixel.
+        if (m_spec.nchannels > 4) {
+            m_spec.nchannels = 4;
+            m_spec.channelnames.resize(4);
+        }
     }
 
     // If we're not using the RGBA interface, but we have one of these
@@ -2693,19 +2701,22 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
         // If we're not parallelizing, just loop over the tiles and read each
         // one individually.
         std::unique_ptr<std::byte[]> pels(new std::byte[tile_bytes]);
-        for (int z = zbegin; z < zend; z += m_spec.tile_depth) {
-            for (int y = ybegin; y < yend; y += m_spec.tile_height) {
-                for (int x = xbegin; x < xend; x += m_spec.tile_width) {
+        // Copy only the part of each edge tile inside the rectangle.
+        for (int z = zbegin, zd = 0; z < zend; z += zd) {
+            zd = std::min(zend - z, std::max(1, m_spec.tile_depth));
+            for (int y = ybegin, yh = 0; y < yend; y += yh) {
+                yh = std::min(yend - y, m_spec.tile_height);
+                for (int x = xbegin, xw = 0; x < xend; x += xw) {
+                    xw      = std::min(xend - x, m_spec.tile_width);
                     bool ok = read_native_tile_locked(subimage, miplevel, x, y,
                                                       z,
                                                       make_span(pels.get(),
                                                                 tile_bytes));
                     if (!ok)
                         return false;
-                    copy_image(m_spec.nchannels, m_spec.tile_width,
-                               m_spec.tile_height, m_spec.tile_depth,
-                               pels.get(), size_t(pixel_bytes), pixel_bytes,
-                               tileystride, tilezstride,
+                    copy_image(m_spec.nchannels, xw, yh, zd, pels.get(),
+                               size_t(pixel_bytes), pixel_bytes, tileystride,
+                               tilezstride,
                                data.data() + (z - zbegin) * zstride
                                    + (y - ybegin) * ystride
                                    + (x - xbegin) * pixel_bytes,
@@ -2719,8 +2730,8 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
     // Make room for, and read the raw (still compressed) tiles. As each one
     // is read, kick off the decompress and any other extras, to execute in
     // parallel.
-    int tilevals  = m_spec.tile_pixels() * m_spec.nchannels;
-    size_t cbound = compressBound((uLong)tile_bytes);
+    imagesize_t tilevals = m_spec.tile_pixels() * m_spec.nchannels;
+    size_t cbound        = compressBound((uLong)tile_bytes);
     std::unique_ptr<char[]> compressed_scratch(new char[cbound * ntiles]);
     std::unique_ptr<char[]> scratch(new char[tile_bytes * ntiles]);
     task_set tasks(pool);
@@ -2729,10 +2740,12 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
     // Strutil::printf ("Parallel tile case %d %d  %d %d  %d %d\n",
     //                  xbegin, xend, ybegin, yend, zbegin, zend);
     size_t tileidx = 0;
-    for (int z = zbegin; z < zend; z += m_spec.tile_depth) {
-        for (int y = ybegin; ok && y < yend; y += m_spec.tile_height) {
-            for (int x = xbegin; ok && x < xend;
-                 x += m_spec.tile_width, ++tileidx) {
+    for (int z = zbegin, zd = 0; z < zend; z += zd) {
+        zd = std::min(zend - z, std::max(1, m_spec.tile_depth));
+        for (int y = ybegin, yh = 0; ok && y < yend; y += yh) {
+            yh = std::min(yend - y, m_spec.tile_height);
+            for (int x = xbegin, xw = 0; ok && x < xend; x += xw, ++tileidx) {
+                xw         = std::min(xend - x, m_spec.tile_width);
                 char* cbuf = compressed_scratch.get() + tileidx * cbound;
                 char* ubuf = scratch.get() + tileidx * tile_bytes;
                 auto csize = TIFFReadRawTile(m_tif, tile_index(x, y, z), cbuf,
@@ -2756,10 +2769,9 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
                                               &ok);
                     if (out->m_photometric == PHOTOMETRIC_MINISWHITE)
                         out->invert_photometric(tilevals, ubuf);
-                    copy_image(out->m_spec.nchannels, out->m_spec.tile_width,
-                               out->m_spec.tile_height, out->m_spec.tile_depth,
-                               ubuf, size_t(pixel_bytes), pixel_bytes,
-                               tileystride, tilezstride,
+                    copy_image(out->m_spec.nchannels, xw, yh, zd, ubuf,
+                               size_t(pixel_bytes), pixel_bytes, tileystride,
+                               tilezstride,
                                data.data() + (z - zbegin) * zstride
                                    + (y - ybegin) * ystride
                                    + (x - xbegin) * pixel_bytes,
@@ -2783,8 +2795,7 @@ TIFFInput::read_native_tiles(int subimage, int miplevel, int xbegin, int xend,
         return false;
     if (!m_spec.valid_tile_range(xbegin, xend, ybegin, yend))
         return false;
-    if (!valid_raw_span_size(data, m_spec, m_spec.x, m_spec.x + m_spec.width,
-                             ybegin, yend))
+    if (!valid_raw_span_size(data, m_spec, xbegin, xend, ybegin, yend))
         return false;
 
     OIIO_DASSERT(m_spec.tile_depth == 1);
@@ -2808,8 +2819,8 @@ TIFFInput::read_native_volumetric_tiles(int subimage, int miplevel, int xbegin,
         return false;
     if (!m_spec.valid_tile_range(xbegin, xend, ybegin, yend, zbegin, zend))
         return false;
-    if (!valid_raw_span_size(data, m_spec, m_spec.x, m_spec.x + m_spec.width,
-                             ybegin, yend, zbegin, zend))
+    if (!valid_raw_span_size(data, m_spec, xbegin, xend, ybegin, yend, zbegin,
+                             zend))
         return false;
 
     OIIO_DASSERT(m_spec.tile_depth >= 1);

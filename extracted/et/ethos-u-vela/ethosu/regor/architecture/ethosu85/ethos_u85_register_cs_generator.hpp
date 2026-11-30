@@ -70,6 +70,7 @@ enum BasePointerIndex
     Mem2Mem = 3,            // base address slot for memory to memory transfer
     InputTensor = 3,        // base address index for the input tensors
     OutputTensor = 4,       // base address index for the output tensors
+    PersistentTensor = 5,   // base address index for the persistent tensors
 };
 
 enum class AccessDirection
@@ -105,6 +106,12 @@ struct LutSlot
     Address address = -1;
     int sizeBytes = -1;
     int lastUsed = 0;
+
+    // Compares LUTs; lastUsed is intentionally ignored.
+    bool Matches(const LutSlot &other) const
+    {
+        return memory == other.memory && address == other.address && sizeBytes == other.sizeBytes;
+    }
 };
 
 struct Branch
@@ -160,7 +167,7 @@ protected:
     // Returns LUT slot to be used for the given LUT operation.
     // Sets alreadyInLutMem to true if the LUT is already in SHRAM.
     int AllocateLutSlot(std::vector<LutSlot> &lutSlots, const MemArea &memArea, Address address, int lutSize,
-        int timestamp, bool &alreadyInLutMem);
+        UniqueId opId, int timestamp, bool &alreadyInLutMem);
     //----------------------------------------------------------------------
     // Scaling (OFM/IFM/IFM2_SCALE)
     //----------------------------------------------------------------------
@@ -269,7 +276,7 @@ public:
 
 private:
     ArchEthosU85 *_arch;
-    // For operations that use LUT: the LUT slot to be used
+    // Stable LUT slot assigned to each LUT operation.
     std::unordered_map<UniqueId, int> _opToLutSlot;
     // All emitted branches
     std::vector<Branch> _branches;

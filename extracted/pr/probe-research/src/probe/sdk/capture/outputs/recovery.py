@@ -348,6 +348,9 @@ def writer_gone(entry_path: str) -> dict | None:
                     body,
                     run_ref=str(run_id),
                     blocking=False,
+                    # Admitted: the `.gone` marker allows one report, so a busy lock must not
+                    # drop it (review of #6098); this helper is not a training loop.
+                    admitted=True,
                 )
                 if client is not None:
                     client._kick_drainer(force=True)

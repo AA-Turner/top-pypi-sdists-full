@@ -2380,6 +2380,68 @@ void ValidateOperator_WHILE_LOOP(const regor::Operation *op, const Context &cont
     LevelCheck_2b1mift7kqw7v(op, context);
 }
 
+void ValidateOperator_VARIABLE_WRITE(const regor::Operation *op, const Context &context)
+{
+    const Argument input1 = {Category::Input, "input1", "in_t", {0, MAX_RANK}}; /*Input tensor shape=shape*/
+    const Argument name = {
+        Category::Attribute,
+        "name",
+        "String",
+    }; /*Globally unique identifier of the variable tensor that is writing to shape=-*/
+    const std::vector<const Argument *> arguments = {
+        &input1,
+        &name,
+    };
+    const std::vector<Typesupport> typesupports = {
+        {
+            {"in_t", "i8_t"},
+        },  // 8-bit
+        {
+            {"in_t", "i16_t"},
+        },  // 16-bit
+        {
+            {"in_t", "i32_t"},
+        },  // 32-bit
+    };
+    ValidateArguments(op, arguments, typesupports, context);
+    LevelCheck_1flzmpv6hubzc(op, context);
+    RequireCheck_1nuiu459z8num(op, context);
+    RequireCheck_182ljbxwn59zs(op, context);
+    RequireCheck_2pd0619ns6vtd(op, context);
+    RequireCheck_12cwj1gynxopa(op, context);
+}
+
+void ValidateOperator_VARIABLE_READ(const regor::Operation *op, const Context &context)
+{
+    const Argument name = {
+        Category::Attribute,
+        "name",
+        "String",
+    }; /*Globally unique identifier of the variable tensor that is reading from shape=-*/
+    const Argument output1 = {Category::Output, "output1", "out_t", {0, MAX_RANK}}; /*Output tensor shape=shape*/
+    const std::vector<const Argument *> arguments = {
+        &name,
+        &output1,
+    };
+    const std::vector<Typesupport> typesupports = {
+        {
+            {"out_t", "i8_t"},
+        },  // 8-bit
+        {
+            {"out_t", "i16_t"},
+        },  // 16-bit
+        {
+            {"out_t", "i32_t"},
+        },  // 32-bit
+    };
+    ValidateArguments(op, arguments, typesupports, context);
+    LevelCheck_1flzmpv6hubzc(op, context);
+    RequireCheck_7uvvy4pqp2pj(op, context);
+    RequireCheck_2wyo0jz6whe2p(op, context);
+    RequireCheck_2pd0619ns6vtd(op, context);
+    RequireCheck_2btzv7wkv70o0(op, context);
+}
+
 }  // namespace
 namespace tosa
 {
@@ -2588,6 +2650,12 @@ void ValidateOperator_Version_1_0_0_Profile_PRO_INT(const GraphApi::GraphOperati
             break;
         case regor::OpType::While:
             ValidateOperator_WHILE_LOOP(op, context);
+            break;
+        case regor::OpType::VariableWrite:
+            ValidateOperator_VARIABLE_WRITE(op, context);
+            break;
+        case regor::OpType::VariableRead:
+            ValidateOperator_VARIABLE_READ(op, context);
             break;
         default:
             throw tosa::invalid_argument("Unsupported operator");

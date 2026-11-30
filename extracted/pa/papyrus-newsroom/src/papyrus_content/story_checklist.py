@@ -67,7 +67,7 @@ TEMPLATE_ACTOR = {"kind": ACTOR_SYSTEM, "label": "Automatically, from the templa
 #: What proves each step, in the words an editor reads after "Automatically, from ".
 EVIDENCE_SOURCES = {
     "choose": "the Story's stage", "direction": "the research direction", "research": "the research packet", "outline": "the outline",
-    "draft": "the draft version", "copy_edit": "the copy-edit check", "illustration": "the cover", "rated": "the editor's star rating", "publish": "publishing",
+    "draft": "the draft version", "fact_check": "the citation check", "copy_edit": "the copy-edit check", "illustration": "the cover", "rated": "the editor's star rating", "publish": "publishing",
 }
 
 
@@ -110,7 +110,7 @@ TRANSLATION_STEPS: tuple[Step, ...] = (
     Step(TRANSLATE_KEY, "copywriting", "Translation run", "Translated", "papyrus stories localize --story <original story> --language <language>", LIVE, False,
          "Proved by the run (or the finished copy a person imported) that saved the version: its provenance names the source version."),
     Step(FAITHFULNESS_KEY, "copywriting", "Translation run", "Checked against the original", "papyrus stories localize --story <original story> --language <language>", LIVE, False,
-         "Proved by the run's parity rules and bilingual judge. A finding that changes the meaning holds the translation: a person answers the review request the run raised."),
+         "Proved by the run's parity rules and bilingual judge. The translator agent fixes or dismisses (with a recorded reason) every finding that blocks before the run ends; finished copy a person imported with an error finding left keeps this step open."),
     Step(COPY_EDIT_KEY, "copywriting", "Translation run", "Copy-edited in its language", "papyrus stories localize --story <original story> --language <language>", LIVE, False,
          "Proved by the run's final copy-edit check of every block."),
     Step(HUMAN_REVIEW_KEY, "copywriting", "A person", "Reviewed by a person",
@@ -338,6 +338,10 @@ def evidence_text(key: str, facts: dict[str, Any]) -> str:
         return f"Item {facts['versionId']} (version {facts['versionNumber']})"
     if key == "copy_edit":
         return f"Editorial check of Item {facts['versionId']}"
+    if key == FACT_CHECK_KEY:
+        from .story_citation_check import citation_check_evidence
+
+        return citation_check_evidence(facts["metadata"], facts["body"])[1]
     if key == "illustration":
         from .story_illustration import cover_evidence
 
@@ -535,6 +539,30 @@ def _illustration_rules(client, lineage: str, key: str, state: str, actor: dict[
     return evidence
 
 
+FACT_CHECK_KEY = "fact_check"
+
+
+def _fact_check_rules(client, lineage: str, key: str, state: str, actor: dict[str, Any], evidence: str | None) -> str | None:
+    """The two rules the Fact-check step shares with Illustration: it is done only when a passing citation check of the current text is recorded (never by
+    hand), and an exception is a person's decision. Returns the evidence reference to record when it is done."""
+    if key != FACT_CHECK_KEY:
+        return evidence
+    from .story_citation_check import DONE as CHECKED, citation_check_evidence, resolution
+
+    if state == STEP_DONE:
+        facts = story_facts(client, lineage)
+        found, text = citation_check_evidence(facts["metadata"], facts["body"])
+        if found != CHECKED:
+            raise ChecklistError(f"Fact-check cannot be marked done by hand: {text}. {resolution(lineage)}")
+        return text
+    if state in NEEDS_REASON and actor.get("kind") != ACTOR_PERSON:
+        raise ChecklistError(
+            "Only a person records an exception for Fact-check (an agent fixes or cuts what it cannot verify, or asks an editor). "
+            f"An editor runs `papyrus stories step --story {lineage} --step fact_check --state {state} --reason <why>`."
+        )
+    return evidence
+
+
 RATED_KEY = "rated"
 
 
@@ -607,6 +635,7 @@ def set_step(client, lineage: str, key: str, state: str, *, actor: dict[str, Any
         raise ChecklistError("Only a person reopens a step.")
     instruction = agent_review_instruction(key, state, actor, instruction)
     evidence = _illustration_rules(client, lineage, key, state, actor, evidence)
+    evidence = _fact_check_rules(client, lineage, key, state, actor, evidence)
     evidence = _rated_rules(client, lineage, key, state, evidence)
     now = now or utc_now()
     rows = {row["stepKey"]: row for row in read_steps(client, lineage)}
@@ -752,9 +781,13 @@ def require_checklist_closed(client, item: dict[str, Any]) -> None:
         sync_checklist(client, lineage)
         rows = read_steps(client, lineage)
     titles = {key: step.title for key, step in {**STEP_BY_KEY, **procedure.by_key}.items()}
-    blocking = [row for row in open_required(rows, procedure) if row["stepKey"] not in (ILLUSTRATION_KEY, RATED_KEY)]
+    blocking = [row for row in open_required(rows, procedure) if row["stepKey"] not in (FACT_CHECK_KEY, ILLUSTRATION_KEY, RATED_KEY)]
     lines = [f"{titles[row['stepKey']]} ({row['stepKey']})" for row in blocking]
     open_steps = [{"key": row["stepKey"], "label": titles[row["stepKey"]]} for row in blocking]
+    unchecked = fact_check_problem(item, rows) if FACT_CHECK_KEY in procedure.by_key and procedure.by_key[FACT_CHECK_KEY].status == LIVE else None
+    if unchecked:
+        lines.insert(0, f"{titles[FACT_CHECK_KEY]} ({FACT_CHECK_KEY}): {unchecked}")
+        open_steps.insert(0, {"key": FACT_CHECK_KEY, "label": titles[FACT_CHECK_KEY]})
     problem = illustration_problem(client, item, rows) if ILLUSTRATION_KEY in procedure.by_key else None
     if problem:
         lines.append(f"{titles[ILLUSTRATION_KEY]} ({ILLUSTRATION_KEY}): {problem}")
@@ -767,6 +800,7 @@ def require_checklist_closed(client, item: dict[str, Any]) -> None:
         raise ChecklistError(
             "Publishing is blocked: these required steps are open: " + "; ".join(lines) + ". Mark each done, skipped with a reason or "
             f"not applicable with a reason: papyrus stories step --story {lineage} --step <step> --state <state> --reason <why>."
+            + (f" For Fact-check: {citation_check_resolution(lineage)}" if unchecked else "")
             + (f" For Illustration: {illustration_resolution(lineage)}" if problem else "")
             + (f" For Rated: {rated_resolution(lineage)}" if unrated else ""),
             open_steps,
@@ -776,16 +810,12 @@ def require_checklist_closed(client, item: dict[str, Any]) -> None:
 def _require_language_checklist_closed(client, item: dict[str, Any], lineage: str, procedure: Procedure) -> None:
     """The publish rule for a translation: the checklist of its own lineage, read at the version being published. A required step that is open, or has no row
     (a translation saved before language checklists), blocks; so does a ``human_review`` done for an earlier version, because an edit drops the review.
-    A faithfulness finding the run left (a held translation) is cleared by the person's answer to the hold, which ``localization_publish.require_publishable``
-    has already required, so it does not block twice. Rating and the cover are the original's and are not asked here."""
+    Rating and the cover are the original's and are not asked here."""
     rows = {row["stepKey"]: row for row in read_steps(client, lineage)}
     version = int(item.get("versionNumber") or 0)
-    held = (_metadata_of(item).get("localization") or {}).get("outcome") == "held"
     blocking: list[tuple[str, str]] = []
     for key in required_keys(procedure):
         row = rows.get(key)
-        if key == FAITHFULNESS_KEY and held:
-            continue
         if row is None or row.get("state") == OPEN:
             blocking.append((key, ""))
         elif procedure.by_key[key].versioned and row.get("state") == STEP_DONE and int(row.get("storyVersion") or 0) != version:
@@ -822,7 +852,7 @@ def record_translation_steps(client, record: dict[str, Any], checklist: dict[str
                 continue
             row = _apply(existing or _new_row(lineage, step.key, procedure), STEP_DONE if done else OPEN, TRANSLATION_RUN_ACTOR if done else TEMPLATE_ACTOR, now,
                          evidence=proof.get("proof") if done else None,
-                         note=None if done else "The run left a finding at error severity; a person clears the translation's hold.", story_version=version)
+                         note=None if done else "A finding at error severity is left in the text: fix it and import the copy again, or record this step skipped with the reason.", story_version=version)
         elif existing is None:
             row = _apply(_new_row(lineage, step.key, procedure), OPEN, TEMPLATE_ACTOR, now, story_version=version)
         else:
@@ -843,6 +873,25 @@ def illustration_problem(client, item: dict[str, Any], rows: list[dict[str, Any]
     if found in (COVER_DONE, COVER_NOT_REQUIRED):
         return None
     return text
+
+
+def citation_check_resolution(lineage: str) -> str:
+    from .story_citation_check import resolution
+
+    return resolution(lineage)
+
+
+def fact_check_problem(item: dict[str, Any], rows: list[dict[str, Any]]) -> str | None:
+    """Why the version being published has no passing citation check, or None. Read from that very version's metadata and text, never from the stored item
+    alone: a check recorded before the text changed does not pass. A person's exception (skipped or not applicable, with its reason) stands. A Story published
+    before the step existed has no item and is judged the same way, so its revision must be checked."""
+    from .story_citation_check import DONE as CHECKED, citation_check_evidence
+
+    step = next((row for row in rows if row["stepKey"] == FACT_CHECK_KEY), None)
+    if step is not None and step.get("state") in (SKIPPED, NOT_APPLICABLE):
+        return None
+    found, text = citation_check_evidence(_metadata_of(item), item.get("bodyMarkus") or "")
+    return None if found == CHECKED else text
 
 
 def rated_problem(client, item: dict[str, Any]) -> str | None:

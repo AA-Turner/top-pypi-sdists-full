@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: nd2
-Version: 0.12.0
+Version: 0.12.1
 Summary: Yet another nd2 (Nikon NIS Elements) file reader
 Project-URL: homepage, https://github.com/tlambert03/nd2
 Project-URL: repository, https://github.com/tlambert03/nd2
@@ -633,7 +633,6 @@ pip install -e .[dev]
 To download sample data:
 
 ```
-pip install requests
 python scripts/download_samples.py
 ```
 

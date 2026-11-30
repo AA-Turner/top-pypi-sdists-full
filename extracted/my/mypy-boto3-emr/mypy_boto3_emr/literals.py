@@ -90,6 +90,10 @@ __all__ = (
     "StepExecutionStateType",
     "StepStateChangeReasonCodeType",
     "StepStateType",
+    "SystemTableStatusType",
+    "SystemTableTypeType",
+    "SystemTablesModeType",
+    "SystemTablesPlatformType",
     "UnitType",
     "WaiterName",
 )
@@ -254,6 +258,10 @@ StepStateChangeReasonCodeType = Literal["NONE"]
 StepStateType = Literal[
     "CANCELLED", "CANCEL_PENDING", "COMPLETED", "FAILED", "INTERRUPTED", "PENDING", "RUNNING"
 ]
+SystemTableStatusType = Literal["ACTIVE", "DISABLED", "FAILED", "PROVISIONING"]
+SystemTableTypeType = Literal["JOB_LIFECYCLE", "JOB_RUNS", "SESSIONS", "SESSION_LIFECYCLE"]
+SystemTablesModeType = Literal["ALL", "NONE"]
+SystemTablesPlatformType = Literal["EMR_EC2", "EMR_EKS", "EMR_SERVERLESS"]
 UnitType = Literal[
     "BITS",
     "BITS_PER_SECOND",
@@ -285,12 +293,14 @@ UnitType = Literal[
 ]
 EMRServiceName = Literal["emr"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
@@ -301,7 +311,9 @@ ServiceName = Literal[
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -311,6 +323,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -323,6 +336,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -355,6 +369,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -393,10 +408,13 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
     "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -434,6 +452,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -577,6 +596,7 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
@@ -584,10 +604,12 @@ ServiceName = Literal[
     "partnercentral-account",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -643,7 +665,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",

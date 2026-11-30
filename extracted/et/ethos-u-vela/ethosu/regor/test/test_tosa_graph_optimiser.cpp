@@ -1,5 +1,5 @@
 //
-// SPDX-FileCopyrightText: Copyright 2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+// SPDX-FileCopyrightText: Copyright 2025-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 //
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -63,7 +63,8 @@ TEST_CASE("test_tosa_optimiser - rewriterescales")
 
     GraphOptimiserOptions options;
 
-    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr);
+    std::vector<std::unique_ptr<Graph>> graphs;
+    const auto &optimiser = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
     optimiser.front()->Process(graph.get());
 
     std::vector<Operation *> allOps;
@@ -76,4 +77,30 @@ TEST_CASE("test_tosa_optimiser - rewriterescales")
     REQUIRE(allOps[0]->Output(TensorUsage::OFM)->quantization.scales[0].scale == 1073741824);
     REQUIRE(allOps[0]->Output(TensorUsage::OFM)->quantization.scales[0].shift == 31);
     REQUIRE(allOps[0]->Input(TensorUsage::IFM)->quantization == Quantization::Unit());
+}
+
+TEST_CASE("test_tosa_optimiser - 32-bit mul shift=0 sets truncation")
+{
+    auto arch = CreateArchDefault<ArchEthosU85>();
+    GraphOptimiserOptions options;
+
+    // Validate that 32-bit MUL operations with shift 0 set truncation.
+    for ( int32_t shift : {0, 1} )
+    {
+        CAPTURE(shift);
+        auto ifm0 = CreateTensor("IFM0", Shape(1, 1, 1, 1), DataType::Int32);
+        auto ifm1 = CreateTensor("IFM1", Shape(1, 1, 1, 1), DataType::Int32);
+        auto shiftParam = CreateTensor("SHIFT", Shape(1), DataType::Int8, shift);
+        auto ofm = CreateTensor("OFM", Shape(1, 1, 1, 1), DataType::Int32);
+
+        std::vector<std::shared_ptr<Operation>> ops;
+        ops.push_back(CreateOperation(OpType::Mul, TensorUsage::IFM0, ifm0, TensorUsage::IFM1, ifm1,
+            TensorUsage::Params, shiftParam, TensorUsage::OFM, ofm));
+        auto graph = CreateGraph(ops);
+        std::vector<std::unique_ptr<Graph>> graphs;
+        auto optimisers = GraphOptimiser::MakeGraphOptimiser(graph->Notation(), arch.get(), options, nullptr, graphs);
+        optimisers.front()->Process(graph.get());
+
+        REQUIRE(ops.front()->Output(TensorUsage::OFM)->quantization.IsTruncation() == (shift == 0));
+    }
 }

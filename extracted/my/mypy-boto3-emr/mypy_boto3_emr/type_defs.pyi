@@ -66,6 +66,10 @@ from .literals import (
     StepCancellationOptionType,
     StepExecutionStateType,
     StepStateType,
+    SystemTablesModeType,
+    SystemTablesPlatformType,
+    SystemTableStatusType,
+    SystemTableTypeType,
     UnitType,
 )
 
@@ -174,6 +178,8 @@ __all__ = (
     "GetSessionOutputTypeDef",
     "GetStudioSessionMappingInputTypeDef",
     "GetStudioSessionMappingOutputTypeDef",
+    "GetSystemTablesConfigurationInputTypeDef",
+    "GetSystemTablesConfigurationOutputTypeDef",
     "HadoopJarStepConfigOutputTypeDef",
     "HadoopJarStepConfigTypeDef",
     "HadoopJarStepConfigUnionTypeDef",
@@ -282,6 +288,8 @@ __all__ = (
     "PutAutoTerminationPolicyInputTypeDef",
     "PutBlockPublicAccessConfigurationInputTypeDef",
     "PutManagedScalingPolicyInputTypeDef",
+    "PutSystemTablesConfigurationInputTypeDef",
+    "PutSystemTablesConfigurationOutputTypeDef",
     "ReleaseLabelFilterTypeDef",
     "RemoveAutoScalingPolicyInputTypeDef",
     "RemoveAutoTerminationPolicyInputTypeDef",
@@ -349,6 +357,11 @@ __all__ = (
     "StudioTypeDef",
     "SupportedInstanceTypeTypeDef",
     "SupportedProductConfigTypeDef",
+    "SystemTableTypeDef",
+    "SystemTablesConfigurationSummaryTypeDef",
+    "SystemTablesConfigurationTypeDef",
+    "SystemTablesEncryptionConfigurationTypeDef",
+    "SystemTablesSelectionTypeDef",
     "TagTypeDef",
     "TerminateJobFlowsInputTypeDef",
     "TerminateSessionInputTypeDef",
@@ -642,6 +655,9 @@ class SessionMappingDetailTypeDef(TypedDict):
     SessionPolicyArn: NotRequired[str]
     CreationTime: NotRequired[datetime]
     LastModifiedTime: NotRequired[datetime]
+
+class GetSystemTablesConfigurationInputTypeDef(TypedDict):
+    Platform: NotRequired[SystemTablesPlatformType]
 
 class KeyValueTypeDef(TypedDict):
     Key: NotRequired[str]
@@ -960,6 +976,17 @@ class StepTimelineTypeDef(TypedDict):
 
 class StopNotebookExecutionInputTypeDef(TypedDict):
     NotebookExecutionId: str
+
+class SystemTableTypeDef(TypedDict):
+    TableType: SystemTableTypeType
+    Status: SystemTableStatusType
+    StatusReason: NotRequired[str]
+
+class SystemTablesEncryptionConfigurationTypeDef(TypedDict):
+    KmsKeyArn: NotRequired[str]
+
+class SystemTablesSelectionTypeDef(TypedDict):
+    Mode: SystemTablesModeType
 
 class TerminateJobFlowsInputTypeDef(TypedDict):
     JobFlowIds: Sequence[str]
@@ -1478,6 +1505,17 @@ class StepStatusTypeDef(TypedDict):
     FailureDetails: NotRequired[FailureDetailsTypeDef]
     Timeline: NotRequired[StepTimelineTypeDef]
 
+class SystemTablesConfigurationSummaryTypeDef(TypedDict):
+    Platform: SystemTablesPlatformType
+    SystemTables: SystemTablesSelectionTypeDef
+    Tables: list[SystemTableTypeDef]
+    EncryptionConfiguration: NotRequired[SystemTablesEncryptionConfigurationTypeDef]
+
+class SystemTablesConfigurationTypeDef(TypedDict):
+    Platform: SystemTablesPlatformType
+    SystemTables: SystemTablesSelectionTypeDef
+    EncryptionConfiguration: NotRequired[SystemTablesEncryptionConfigurationTypeDef]
+
 class DescribePersistentAppUIOutputTypeDef(TypedDict):
     PersistentAppUI: PersistentAppUITypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1717,6 +1755,17 @@ class StepTypeDef(TypedDict):
     LogUri: NotRequired[str]
     EncryptionKeyArn: NotRequired[str]
     AdditionalInfo: NotRequired[StepAdditionalInfoTypeDef]
+
+class GetSystemTablesConfigurationOutputTypeDef(TypedDict):
+    Configurations: list[SystemTablesConfigurationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class PutSystemTablesConfigurationOutputTypeDef(TypedDict):
+    Configurations: list[SystemTablesConfigurationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class PutSystemTablesConfigurationInputTypeDef(TypedDict):
+    Platforms: Sequence[SystemTablesConfigurationTypeDef]
 
 class PutBlockPublicAccessConfigurationInputTypeDef(TypedDict):
     BlockPublicAccessConfiguration: BlockPublicAccessConfigurationUnionTypeDef

@@ -176,7 +176,7 @@ class Client(ClientMixin):
             Parameter.RemotePort: 102,
             Parameter.PingTimeout: 750,
             Parameter.SendTimeout: 10,
-            Parameter.RecvTimeout: 3000,
+            Parameter.RecvTimeout: 5000,
             Parameter.SrcRef: 256,
             Parameter.DstRef: 0,
             Parameter.SrcTSap: 256,
@@ -249,6 +249,21 @@ class Client(ClientMixin):
         self._rate_limiter.acquire()
         conn.send_data(request)
 
+    @staticmethod
+    def _receive(conn: ISOTCPConnection) -> bytes:
+        """Receive one PDU. A timeout ends the connection.
+
+        The connection itself stays usable after a timeout that read nothing,
+        which is what a partner waiting on an idle link needs. A client is
+        waiting for a reply: one that arrives after the timeout would be read
+        as the answer to a later request.
+        """
+        try:
+            return conn.receive_data()
+        except S7TimeoutError:
+            conn.connected = False
+            raise
+
     def _send_receive(self, request: bytes, max_stale_retries: int = 3) -> dict[str, Any]:
         """Send a request and receive/parse the response with stale packet retry.
 
@@ -274,7 +289,7 @@ class Client(ClientMixin):
             self._send_data(conn, request)
 
             for attempt in range(max_stale_retries + 1):
-                response_data = conn.receive_data()
+                response_data = self._receive(conn)
                 response = self.protocol.parse_response(response_data)
 
                 try:
@@ -355,6 +370,7 @@ class Client(ClientMixin):
                         host=self.host, port=self.port, local_tsap=self.local_tsap, remote_tsap=self.remote_tsap
                     )
                     self.connection.connect()
+                    self.connection.set_receive_timeout(self._receive_timeout())
 
                     # Re-create protocol to reset sequence counters
                     self.protocol = S7Protocol()
@@ -486,6 +502,7 @@ class Client(ClientMixin):
             )
 
             self.connection.connect()
+            self.connection.set_receive_timeout(self._receive_timeout())
 
             # Setup communication and negotiate PDU length
             self._setup_communication()
@@ -1108,7 +1125,7 @@ class Client(ClientMixin):
                 if not conn.data_available(timeout=wait_time):
                     raise S7TimeoutError(f"Timeout waiting for {remaining} parallel response(s)")
 
-                response_data = conn.receive_data()
+                response_data = self._receive(conn)
                 response = self.protocol.parse_response(response_data)
                 resp_seq = response["sequence"]
 
@@ -1547,7 +1564,7 @@ class Client(ClientMixin):
             if max_slice <= 0:
                 raise S7ProtocolError("Negotiated PDU is too small for download")
             for _ in range(1000):
-                request_data = conn.receive_data()
+                request_data = self._receive(conn)
                 sequence = self.protocol.parse_download_service_request(request_data, 0x1B, block_num)
                 fragment = bytes(data[offset : offset + max_slice])
                 offset += len(fragment)
@@ -1558,7 +1575,7 @@ class Client(ClientMixin):
             else:
                 raise S7ProtocolError("Download exceeded fragment limit")
 
-            request_data = conn.receive_data()
+            request_data = self._receive(conn)
             sequence = self.protocol.parse_download_service_request(request_data, 0x1C, block_num)
             self._send_data(conn, self.protocol.build_download_ended_response(sequence))
 
@@ -1800,10 +1817,14 @@ class Client(ClientMixin):
         return 0
 
     def get_cp_info(self) -> S7CpInfo:
-        """Get communication processor info (SZL 0x0131)."""
+        """Get communication processor info (SZL 0x0131, index 0x0001).
+
+        Index 0x0001 is the communication-capability record that Snap7 reads. An
+        S7-1500 (FW V2.9 and V4.1) refuses index 0 with 0xD402 and answers 0x0001.
+        """
         if not self.get_connected():
             raise S7ConnectionError("Not connected to PLC")
-        return parse_cp_info_szl(self.read_szl(0x0131, 0))
+        return parse_cp_info_szl(self.read_szl(0x0131, 0x0001))
 
     def get_order_code(self) -> S7OrderCode:
         """Get module order code and firmware version (SZL 0x0011)."""
@@ -1812,10 +1833,10 @@ class Client(ClientMixin):
         return parse_order_code_szl(self.read_szl(0x0011, 0))
 
     def get_protection(self) -> S7Protection:
-        """Get protection settings (SZL 0x0232)."""
+        """Get protection settings (SZL 0x0232, index 0x0004), the record Snap7 reads."""
         if not self.get_connected():
             raise S7ConnectionError("Not connected to PLC")
-        return parse_protection_szl(self.read_szl(0x0232, 0))
+        return parse_protection_szl(self.read_szl(0x0232, 0x0004))
 
     # ---------------------------------------------------------------
     # Force I/O
@@ -2136,7 +2157,7 @@ class Client(ClientMixin):
         conn = self._get_connection()
 
         self._send_data(conn, bytes(data))
-        response = conn.receive_data()
+        response = self._receive(conn)
         return bytearray(response)
 
     # Convenience methods for specific memory areas

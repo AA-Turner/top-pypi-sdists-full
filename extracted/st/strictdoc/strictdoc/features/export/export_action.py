@@ -1,16 +1,16 @@
 import sys
 from typing import Optional
 
-from strictdoc.backend.sdoc.errors.document_tree_error import DocumentTreeError
-from strictdoc.backend.sdoc.models.document import SDocDocument
 from strictdoc.core.feature import FeatureContext
 from strictdoc.core.format import ExportContext
 from strictdoc.core.project_config import ProjectConfig
 from strictdoc.core.traceability_index import TraceabilityIndex
 from strictdoc.core.traceability_index_builder import TraceabilityIndexBuilder
-from strictdoc.export.html.html_templates import HTMLTemplates
+from strictdoc.formats.sdoc.errors.document_tree_error import DocumentTreeError
+from strictdoc.formats.sdoc.models.document import SDocDocument
 from strictdoc.helpers.parallelizer import Parallelizer
 from strictdoc.helpers.timing import timing_decorator
+from strictdoc.html.html_templates import HTMLTemplates
 
 
 class ExportAction:
@@ -59,13 +59,7 @@ class ExportAction:
         bundle_document: Optional[SDocDocument] = None
 
         if needs_html_templates:
-            is_small_project = self.traceability_index.is_small_project()
-
-            html_templates = HTMLTemplates.create(
-                project_config=self.project_config,
-                enable_caching=not is_small_project,
-                strictdoc_last_update=self.traceability_index.strictdoc_last_update,
-            )
+            html_templates = HTMLTemplates.create()
 
             # The bundle document is generated only when the option is provided.
             if self.project_config.generate_bundle_document:

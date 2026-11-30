@@ -564,6 +564,33 @@ def _looks_like_daemon_connection_refused(output: str) -> bool:
     return any(marker in lowered for marker in _DAEMON_CONN_REFUSED_MARKERS)
 
 
+# The exact refusal shapes `coord.review.dispatch_review` (through `coord
+# review <work_aid>`'s CLI wrapper) prints when it declines to dispatch a
+# SECOND review for a leg that is already resolved — a terminal verdict is
+# already recorded for it, a scoped re-review already covers it, or the
+# per-item dispatch gate finds an approving review already on the current
+# head. Every one of these means the real pipeline state is "reviewed"
+# (approve or request-changes), not "broken" — the auto-loop and this drive
+# can race to dispatch the same leg's review (one wins, the dispatch-side
+# claims serialize them), and the LOSER's `coord review` retry hits exactly
+# this refusal.
+_ALREADY_REVIEWED_REFUSAL_MARKERS = (
+    "already has a recorded review verdict",
+    "already covered by scoped review",
+    "already has an approving review in its work chain",
+)
+
+
+def _review_refusal_is_already_resolved(output: str) -> bool:
+    """True when a failed ``coord review`` dispatch's captured output is one
+    of the "this leg is already reviewed" refusals, rather than a genuine
+    failure (no capable machine, network error, worktree conflict, ...).
+    See :data:`_ALREADY_REVIEWED_REFUSAL_MARKERS` for the exact shapes.
+    """
+    lowered = output.lower()
+    return any(marker in lowered for marker in _ALREADY_REVIEWED_REFUSAL_MARKERS)
+
+
 # ── options ──────────────────────────────────────────────────────────────────
 
 
@@ -4743,6 +4770,67 @@ def _decide_review(
     # failed). Bounded the same way as the WORK failed-retry loop in
     # `decide()` (usage-limit-aware wait, then a bounded re-dispatch).
     if state.review_status == "failed":
+        # #4257: the ATTRIBUTED review row (`state.review_aid` — the
+        # LATEST-dispatched review on this work id per `drive_state._latest`)
+        # can be the LOSER of a dispatch race against a different review
+        # that already recorded this leg's real verdict (worktree conflict,
+        # the "already has a recorded review verdict" refusal, ...). A
+        # later-dispatched loser always outranks an earlier-dispatched
+        # winner under `_latest`'s `dispatched_at` ordering, so every poll
+        # re-reads the SAME failed row, retry-counts it, and eventually
+        # dies with `_die()` below — discarding a green, already-approved
+        # row. `work_review_state == "done"` means SOME review already
+        # reached a terminal verdict for this work row (stamped there the
+        # instant it did, independent of which review row is "latest");
+        # read that verdict straight from the DB and resolve to it instead
+        # of treating this leg's own review state as unresolved.
+        if state.work_review_state == "done":
+            from coord.state import (  # noqa: PLC0415
+                build_board,
+                load_assignment_review_verdict,
+            )
+
+            _resolved_state, _resolved_verdict = load_assignment_review_verdict(
+                state.work_aid
+            )
+            if _resolved_state == "done" and _resolved_verdict == "approve":
+                # Approved under a different review row — fall through to
+                # merge exactly as the early `verdict == "approve"` check
+                # above would have, had `state.review_verdict` named the
+                # right row.
+                return None
+            if _resolved_state == "done" and _resolved_verdict == "request-changes":
+                from coord.review import recorded_review_for_work  # noqa: PLC0415
+
+                try:
+                    _real_board = build_board()
+                except Exception:  # noqa: BLE001 — fall through to the
+                    # ordinary failed-review handling below on any read
+                    # failure; a transient daemon hiccup must never be
+                    # mistaken for "no resolution exists".
+                    _real_board = None
+                _real_review = (
+                    recorded_review_for_work(_real_board, state.work_aid)
+                    if _real_board is not None
+                    else None
+                )
+                if _real_review is not None:
+                    # Re-enter with the row that actually recorded the
+                    # verdict so the existing request-changes arm below
+                    # (budgets, the #522/#1456 guards, the fix-dispatch
+                    # latch) runs against the REAL review id, not the
+                    # attributed loser's.
+                    return _decide_review(
+                        replace(
+                            state,
+                            review_status="done",
+                            review_verdict="request-changes",
+                            review_aid=_real_review.assignment_id,
+                        ),
+                        opts,
+                        counters,
+                        machine,
+                    )
         if is_usage_limit_reason(state.review_failure_reason):
             return Action(
                 kind=WAIT,
@@ -8366,7 +8454,30 @@ class Driver:
                                 "attempt": counters.uat_fixup_dispatch_failures,
                             },
                         )
-                    if action.on_error == "warn":
+                    # A failed `coord review <work_aid>` dispatch whose own
+                    # output says the leg is ALREADY reviewed (a terminal
+                    # verdict is recorded, a scoped re-review covers it, or
+                    # the current head already has an approving review) is
+                    # not a failure to escalate at all: the review auto-loop
+                    # (or an earlier poll of this same drive) already won
+                    # the race and resolved it. Warn and fall through to the
+                    # next poll instead of raising — `read_state()` re-reads
+                    # the board fresh every cycle, so the real verdict
+                    # (approve → merge, request-changes → fix) surfaces
+                    # there instead of this drive dying on a race it lost
+                    # for a perfectly good reason.
+                    if (
+                        action.command
+                        and action.command[0] == "review"
+                        and self._last_run_output
+                        and _review_refusal_is_already_resolved(self._last_run_output)
+                    ):
+                        self.warn(
+                            f"{msg}\n   (this leg is already reviewed — "
+                            "continuing instead of exiting; the next poll "
+                            "will read the real verdict)"
+                        )
+                    elif action.on_error == "warn":
                         self.warn(msg)
                     else:
                         raise DriveError(msg, EXIT_TERMINAL_FAILURE)

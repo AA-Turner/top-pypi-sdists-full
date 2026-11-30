@@ -40,12 +40,6 @@
 
 namespace regor
 {
-// Sigmoid clamp (-8, 8)
-static double ClampSigmoid8(double value)
-{
-    return ClampSigmoid(value, 8.0);
-};
-
 enum class PadAxis : int
 {
     Top = 6,
@@ -93,13 +87,11 @@ private:
         const Shape &readOffset, const Shape &ofmShape4D, int w, int h, const std::string &name, std::shared_ptr<Tensor> &weightTensor,
         std::shared_ptr<Tensor> biasTensor, const Quantization &ifmQuant, const Quantization &weightQuant, const Quantization &ofmQuant);
 
-    // Converts int16 Tanh/Sigmoid to LUT16
-    Operation *ConvertTanhSigmoidToLUT16(Operation *const op);
-
     // Rewrite functions
     Operation *LowerVariables(Graph *const graph, Operation *const operation);
     Operation *SupportedOperatorChecks(Graph *const graph, Operation *const operation);
     Operation *ClampActivations(Graph *const graph, Operation *const operation);
+    Operation *DisableClipping(Graph *const graph, Operation *const operation);
     Operation *ConvertConvolutionGroup(Graph *const graph, Operation *const operation);
     Operation *ConvertGeluToLUT(Graph *const graph, Operation *const operation);
     Operation *ConvertEluToLUT(Graph *const graph, Operation *const operation);
@@ -178,9 +170,6 @@ private:
     // Rewrites zero point as expected by reference
     Operation *ConvertZeroPoint(Graph *const graph, Operation *const operation);
 
-    // Legalizes asymmetric quantization, i.e. non zero zero-point, if required by hardware
-    Operation *LegalizeAsymmetricQuantization(Graph *const graph, Operation *const operation);
-
     // Converts Quantize operation with TFLite quantization on ifm and ofm to have explicit quantization on ofm only.
     Operation *ConvertQuantizationToExplicit(Graph *const graph, Operation *const operation);
 
@@ -230,6 +219,7 @@ public:
             {},
             {
                 &TFLiteGraphOptimiser::ClampActivations,
+                &TFLiteGraphOptimiser::DisableClipping,
                 &TFLiteGraphOptimiser::FixupBias,
                 &TFLiteGraphOptimiser::ConvertConvolutionGroup,
             }
@@ -289,7 +279,6 @@ public:
             {},
             {
                 &TFLiteGraphOptimiser::ConvertZeroPoint,
-                &TFLiteGraphOptimiser::LegalizeAsymmetricQuantization,
                 &TFLiteGraphOptimiser::ConvertQuantizationToExplicit,
             }
         },
@@ -309,8 +298,8 @@ public:
     }};
     // clang-format on
 
-    explicit TFLiteGraphOptimiser(IArchitectureConstraints *constraints,
-        std::unique_ptr<TfLiteSupportedOperators> supportedOps, const GraphOptimiserOptions &options, OptimiserDatabase *db);
+    explicit TFLiteGraphOptimiser(IArchitectureConstraints *constraints, std::unique_ptr<TfLiteSupportedOperators> supportedOps,
+        const GraphOptimiserOptions &options, OptimiserDatabase *db, std::vector<std::unique_ptr<Graph>> &graphs);
 
     const GraphOptStepArray &GraphOptimisationSteps() const { return _graphOptimisationSteps; }
 

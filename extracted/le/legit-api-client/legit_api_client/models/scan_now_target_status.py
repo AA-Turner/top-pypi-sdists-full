@@ -31,7 +31,7 @@ class ScanNowTargetStatus(BaseModel):
     scanner: Optional[StrictStr] = None
     branch: Optional[StrictStr] = None
     commit_sha: Optional[StrictStr] = Field(default=None, alias="commitSha")
-    status: Optional[StrictStr] = None
+    status: Optional[StrictStr] = Field(default=None, description="Possible values: Pending, InProgress, Completed, Failed.")
     result: Optional[StrictStr] = None
     failure_reason: Optional[StrictStr] = Field(default=None, alias="failureReason")
     started_at: Optional[datetime] = Field(default=None, alias="startedAt")

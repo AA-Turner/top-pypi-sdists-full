@@ -25,6 +25,7 @@ from .literals import (
     DeletionModeType,
     IpAddressTypeType,
     LifeCycleStateType,
+    NetworkOriginType,
     PerformanceModeType,
     ReplicationOverwriteProtectionType,
     ReplicationStatusType,
@@ -49,6 +50,8 @@ __all__ = (
     "BackupPolicyTypeDef",
     "CreateAccessPointRequestTypeDef",
     "CreateFileSystemRequestTypeDef",
+    "CreateMountSessionRequestTypeDef",
+    "CreateMountSessionResponseTypeDef",
     "CreateMountTargetRequestTypeDef",
     "CreateReplicationConfigurationRequestTypeDef",
     "CreateTagsRequestTypeDef",
@@ -95,6 +98,7 @@ __all__ = (
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "ModifyMountTargetSecurityGroupsRequestTypeDef",
+    "MountSessionEndpointTypeDef",
     "MountTargetDescriptionResponseTypeDef",
     "MountTargetDescriptionTypeDef",
     "PaginatorConfigTypeDef",
@@ -140,6 +144,21 @@ class TagTypeDef(TypedDict):
 
 class BackupPolicyTypeDef(TypedDict):
     Status: StatusType
+
+
+class CreateMountSessionRequestTypeDef(TypedDict):
+    FileSystemId: str
+    PreferredAvailabilityZoneId: NotRequired[str]
+    NetworkOrigin: NotRequired[NetworkOriginType]
+
+
+class MountSessionEndpointTypeDef(TypedDict):
+    AvailabilityZoneId: NotRequired[str]
+    Ipv4Address: NotRequired[str]
+    Ipv6Address: NotRequired[str]
+    Port: NotRequired[int]
+    MountToken: NotRequired[str]
+    IssuedAt: NotRequired[datetime]
 
 
 class CreateMountTargetRequestTypeDef(TypedDict):
@@ -257,6 +276,7 @@ class MountTargetDescriptionTypeDef(TypedDict):
     AvailabilityZoneId: NotRequired[str]
     AvailabilityZoneName: NotRequired[str]
     VpcId: NotRequired[str]
+    StatusMessage: NotRequired[str]
 
 
 class DescribeReplicationConfigurationsRequestTypeDef(TypedDict):
@@ -374,6 +394,7 @@ class MountTargetDescriptionResponseTypeDef(TypedDict):
     AvailabilityZoneId: str
     AvailabilityZoneName: str
     VpcId: str
+    StatusMessage: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -420,6 +441,13 @@ class BackupPolicyDescriptionTypeDef(TypedDict):
 class PutBackupPolicyRequestTypeDef(TypedDict):
     FileSystemId: str
     BackupPolicy: BackupPolicyTypeDef
+
+
+class CreateMountSessionResponseTypeDef(TypedDict):
+    FileSystemId: str
+    PreferredAvailabilityZoneId: str
+    Endpoints: list[MountSessionEndpointTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class CreateReplicationConfigurationRequestTypeDef(TypedDict):

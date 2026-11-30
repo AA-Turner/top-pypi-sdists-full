@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from inspect import signature
 from typing import TYPE_CHECKING, Annotated, Any, Literal, overload
 
 import numpy as np
-from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt
+from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt, field_validator
 
 from tidy3d.components.base import Tidy3dBaseModel
 from tidy3d.constants import inf
@@ -33,7 +34,9 @@ FilterFunction = Callable[..., bool]
 class Method(Tidy3dBaseModel, ABC):
     """Spec for a sweep algorithm, with a method to run it."""
 
-    name: str | None = Field(None, title="Name", description="Optional name for the sweep method.")
+    name: str | None = Field(
+        default=None, title="Name", description="Optional name for the sweep method."
+    )
 
     @abstractmethod
     def _run(
@@ -129,7 +132,7 @@ class MethodSample(Method, ABC):
     """A sweep method where all points are independently computed in one iteration."""
 
     filter_func: FilterFunction | None = Field(
-        None,
+        default=None,
         title="Filter Function",
         description="Optional callback called as ``filter_func(**sample)`` for each sampled "
         "parameter combination. Return ``True`` to keep the sample or ``False`` to skip it.",
@@ -230,15 +233,82 @@ class MethodGrid(MethodSample):
         return t_vals_dict
 
 
+class MethodZip(MethodSample):
+    """Select parameters in lock-step from their grid values.
+
+    Each parameter must produce the same number of grid values. The values at
+    each index are combined into one sample, rather than taking the Cartesian
+    product of the parameter values.
+
+    Example
+    -------
+    >>> import tidy3d.plugins.design as tdd
+    >>> method = tdd.MethodZip()
+    >>> parameters = (
+    ...     tdd.ParameterFloat(name="period", span=(0.3, 0.4), values=(0.3, 0.35, 0.4)),
+    ...     tdd.ParameterFloat(name="gap", span=(0.12, 0.18), values=(0.12, 0.15, 0.18)),
+    ... )
+    >>> method.sample(parameters)
+    [{'period': 0.3, 'gap': 0.12}, {'period': 0.35, 'gap': 0.15}, {'period': 0.4, 'gap': 0.18}]
+
+    Values can also be generated from ``num_points`` and ``allowed_values``.
+
+    >>> parameters = (
+    ...     tdd.ParameterFloat(name="width", span=(0.4, 0.6), num_points=3),
+    ...     tdd.ParameterAny(name="material", allowed_values=("Si", "SiN", "Ge")),
+    ... )
+    >>> method.sample(parameters)
+    [{'width': 0.4, 'material': 'Si'}, {'width': 0.5, 'material': 'SiN'}, {'width': 0.6, 'material': 'Ge'}]
+    """
+
+    @staticmethod
+    def _get_parameter_values(parameters: tuple[ParameterType, ...]) -> dict[str, list[Any]]:
+        """Get grid values and validate that all parameters have equal lengths."""
+
+        values_by_parameter = {parameter.name: parameter.sample_grid() for parameter in parameters}
+        lengths = {name: len(values) for name, values in values_by_parameter.items()}
+        if len(set(lengths.values())) > 1:
+            raise ValueError(
+                "All parameters used with 'MethodZip' must provide the same number of values. "
+                f"Got lengths {lengths}."
+            )
+
+        return values_by_parameter
+
+    def _get_run_count(self, parameters: list[ParameterType]) -> int:
+        """Return the maximum number of runs for the method based on current method arguments."""
+        return len(self.sample(parameters))
+
+    @classmethod
+    def sample(cls, parameters: tuple[ParameterType, ...]) -> ArgsList:
+        """Define samples by pairing each parameter's grid values by index."""
+
+        values_by_parameter = cls._get_parameter_values(parameters)
+        if not values_by_parameter:
+            return []
+
+        names = list(values_by_parameter)
+        values = list(values_by_parameter.values())
+        return [dict(zip(names, sample_values)) for sample_values in zip(*values)]
+
+
 class MethodOptimize(Method, ABC):
     """A method for handling design searches that optimize the design."""
 
     # NOTE: We could move this to the Method base class but it's not relevant to MethodGrid
     seed: PositiveInt | None = Field(
-        None,
+        default=None,
         title="Seed for random number generation",
         description="Set the seed used by the optimizers to ensure consistant random number generation.",
     )
+
+    def _force_int(self, next_point: dict[str, Any], parameters: tuple[ParameterType, ...]) -> None:
+        """Round integer proposals and keep them inside their half-open spans."""
+        super()._force_int(next_point, parameters)
+        for param in parameters:
+            if isinstance(param, ParameterInt):
+                low, high = param.span
+                next_point[param.name] = min(max(next_point[param.name], low), high - 1)
 
     def any_to_int_param(self, parameter: ParameterAny) -> dict[int, Any]:
         """Convert ParameterAny object to integers and provide a conversion dict to return"""
@@ -252,18 +322,28 @@ class MethodOptimize(Method, ABC):
         param_converter: dict[str, dict[int, Any]],
     ) -> ArgsList:
         """Convert an array of solutions to a list of dicts for function input"""
-        sol_dict_list = [dict(zip(keys, sol)) for sol in solution]
+        sol_dict_list = [
+            {
+                key: value.item() if isinstance(value, np.generic) else value
+                for key, value in zip(keys, sol)
+            }
+            for sol in solution
+        ]
 
         self._handle_param_convert(param_converter, sol_dict_list)
 
         return sol_dict_list
 
     def _handle_param_convert(
-        self, param_converter: dict[str, dict[int, Any]], sol_dict_list: ArgsList
+        self,
+        param_converter: dict[str, dict[int, Any]],
+        sol_dict_list: ArgsList,
+        *,
+        round_indices: bool = True,
     ) -> None:
         for param, convert in param_converter.items():
             for sol in sol_dict_list:
-                if isinstance(sol[param], float):
+                if round_indices and isinstance(sol[param], float):
                     sol[param] = int(round(sol[param], 0))
                 sol[param] = convert[sol[param]]
 
@@ -361,7 +441,7 @@ class MethodBayOpt(MethodOptimize, ABC):
         # Update the sampler with results from random initial solutions
         for next_point, next_out in zip(arg_list, init_output):
             result.append(next_out)
-            self._handle_param_convert(invert_param_converter, [next_point])
+            self._handle_param_convert(invert_param_converter, [next_point], round_indices=False)
             opt.register(params=next_point, target=next_out)
 
         best_fit = max(init_output)
@@ -381,7 +461,7 @@ class MethodBayOpt(MethodOptimize, ABC):
             self._flatten_and_append(aux_out, total_aux_out)
 
             # ParameterAny values in next_point need to be converted back for the optimizer
-            self._handle_param_convert(invert_param_converter, [next_point])
+            self._handle_param_convert(invert_param_converter, [next_point], round_indices=False)
             opt.register(params=next_point, target=next_out[0])
 
             if next_out[0] > best_fit:
@@ -437,7 +517,17 @@ class MethodBayOpt(MethodOptimize, ABC):
         return opt, opt.suggest
 
     def _build_bayopt_acquisition(self, acquisition_cls: Any, **kwargs: Any) -> Any:
-        """Instantiate bayes_opt acquisition classes with/without random_state support."""
+        """Instantiate a bayes_opt acquisition with the version-appropriate random state."""
+        try:
+            suggest_parameters = signature(acquisition_cls.suggest).parameters
+        except (AttributeError, TypeError, ValueError):
+            suggest_parameters = {}
+
+        # bayesian-optimization 3.x passes the optimizer's RNG into suggest(); 2.x does not,
+        # so 2.x acquisition objects must receive the seed during construction.
+        if "random_state" in suggest_parameters:
+            return acquisition_cls(**kwargs)
+
         try:
             return acquisition_cls(random_state=self.seed, **kwargs)
         except TypeError:
@@ -581,9 +671,7 @@ class MethodGenAlg(MethodOptimize, ABC):
                 gene_spaces.append({"low": param.span[0], "high": param.span[1]})
                 gene_types.append(float)
             elif isinstance(param, ParameterInt):
-                gene_spaces.append(
-                    range(param.span[0], param.span[1] + 1)
-                )  # +1 included so as to be inclusive of upper range value
+                gene_spaces.append(range(param.span[0], param.span[1]))
                 gene_types.append(int)
             else:
                 # Designed for str in ParameterAny but may work for anything
@@ -706,6 +794,7 @@ class MethodGenAlg(MethodOptimize, ABC):
         ga_instance = pygad.GA(
             on_fitness=capture_init_pop_fitness,
             num_generations=self.n_generations,
+            keep_elitism=self.keep_elitism,
             num_parents_mating=self.n_parents_mating,
             fitness_func=fitness_function,
             parent_selection_type=self.parent_selection_type,
@@ -800,6 +889,33 @@ class MethodParticleSwarm(MethodOptimize, ABC):
         description="Set the initial positions of the swarm using a numpy array of appropriate size.",
     )
 
+    bh_strategy: Literal[
+        "nearest", "random", "shrink", "reflective", "intermediate", "periodic"
+    ] = Field(
+        default="periodic",
+        title="Boundary Handling Strategy",
+        description="How a particle that leaves the parameter bounds is handled, passed to pyswarms as ``bh_strategy``. See the `PySwarms docs <https://pyswarms.readthedocs.io/en/latest/api/pyswarms.handlers.html>`_ for details.",
+    )
+
+    velocity_clamp: tuple[float, float] | None = Field(
+        default=None,
+        title="Velocity Clamp",
+        description="Minimum and maximum velocity of the particles per iteration, in parameter units, passed to pyswarms as ``velocity_clamp``. Unbounded by default.",
+    )
+
+    init_velocity: np.ndarray | None = Field(
+        default=None,
+        title="Initial Swarm Velocities",
+        description="Set the initial velocities of the swarm using a numpy array of the same shape as ``init_pos``. By default pyswarms draws them randomly.",
+    )
+
+    @field_validator("velocity_clamp")
+    @classmethod
+    def _velocity_clamp_valid(cls, val: tuple[float, float] | None) -> tuple[float, float] | None:
+        if val is not None and not (np.all(np.isfinite(val)) and val[0] <= val[1]):
+            raise ValueError(f"'velocity_clamp' must be finite with min <= max. Got {val}.")
+        return val
+
     def _get_run_count(self, parameters: list[ParameterType] | None = None) -> int:
         """Return the maximum number of runs for the method based on current method arguments."""
         return self.n_particles * self.n_iter
@@ -846,7 +962,12 @@ class MethodParticleSwarm(MethodOptimize, ABC):
                 min_bound.append(param.span[0])
                 max_bound.append(param.span[1])
 
-        bounds: tuple[list[float], list[float]] = (min_bound, max_bound)
+        bounds = (np.array(min_bound, dtype=float), np.array(max_bound, dtype=float))
+        if np.any(bounds[0] == bounds[1]):
+            fixed = [p.name for p, lo, hi in zip(parameters, *bounds) if lo == hi]
+            raise ValueError(
+                f"'MethodParticleSwarm' does not support parameters with zero-width bounds: {fixed}."
+            )
 
         def fitness_function(solution: NDArray[np.floating]) -> NDArray[np.floating]:
             """Fitness function for PSO. Input format cannot be changed"""
@@ -867,6 +988,17 @@ class MethodParticleSwarm(MethodOptimize, ABC):
             # Set as negative as PSO uses a minimising cost function
             return -np.array(sol_out)
 
+        init_velocity = None
+        if self.init_velocity is not None:
+            init_velocity = np.asarray(self.init_velocity, dtype=float)
+            expected_shape = (self.n_particles, len(parameters))
+            if init_velocity.shape != expected_shape:
+                raise ValueError(
+                    f"'init_velocity' must have shape {expected_shape}, i.e. "
+                    "(n_particles, number of parameters), to match the swarm positions. "
+                    f"Got shape {init_velocity.shape}."
+                )
+
         options = {"c1": self.cognitive_coeff, "c2": self.social_coeff, "w": self.weight}
         optimizer = GlobalBestPSO(
             n_particles=self.n_particles,
@@ -876,8 +1008,12 @@ class MethodParticleSwarm(MethodOptimize, ABC):
             ftol=self.ftol,
             ftol_iter=self.ftol_iter,
             init_pos=self.init_pos,
+            bh_strategy=self.bh_strategy,
+            velocity_clamp=self.velocity_clamp,
             # TODO: including oh_strategy would be nice but complicated to specify with pydantic oh_strategy={"w": "exp_decay"},
         )
+        if init_velocity is not None:
+            optimizer.swarm.velocity = init_velocity
 
         opt_out = optimizer.optimize(fitness_function, self.n_iter, verbose=True)
 
@@ -909,7 +1045,7 @@ class AbstractMethodRandom(MethodSample, ABC):
     )
 
     filter_attempts_per_sample: PositiveInt = Field(
-        32,
+        default=32,
         title="Filter Attempts Per Sample",
         description="Maximum number of random sampling attempts per requested sample when "
         "``filter_func`` is provided. The overall attempt limit is "
@@ -1007,4 +1143,6 @@ class MethodMonteCarlo(AbstractMethodRandom):
         return qmc.LatinHypercube(d=d, seed=self.seed)
 
 
-MethodType = MethodMonteCarlo | MethodGrid | MethodBayOpt | MethodGenAlg | MethodParticleSwarm
+MethodType = (
+    MethodMonteCarlo | MethodGrid | MethodZip | MethodBayOpt | MethodGenAlg | MethodParticleSwarm
+)

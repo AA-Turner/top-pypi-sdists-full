@@ -5,23 +5,27 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+import xarray as xr
+from flexcompute.em.numerical.raw.mode import trial_basis_mode_inds
 from pydantic import Field
 
 from tidy3d.components.base import cached_property
 from tidy3d.components.data.data_array import EMEScalarFieldDataArray, EMESMatrixDataArray
 from tidy3d.components.data.monitor_data import ModeData, ModeSolverData
 from tidy3d.components.data.sim_data import AbstractYeeGridSimulationData
+from tidy3d.components.eme.monitor import _stored_direction
 from tidy3d.components.eme.simulation import EMESimulation
 from tidy3d.components.geometry.base import Box
 from tidy3d.components.types import TYPE_TAG_STR
 from tidy3d.components.types.base import discriminated_union
-from tidy3d.exceptions import SetupError
+from tidy3d.exceptions import SetupError, Tidy3dImportError
 from tidy3d.log import log
 
 from .dataset import EMECoefficientDataset, EMEDiagnosticsData, EMESMatrixDataset
 from .monitor_data import EMECoefficientData, EMEModeSolverData, EMEMonitorDataType
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Literal
 
     from tidy3d.components.data.data_array import DataArray
@@ -29,6 +33,51 @@ if TYPE_CHECKING:
     from tidy3d.components.mode_spec import ModeInterpSpec
 
     from .monitor_data import EMEFieldData
+
+    TargetBasis = FieldData | ModeData | EMEModeSolverData
+
+
+def _resampled_copy(basis: ModeSolverData) -> ModeSolverData:
+    """``interpolated_copy`` without renormalizing, so the basis keeps its stored scale."""
+    interp_spec = basis.monitor.mode_spec.interp_spec
+    if interp_spec is None or not basis._reduced_data:
+        return basis
+    return basis.interp_in_freq(
+        freqs=basis.monitor.freqs,
+        method=interp_spec.method,
+        renormalize=False,
+        recalculate_grid_correction=True,
+        assume_sorted=True,
+    )
+
+
+def _common_frequency_grid(
+    *bases: FieldData | ModeData | ModeSolverData,
+    stored_ports: tuple[bool, ...] = (),
+) -> tuple[FieldData | ModeData | ModeSolverData, ...]:
+    """Keep one shared reduced mode grid, otherwise expand every mode basis.
+
+    Pairwise reconciliation is not transitive over three bases, and ``outer_dot``
+    silently intersects frequencies. Equal interpolation specs can still sample
+    different frequency spans, so the stored frequencies must match too.
+
+    ``stored_ports`` flags the stored port bases. They carry the normalization of the
+    scattering matrix, which ``interpolated_copy`` would replace by unit self-overlap, so
+    they are expanded without renormalizing; target bases follow ``interpolated_copy``.
+    """
+    if all(isinstance(basis, ModeSolverData) for basis in bases) and all(
+        bases[0].monitor.mode_spec._same_nontrivial_interp_spec(other=basis.monitor.mode_spec)
+        and np.array_equal(bases[0].n_complex.f.values, basis.n_complex.f.values)
+        for basis in bases[1:]
+    ):
+        return bases
+    stored_ports = tuple(stored_ports) + (False,) * (len(bases) - len(stored_ports))
+    return tuple(
+        (_resampled_copy(basis) if stored else basis.interpolated_copy)
+        if isinstance(basis, ModeSolverData)
+        else basis
+        for basis, stored in zip(bases, stored_ports)
+    )
 
 
 def _require_finite(values: np.ndarray) -> None:
@@ -104,6 +153,16 @@ def _interp_to_f(
     return overlap
 
 
+def _basis_freqs(modes: FieldData | ModeData | ModeSolverData) -> list[float]:
+    """Public frequency grid of a rebasing basis."""
+    monitor = getattr(modes, "monitor", None)
+    monitor_freqs = getattr(monitor, "freqs", None)
+    interp_spec = getattr(getattr(monitor, "mode_spec", None), "interp_spec", None)
+    if interp_spec is not None and monitor_freqs is not None:
+        return list(monitor_freqs)
+    return list(next(iter(modes.field_components.values())).f.values)
+
+
 def _integration_colocated(modes: FieldData | ModeData | ModeSolverData | None) -> bool:
     """Effective integration convention of a basis: colocated if its fields are
     stored colocated (``colocate=True``) or it requests colocated integration
@@ -132,8 +191,8 @@ def _shares_tangential_grid(port: ModeSolverData, new: FieldData | ModeData) -> 
 
 
 def _rebasing_colocated(
-    port_modes1: ModeSolverData,
-    port_modes2: ModeSolverData,
+    port_modes1: ModeSolverData | None,
+    port_modes2: ModeSolverData | None,
     modes1: FieldData | ModeData | None,
     modes2: FieldData | ModeData | None,
 ) -> bool:
@@ -194,32 +253,6 @@ def _force_integration_convention(
     return modes.updated_copy(monitor=monitor.updated_copy(use_colocated_integration=colocated))
 
 
-def _trial_basis_mode_inds(s_block: DataArray, sweep_index: int, f: np.ndarray) -> list[int]:
-    """Port-mode indices kept in an S-matrix block's trial basis at ``sweep_index``.
-
-    A port mode is dropped when its S-matrix diagonal is NaN -- a sweep-truncated
-    sentinel or an increasing-/``ModeSortSpec``-filtered mode. The modes that remain
-    (finite on the diagonal at every rebased frequency) are exactly the
-    ``keep_mode_inds`` ``smatrix_in_basis`` uses; ``field_in_basis`` rebases through the
-    same trial basis so filtered modes don't leak into the result and dropped modes
-    aren't mistaken for incomplete data. The block is sliced to the rebased frequencies
-    ``f`` first (as ``smatrix_in_basis`` does), so a mode dropped only at some other
-    simulation frequency is not removed here. This sweep is then selected by position
-    (robust to an unlabeled ``sweep_index`` dimension) -- collapsing the NaN mask over
-    sweeps would drop modes that other sweeps dropped. The mode axis is last after
-    ``np.diagonal``, so the remaining NaN check reduces over the rebased frequencies.
-    """
-    s_block = s_block.sel(f=f)
-    if "sweep_index" in s_block.dims:
-        s_block = s_block.isel(sweep_index=sweep_index)
-    diag_nan = np.isnan(np.diagonal(s_block.to_numpy(), axis1=-2, axis2=-1))
-    return [
-        int(mode_index_value)
-        for pos, mode_index_value in enumerate(s_block.mode_index_in.values)
-        if not diag_nan[..., pos].any()
-    ]
-
-
 def _port_expansion_coeffs(overlaps: DataArray, port_gram: DataArray) -> DataArray:
     """Gram-correct a port->new overlap into the coefficients that expand each new
     mode in the port basis, for re-expressing a field in a new basis.
@@ -241,6 +274,194 @@ def _port_expansion_coeffs(overlaps: DataArray, port_gram: DataArray) -> DataArr
         g_inv = _per_freq_inverse(g_np[:, keep][:, :, keep])
         coeffs[:, :, keep] = np.einsum("fac,fcb->fab", o_np[:, :, keep], g_inv)
     return overlaps.copy(data=coeffs)
+
+
+# Basis ids of a port's directional overlap table: 0, 1 = stored port forward and backward
+# modes; 2, 3 = target forward and backward modes.
+
+
+def _directional_overlaps(
+    bases: dict[int, FieldData | ModeData], freqs: np.ndarray, colocated: bool
+) -> dict[tuple[int, int], np.ndarray]:
+    """Unconjugated one-sided overlaps of every ordered pair of ``bases``, keyed by basis id,
+    on ``freqs``: rows follow the first basis's modes."""
+    reconciled = _common_frequency_grid(
+        *(_force_integration_convention(basis, colocated) for basis in bases.values()),
+        stored_ports=tuple(key in (0, 1) for key in bases),
+    )
+    present = dict(zip(bases, reconciled))
+    overlaps = {}
+    for a, first in present.items():
+        spec = getattr(getattr(first.monitor, "mode_spec", None), "interp_spec", None)
+        for b, second in present.items():
+            if a == b:
+                continue
+            values = first.outer_dot(second, conjugate=False, bidirectional=False)
+            for dim in ("mode_index_0", "mode_index_1"):
+                if dim not in values.dims:
+                    values = values.expand_dims({dim: [0]})
+            # Select explicitly: the S-matrix blocks are taken on ascending ``freqs``.
+            values = _interp_to_f(first, values, spec, freqs).sel(f=freqs)
+            values = values.transpose("f", "mode_index_0", "mode_index_1").values
+            _require_finite(values)
+            overlaps[(a, b)] = np.ascontiguousarray(values, dtype=complex)
+    return overlaps
+
+
+def _label_positions(basis: ModeSolverData, labels: np.ndarray) -> np.ndarray:
+    """Positions of mode ``labels`` in ``basis``."""
+    position = {int(label): i for i, label in enumerate(basis.n_complex.mode_index.values)}
+    return np.array([position[int(label)] for label in labels], dtype=int)
+
+
+def _directional_port_transforms(
+    port: int, overlaps: dict[tuple[int, int], np.ndarray], port_rows: list[np.ndarray]
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Incident and outgoing transforms of one port, computed by tidy3d-extras from its
+    overlap table, over the port modes at positions ``port_rows`` of its forward and backward
+    bases."""
+    from tidy3d.packaging import check_tidy3d_extras_licensed_feature
+
+    try:
+        check_tidy3d_extras_licensed_feature("local_eme")
+    except Tidy3dImportError as exc:
+        raise SetupError(
+            "Changing the basis of an EME result that stores backward port modes requires "
+            f"'tidy3d-extras' with an EME license: {exc}"
+        ) from exc
+    from tidy3d_extras.eme import directional_port_transforms
+
+    selected = {}
+    for (a, b), values in overlaps.items():
+        if a < 2:
+            values = values[:, port_rows[a], :]
+        if b < 2:
+            values = values[:, :, port_rows[b]]
+        selected[(a, b)] = np.ascontiguousarray(values)
+    try:
+        return directional_port_transforms(port, selected)
+    except ValueError as exc:
+        raise SetupError(str(exc)) from exc
+
+
+def _directional_smatrix_in_basis(
+    smatrix: EMESMatrixDataset,
+    ports: list[tuple[ModeSolverData, ModeSolverData] | None],
+    requested: list[tuple[FieldData | ModeData, FieldData | ModeData] | None],
+    skip_gram_normalization: bool,
+) -> EMESMatrixDataset:
+    """Change the basis of an S-matrix onto (forward, backward) target pairs."""
+    if skip_gram_normalization:
+        raise SetupError(
+            "'skip_gram_normalization' is not supported with backward port modes or target pairs."
+        )
+    targets = []
+    freqs = set(smatrix.S11.f.values)
+    labels = []
+    for port, target in enumerate(requested):
+        if target is None:
+            targets.append(None)
+            labels.append(np.asarray((smatrix.S11 if port == 0 else smatrix.S22).mode_index_in))
+            continue
+        for basis, direction in zip(ports[port], ("+", "-")):
+            if _stored_direction(basis) != direction:
+                raise SetupError(
+                    f"The stored '{direction}' port basis has the wrong field direction."
+                )
+        target_labels = []
+        for basis in target:
+            freqs &= set(_basis_freqs(basis))
+            field = next(iter(basis.field_components.values()))
+            target_labels.append(
+                np.asarray(field.mode_index) if "mode_index" in field.dims else np.array([0])
+            )
+        if not np.array_equal(*target_labels):
+            raise SetupError("Forward and backward target mode labels must match.")
+        targets.append(target)
+        labels.append(target_labels[0])
+    freqs = np.asarray(sorted(freqs))
+    if not len(freqs):
+        raise SetupError("The target bases share no frequencies with the scattering matrix.")
+
+    # One integration convention for the whole change of basis, as in the forward-only path.
+    colocated = any(
+        _rebasing_colocated(*ports[port], *targets[port])
+        for port in range(2)
+        if targets[port] is not None
+    )
+    # The overlaps do not depend on the sweep; each sweep selects its active port modes.
+    tables = [
+        None
+        if targets[port] is None
+        else _directional_overlaps(
+            dict(enumerate((*ports[port], *targets[port]))), freqs, colocated
+        )
+        for port in range(2)
+    ]
+
+    sweeps = smatrix.S11.sweep_index.values if "sweep_index" in smatrix.S11.dims else [0]
+    pairs = ((0, 0), (0, 1), (1, 0), (1, 1))
+    result = {
+        key: np.full((len(freqs), len(sweeps), len(labels[i]), len(labels[j])), np.nan, complex)
+        for key, (i, j) in zip(("S11", "S12", "S21", "S22"), pairs)
+    }
+    for sw_pos, sw in enumerate(sweeps):
+        blocks = {}
+        for key in result:
+            block = getattr(smatrix, key).sel(f=freqs)
+            if "sweep_index" in block.dims:
+                block = block.sel(sweep_index=sw)
+            blocks[key] = block.transpose("f", "mode_index_out", "mode_index_in")
+        active = []
+        for key in ("S11", "S22"):
+            valid = np.isfinite(np.diagonal(blocks[key].values, axis1=-2, axis2=-1)).all(axis=0)
+            active.append(np.asarray(blocks[key].mode_index_in)[valid])
+        incoming, outgoing, destinations = [], [], []
+        for port, port_bases in enumerate(ports):
+            if targets[port] is None:
+                identity = np.broadcast_to(
+                    np.eye(len(active[port])),
+                    (len(freqs), len(active[port]), len(active[port])),
+                )
+                incoming.append(identity)
+                outgoing.append(identity)
+                destinations.append(np.flatnonzero(np.isin(labels[port], active[port])))
+                continue
+            for basis in port_bases:
+                missing = np.setdiff1d(active[port], basis.n_complex.mode_index)
+                if missing.size:
+                    raise SetupError(
+                        f"The stored port {port + 1} modes lack mode indices {missing.tolist()} "
+                        "used by the scattering matrix."
+                    )
+            into, out_of = _directional_port_transforms(
+                port,
+                tables[port],
+                [_label_positions(basis, active[port]) for basis in port_bases],
+            )
+            incoming.append(into)
+            outgoing.append(out_of)
+            destinations.append(np.arange(len(labels[port])))
+        for key, (i, j) in zip(result, pairs):
+            s = blocks[key].sel(mode_index_out=active[i], mode_index_in=active[j]).values
+            value = outgoing[i] @ s @ incoming[j]
+            for row, dest in enumerate(destinations[i]):
+                result[key][:, sw_pos, dest, destinations[j]] = value[:, row, :]
+    arrays = {}
+    for key, (i, j) in zip(result, pairs):
+        da = EMESMatrixDataArray(
+            result[key],
+            coords={
+                "f": freqs,
+                "sweep_index": sweeps,
+                "mode_index_out": labels[i],
+                "mode_index_in": labels[j],
+            },
+        )
+        if "sweep_index" not in smatrix.S11.dims:
+            da = da.isel(sweep_index=0, drop=True)
+        arrays[key] = da
+    return EMESMatrixDataset(**arrays)
 
 
 class EMESimulationData(AbstractYeeGridSimulationData):
@@ -315,68 +536,79 @@ class EMESimulationData(AbstractYeeGridSimulationData):
     )
 
     smatrix: EMESMatrixDataset | None = Field(
-        None,
+        default=None,
         title="S Matrix",
         description="Scattering matrix of the EME simulation.",
     )
 
     coeffs: EMECoefficientData | EMECoefficientDataset | None = Field(
-        None,
+        default=None,
         discriminator=TYPE_TAG_STR,
         title="Coefficients",
         description="Coefficients from the EME simulation. Useful for debugging and optimization.",
     )
 
     diagnostics: EMEDiagnosticsData | None = Field(
-        None,
+        default=None,
         title="Diagnostics",
         description="Diagnostic quantities from the EME simulation.",
     )
 
     port_modes_raw: EMEModeSolverData | None = Field(
-        None,
+        default=None,
         title="Port Modes",
-        description="Modes associated with the two ports of the EME device. "
-        "The scattering matrix is expressed in this basis. "
+        description="Forward modes associated with the two ports of the EME device. "
+        "When 'port_modes_backward_raw' is stored, port-1 outgoing and port-2 incoming "
+        "amplitudes use it instead. "
         "Note: these modes are not symmetry expanded; use 'port_modes' instead.",
     )
 
+    port_modes_backward_raw: EMEModeSolverData | None = Field(
+        default=None,
+        title="Backward Port Modes",
+        description="Backward modes associated with the two ports, stored when a port cell's "
+        "backward modes are not reflections of its forward modes. Port-1 outgoing and "
+        "port-2 incoming amplitudes use this basis. "
+        "Note: these modes are not symmetry expanded; use 'port_modes_backward' instead.",
+    )
+
+    @cached_property
+    def port_modes_backward(self) -> EMEModeSolverData | None:
+        """Symmetry-expanded backward port modes, when stored."""
+        if self.port_modes_backward_raw is None:
+            return None
+        return self.port_modes_backward_raw.symmetry_expanded_copy
+
     @cached_property
     def port_modes(self) -> EMEModeSolverData | None:
-        """Modes associated with the two ports of the EME device.
-        The scattering matrix is expressed in this basis.
-        Note: these modes are symmetry expanded."""
+        """Forward modes associated with the two ports of the EME device, symmetry expanded.
+        The scattering matrix is expressed in these modes, except for the port-1 outgoing and
+        port-2 incoming amplitudes of a result that stores ``port_modes_backward``."""
         if self.port_modes_raw is None:
             return None
         return self.port_modes_raw.symmetry_expanded_copy
 
     def _extract_mode_solver_data(
-        self, data: EMEModeSolverData, eme_cell_index: int, sweep_index: int | None = None
+        self, data: EMEModeSolverData, eme_cell_index: int
     ) -> ModeSolverData:
         """Extract :class:`.ModeSolverData` at a given ``eme_cell_index``.
         Assumes the :class:`.EMEModeSolverMonitor` spans the entire simulation and has
         no downsampling.
         """
+        cell_indices = list(data.n_complex.eme_cell_index.values)
+        if eme_cell_index not in cell_indices:
+            raise SetupError(
+                f"EME mode solver data for monitor '{data.monitor.name}' does not include "
+                f"'eme_cell_index={eme_cell_index}'. Available EME cell indices are "
+                f"{cell_indices}."
+            )
+
         update_dict = dict(data._grid_correction_dict, **data.field_components)
         update_dict.update({"n_complex": data.n_complex})
         update_dict = {
             key: field.sel(eme_cell_index=eme_cell_index, drop=True)
             for key, field in update_dict.items()
         }
-        sweep_in_data = "sweep_index" in data.n_complex.coords
-        if sweep_index is not None and sweep_in_data:
-            update_dict = {
-                key: field.isel(sweep_index=sweep_index, drop=True)
-                for key, field in update_dict.items()
-            }
-        if (
-            "sweep_index" in update_dict["n_complex"].dims
-            and len(update_dict["n_complex"].sweep_index) == 1
-        ):
-            update_dict = {
-                key: field.squeeze(dim="sweep_index") for key, field in update_dict.items()
-            }
-
         # Re-introduce the normal coordinate with the correct value from eme_grid.centers
         axis = self.simulation.axis
         # convert propagation axis index to coordinate name
@@ -390,6 +622,57 @@ class EMESimulationData(AbstractYeeGridSimulationData):
         }
 
         monitor = self.simulation.mode_solver_monitors[eme_cell_index]
+        monitor = monitor.updated_copy(
+            direction=data.monitor.direction, store_fields_direction=data.monitor.direction
+        )
+        if data.monitor.freqs is not None:
+            monitor = monitor.updated_copy(
+                freqs=list(data.monitor.freqs), deep=False, validate=False
+            )
+
+        mode_spec = monitor.mode_spec
+        data_freqs = np.asarray(update_dict["n_complex"].f.values, dtype=float)
+        target_freqs = np.asarray(monitor.freqs, dtype=float)
+        stored_freqs = np.asarray(
+            mode_spec._stored_freqs_mode_solver_data(
+                sim_freqs=list(self.simulation.freqs), target_freqs=list(target_freqs)
+            ),
+            dtype=float,
+        )
+
+        def freqs_match(actual: np.ndarray, expected: np.ndarray) -> bool:
+            return actual.shape == expected.shape and np.allclose(actual, expected, rtol=1e-10)
+
+        if mode_spec.interp_spec is not None and freqs_match(data_freqs, target_freqs):
+            mode_spec = mode_spec.updated_copy(interp_spec=None, deep=False, validate=False)
+            monitor = monitor.updated_copy(mode_spec=mode_spec, deep=False, validate=False)
+        elif mode_spec.interp_spec is not None and not freqs_match(data_freqs, stored_freqs):
+            raise SetupError(
+                f"EME mode solver data for monitor '{data.monitor.name}' is stored at "
+                f"frequencies {data_freqs}, but the monitor metadata expects {stored_freqs}. "
+                "Re-run the simulation to regenerate mode data."
+            )
+
+        n_complex = update_dict["n_complex"]
+        mode_axis = n_complex.get_axis_num("mode_index")
+        all_nan_axes = tuple(axis for axis in range(n_complex.ndim) if axis != mode_axis)
+        padded_mode_mask = np.isnan(n_complex.values).all(axis=all_nan_axes)
+        if np.any(padded_mode_mask) and not np.all(padded_mode_mask):
+            valid_mode_indices = n_complex.mode_index.values[~padded_mode_mask]
+            update_dict = {
+                key: field.sel(mode_index=valid_mode_indices)
+                if "mode_index" in field.dims
+                else field
+                for key, field in update_dict.items()
+            }
+
+        stored_num_modes = len(update_dict["n_complex"].mode_index)
+        if stored_num_modes > 0 and mode_spec.num_modes > stored_num_modes:
+            mode_spec = mode_spec.updated_copy(
+                num_modes=stored_num_modes, deep=False, validate=False
+            )
+            monitor = monitor.updated_copy(mode_spec=mode_spec, deep=False, validate=False)
+
         # Preserve the source data's integration convention -- BOTH where the fields
         # are stored (colocate) and any colocated-integration opt-in -- so the
         # extracted port modes integrate exactly as the stored data does (and
@@ -417,7 +700,7 @@ class EMESimulationData(AbstractYeeGridSimulationData):
             )
         grid_expanded = self.simulation.discretize_monitor(monitor=monitor)
 
-        return ModeSolverData(
+        mode_data = ModeSolverData(
             **update_dict,
             monitor=monitor,
             grid_expanded=grid_expanded,
@@ -425,79 +708,133 @@ class EMESimulationData(AbstractYeeGridSimulationData):
             symmetry_center=data.symmetry_center,
         )
 
+        advertised_stored_freqs = np.asarray(monitor._stored_freqs, dtype=float)
+        if mode_spec.interp_spec is None or freqs_match(data_freqs, advertised_stored_freqs):
+            return mode_data
+
+        # An explicit EME monitor subset can differ from the simulation-wide sampling
+        # grid. Interpolate that exceptional case now so the returned ModeSolverData's
+        # monitor metadata and array coordinates stay truthful without new serialized state.
+        interp_method = mode_spec.interp_spec.method
+        source_monitor = monitor.updated_copy(
+            freqs=list(data_freqs),
+            mode_spec=mode_spec.updated_copy(interp_spec=None, deep=False, validate=False),
+            deep=False,
+            validate=False,
+        )
+        mode_data = mode_data.updated_copy(monitor=source_monitor, deep=False, validate=False)
+        return mode_data.interp_in_freq(
+            freqs=list(target_freqs),
+            method=interp_method,
+            renormalize=data.monitor.normalize,
+            assume_sorted=True,
+        )
+
+    def _port_cell_index(self, port_index: int) -> int:
+        """EME cell index corresponding to an input or output port."""
+        if port_index == 0:
+            return 0
+        if port_index == 1:
+            return self.simulation.eme_grid.num_cells - 1
+        raise SetupError("'port_index' must be either 0 or 1.")
+
+    def _extract_basis_if_needed(
+        self, modes: FieldData | ModeData | EMEModeSolverData, port_index: int
+    ) -> FieldData | ModeData:
+        """Convert raw EME mode-monitor data into a single-cell modal basis."""
+        if not isinstance(modes, EMEModeSolverData):
+            return modes
+
+        return self._extract_mode_solver_data(
+            data=modes,
+            eme_cell_index=self._port_cell_index(port_index),
+        )
+
+    def _extract_port_modes(self, port_index: int) -> ModeSolverData:
+        """Extract one port basis without materializing the opposite port basis."""
+        if self.port_modes_raw is None:
+            raise SetupError(
+                "The field 'port_modes' is 'None'. Please set 'store_port_modes' "
+                "to 'True' in 'EMESimulation' and re-run the simulation."
+            )
+        return self._extract_mode_solver_data(
+            data=self.port_modes,
+            eme_cell_index=self._port_cell_index(port_index),
+        )
+
+    @cached_property
+    def _port_modes_1(self) -> ModeSolverData:
+        """Cached basis for port 1."""
+        return self._extract_port_modes(0)
+
+    @cached_property
+    def _port_modes_2(self) -> ModeSolverData:
+        """Cached basis for port 2."""
+        return self._extract_port_modes(1)
+
+    def _port_modes(self, port_index: int) -> ModeSolverData:
+        """Return one independently cached port basis."""
+        if port_index == 0:
+            return self._port_modes_1
+        if port_index == 1:
+            return self._port_modes_2
+        raise SetupError("'port_index' must be either 0 or 1.")
+
     @cached_property
     def port_modes_tuple(self) -> tuple[ModeSolverData, ModeSolverData]:
-        """Port modes as a tuple ``(port_modes_1, port_modes_2)``.
+        """Forward port modes as a tuple ``(port_modes_1, port_modes_2)``.
 
         Returns
         -------
         tuple[:class:`.ModeSolverData`, :class:`.ModeSolverData`]
             A pair of :class:`.ModeSolverData` for port 1 and port 2, respectively.
-            Raises :class:`.SetupError` if ``store_port_modes`` was not enabled,
-            or if port modes vary with sweep index (use :attr:`port_modes_list_sweep` instead).
+            Raises :class:`.SetupError` if ``store_port_modes`` was not enabled.
         """
-        if self.port_modes is None:
-            raise SetupError(
-                "The field 'port_modes' is 'None'. Please set 'store_port_modes' "
-                "to 'True' in 'EMESimulation' and re-run the simulation."
-            )
+        return self._port_modes(0), self._port_modes(1)
 
-        if self.simulation._sweep_modes:
-            raise SetupError(
-                "The port modes vary with 'sweep_index'. "
-                "Use 'EMESimulationData.port_modes_list_sweep' instead."
-            )
-
-        num_cells = self.simulation.eme_grid.num_cells
-
-        port_modes_1 = self._extract_mode_solver_data(data=self.port_modes, eme_cell_index=0)
-        port_modes_2 = self._extract_mode_solver_data(
-            data=self.port_modes, eme_cell_index=num_cells - 1
+    def _port_modes_backward(self, port_index: int) -> ModeSolverData:
+        """Backward basis of one port: stored, or the reflection of its forward basis."""
+        if self.port_modes_backward_raw is None:
+            return self._port_modes(port_index)._reflected_backward_copy()
+        return self._extract_mode_solver_data(
+            self.port_modes_backward, self._port_cell_index(port_index)
         )
-        return port_modes_1, port_modes_2
 
-    @cached_property
-    def port_modes_list_sweep(self) -> list[tuple[ModeSolverData, ModeSolverData]]:
-        """Port modes as a list of tuples, one per sweep index.
+    def _direction_pair(
+        self, modes: TargetBasis | tuple[TargetBasis, TargetBasis] | None, port_index: int
+    ) -> tuple[FieldData | ModeData, FieldData | ModeData] | None:
+        """Split a pair of target bases into (forward, backward) by their recorded directions.
 
-        Returns
-        -------
-        list[tuple[:class:`.ModeSolverData`, :class:`.ModeSolverData`]]
-            A list with one ``(port_modes_1, port_modes_2)`` tuple per sweep index.
-            If the sweep does not change the modes (e.g. :class:`.EMELengthSweep`),
-            the list contains a single entry.
+        Returns ``None`` for a single basis.
         """
-        if self.port_modes is None:
+        if not isinstance(modes, (tuple, list)):
+            return None
+        bases = [self._extract_basis_if_needed(basis, port_index) for basis in modes]
+        by_direction = {_stored_direction(basis): basis for basis in bases}
+        if len(bases) != 2 or set(by_direction) != {"+", "-"}:
             raise SetupError(
-                "The field 'port_modes' is 'None'. Please set 'store_port_modes' "
-                "to 'True' in 'EMESimulation' and re-run the simulation."
+                f"A pair of bases for port {port_index + 1} must hold one basis recorded with "
+                "direction='+' and one recorded with direction='-', for example the data of "
+                "two 'EMEModeSolverMonitor's or two mode solves."
             )
+        return by_direction["+"], by_direction["-"]
 
-        if self.simulation._sweep_modes:
-            sweep_indices = np.arange(self.simulation.sweep_spec.num_sweep)
-        else:
-            sweep_indices = [0]
-
-        port_modes_list = []
-
-        for sweep_index in sweep_indices:
-            num_cells = self.simulation.eme_grid.num_cells
-
-            port_modes_1 = self._extract_mode_solver_data(
-                data=self.port_modes, eme_cell_index=0, sweep_index=sweep_index
-            )
-            port_modes_2 = self._extract_mode_solver_data(
-                data=self.port_modes, eme_cell_index=num_cells - 1, sweep_index=sweep_index
-            )
-
-            port_modes_list.append((port_modes_1, port_modes_2))
-
-        return port_modes_list
+    def _smatrix_in_direction_pairs(
+        self,
+        pairs: list[tuple[FieldData | ModeData, FieldData | ModeData] | None],
+        skip_gram_normalization: bool,
+    ) -> EMESMatrixDataset:
+        """Rebase each changed port onto its (forward, backward) target pair."""
+        ports = [
+            (self._port_modes(port), self._port_modes_backward(port)) if pair else None
+            for port, pair in enumerate(pairs)
+        ]
+        return _directional_smatrix_in_basis(self.smatrix, ports, pairs, skip_gram_normalization)
 
     def smatrix_in_basis(
         self,
-        modes1: FieldData | ModeData = None,
-        modes2: FieldData | ModeData = None,
+        modes1: TargetBasis | tuple[TargetBasis, TargetBasis] = None,
+        modes2: TargetBasis | tuple[TargetBasis, TargetBasis] = None,
         skip_gram_normalization: bool = False,
     ) -> EMESMatrixDataset:
         """Express the scattering matrix in the provided basis.
@@ -505,10 +842,16 @@ class EMESimulationData(AbstractYeeGridSimulationData):
 
         Parameters
         ----------
-        modes1: Union[FieldData, ModeData]
-            New modal basis for port 1. If ``None``, use ``port_modes``.
-        modes2: Union[FieldData, ModeData]
-            New modal basis for port 2. If ``None``, use ``port_modes``.
+        modes1: Union[FieldData, ModeData, EMEModeSolverData, tuple]
+            New modal basis for port 1. If ``None``, use ``port_modes``. Either a single
+            basis, or a pair of the same modes recorded with ``direction="+"`` and
+            ``direction="-"`` (for example two :class:`.EMEModeSolverMonitor` s, or
+            ``(port_modes, port_modes_backward)``), in either order. A pair is required
+            when the result stores ``port_modes_backward``, and accepted for any result.
+            Changing the basis of such a result requires ``tidy3d-extras`` with an EME
+            license.
+        modes2: Union[FieldData, ModeData, EMEModeSolverData, tuple]
+            New modal basis for port 2, as for ``modes1``.
         skip_gram_normalization: bool = False
             If ``False`` (default), normalize the change of basis so it is correct
             even for bases that are not orthonormal (linear combinations of port
@@ -557,25 +900,56 @@ class EMESimulationData(AbstractYeeGridSimulationData):
             # 2. After running, re-express the S-matrix
             smatrix_custom = sim_data.smatrix_in_basis(modes2=sim_data["output"])
             T_custom = smatrix_custom.S21.isel(mode_index_in=0, mode_index_out=0).abs ** 2
+
+            # If the result stores backward port modes, also record the backward modes
+            # (an EMEModeSolverMonitor with direction="-", here named "output_back")
+            # and pass both: modes2=(sim_data["output"], sim_data["output_back"])
         """
 
         # Pure-Python mirror of tidy3d_extras.eme.smatrix_in_basis: the public client
         # must run this without tidy3d_extras, so the basis change is reimplemented
         # here and kept in parity with the extras kernel by
         # tests/test_eme.py::test_eme_local_pipeline_matches_backend_lossy_smatrix_in_basis.
-        if self.port_modes is None:
+        if self.port_modes_raw is None:
             raise SetupError(
                 "Cannot convert the EME scattering matrix to the provided "
                 "basis, because 'port_modes' is 'None'. Please set 'store_port_modes' "
                 "to 'True' and re-run the simulation."
             )
 
-        port_modes1, port_modes2 = self.port_modes_list_sweep[0]
-
         modes1_provided = modes1 is not None
         modes2_provided = modes2 is not None
         if not modes1_provided and not modes2_provided:
             return self.smatrix
+        pairs = [self._direction_pair(modes, port) for port, modes in enumerate((modes1, modes2))]
+        if self.port_modes_backward_raw is not None or any(pairs):
+            for port, (modes, pair) in enumerate(zip((modes1, modes2), pairs)):
+                if modes is not None and pair is None:
+                    raise SetupError(
+                        f"'modes{port + 1}' must be a pair of bases recorded with "
+                        "direction='+' and direction='-'"
+                        + (
+                            ", because this result stores backward port modes."
+                            if self.port_modes_backward_raw is not None
+                            else ", as the other port's basis is."
+                        )
+                    )
+            return self._smatrix_in_direction_pairs(pairs, skip_gram_normalization)
+
+        port_modes1 = self._port_modes(0) if modes1_provided else None
+        port_modes2 = self._port_modes(1) if modes2_provided else None
+
+        if modes1_provided:
+            modes1 = self._extract_basis_if_needed(modes1, port_index=0)
+        if modes2_provided:
+            modes2 = self._extract_basis_if_needed(modes2, port_index=1)
+        for port, modes in enumerate((modes1, modes2)):
+            # This result expresses both ports in forward modes.
+            if modes is not None and _stored_direction(modes) == "-":
+                raise SetupError(
+                    f"'modes{port + 1}' holds backward ('-') mode fields, but this result "
+                    "expresses its ports in forward modes. Use data recorded with direction='+'."
+                )
 
         # Express the change of basis in a single integration convention -- the port
         # modes' (i.e. the S-matrix's) convention, which is native Yee for EME -- so
@@ -591,12 +965,24 @@ class EMESimulationData(AbstractYeeGridSimulationData):
             modes2 = _force_integration_convention(modes2, rebase_colocated)
             port_modes2 = _force_integration_convention(port_modes2, rebase_colocated)
 
-        modes1_for_freq = modes1 if modes1_provided else port_modes1
-        modes2_for_freq = modes2 if modes2_provided else port_modes2
-        f1 = list(modes1_for_freq.monitor.freqs)
-        f2 = list(modes2_for_freq.monitor.freqs)
+        # ``outer_dot`` intersects frequency coordinates. Reconcile reduced and full
+        # bases first so a mixed-grid basis change does not silently lose frequencies.
+        if modes1_provided:
+            modes1, port_modes1 = modes1._interpolated_copies_if_needed(port_modes1)
+        if modes2_provided:
+            modes2, port_modes2 = modes2._interpolated_copies_if_needed(port_modes2)
 
-        f = np.array(sorted(set(f1).intersection(f2).intersection(self.simulation.freqs)))
+        f1 = _basis_freqs(modes1) if modes1_provided else self.smatrix.S11.f.values
+        f2 = _basis_freqs(modes2) if modes2_provided else self.smatrix.S22.f.values
+
+        stored_freqs = self.smatrix.S11.f.values
+        f = np.array(sorted(set(f1).intersection(f2, self.simulation.freqs, stored_freqs)))
+        if f.size == 0:
+            raise SetupError(
+                "The provided mode data shares no frequencies with the stored "
+                "scattering matrix and the simulation; cannot change basis on an "
+                "empty frequency set."
+            )
 
         mode_spec1 = (
             modes1.monitor.mode_spec if modes1_provided and isinstance(modes1, ModeData) else None
@@ -649,36 +1035,39 @@ class EMESimulationData(AbstractYeeGridSimulationData):
             (len(f), len(sweep_indices), len(mode_index_2), len(mode_index_2)), dtype=complex
         )
 
-        # Split the basis quantities by what they depend on. The new-basis Gram
-        # inverses depend only on the (fixed) new bases, so compute them once. The
-        # cross-overlaps O and port self-Grams gp depend on the port modes, so they
-        # are recomputed in the loop only when the modes sweep. Both interpolate to
-        # f; the loop selects the per-sweep active-mode subset.
-        def _port_overlaps(
-            pm1: ModeSolverData, pm2: ModeSolverData
-        ) -> tuple[DataArray | None, DataArray | None, DataArray | None, DataArray | None]:
-            o1 = o2 = gp1 = gp2 = None
-            if modes1_provided:
-                ov = modes1.outer_dot(pm1, conjugate=False)
-                if not modes_in_1:
-                    ov = ov.expand_dims(dim={"mode_index_0": mode_index_1}, axis=1)
-                o1 = _interp_to_f(modes1, ov, interp_spec1, f)
-                if not skip_gram_normalization:
-                    p_interp1 = getattr(
-                        getattr(pm1.monitor, "mode_spec", None), "interp_spec", None
-                    )
-                    gp1 = _interp_to_f(pm1, pm1.outer_dot(pm1, conjugate=False), p_interp1, f)
-            if modes2_provided:
-                ov = modes2.outer_dot(pm2, conjugate=False)
-                if not modes_in_2:
-                    ov = ov.expand_dims(dim={"mode_index_0": mode_index_2}, axis=1)
-                o2 = _interp_to_f(modes2, ov, interp_spec2, f)
-                if not skip_gram_normalization:
-                    p_interp2 = getattr(
-                        getattr(pm2.monitor, "mode_spec", None), "interp_spec", None
-                    )
-                    gp2 = _interp_to_f(pm2, pm2.outer_dot(pm2, conjugate=False), p_interp2, f)
-            return o1, o2, gp1, gp2
+        # All supported sweeps reuse a fixed port basis. Compute its cross-overlaps
+        # and self-Grams once; the loop below selects each sweep's active-mode subset.
+        O1_full = O2_full = gp1_full = gp2_full = None
+        if modes1_provided:
+            overlap1 = modes1.outer_dot(port_modes1, conjugate=False)
+            if not modes_in_1:
+                overlap1 = overlap1.expand_dims(dim={"mode_index_0": mode_index_1}, axis=1)
+            O1_full = _interp_to_f(modes1, overlap1, interp_spec1, f)
+            if not skip_gram_normalization:
+                port_interp_spec1 = getattr(
+                    getattr(port_modes1.monitor, "mode_spec", None), "interp_spec", None
+                )
+                gp1_full = _interp_to_f(
+                    port_modes1,
+                    port_modes1.outer_dot(port_modes1, conjugate=False),
+                    port_interp_spec1,
+                    f,
+                )
+        if modes2_provided:
+            overlap2 = modes2.outer_dot(port_modes2, conjugate=False)
+            if not modes_in_2:
+                overlap2 = overlap2.expand_dims(dim={"mode_index_0": mode_index_2}, axis=1)
+            O2_full = _interp_to_f(modes2, overlap2, interp_spec2, f)
+            if not skip_gram_normalization:
+                port_interp_spec2 = getattr(
+                    getattr(port_modes2.monitor, "mode_spec", None), "interp_spec", None
+                )
+                gp2_full = _interp_to_f(
+                    port_modes2,
+                    port_modes2.outer_dot(port_modes2, conjugate=False),
+                    port_interp_spec2,
+                    f,
+                )
 
         # New-basis Gram inverses: independent of the port modes -> computed once.
         G1_inv = G2_inv = None
@@ -699,23 +1088,15 @@ class EMESimulationData(AbstractYeeGridSimulationData):
                 _interp_to_f(modes2, gn, interp_spec2, f).sel(f=f).to_numpy()
             )
 
-        O1_full, O2_full, gp1_full, gp2_full = _port_overlaps(port_modes1, port_modes2)
-
-        for sweep_index in sweep_indices:
+        for sweep_position, sweep_index in enumerate(sweep_indices):
             S11 = self.smatrix.S11.sel(f=f, sweep_index=sweep_index)
             S12 = self.smatrix.S12.sel(f=f, sweep_index=sweep_index)
             S21 = self.smatrix.S21.sel(f=f, sweep_index=sweep_index)
             S22 = self.smatrix.S22.sel(f=f, sweep_index=sweep_index)
 
-            # Keep only port modes present at this sweep point. Drops are
-            # frequency-independent in EME (per cell, not per frequency), so
-            # collapsing over f with .any keeps the kept block rectangular.
-            diag1_nan = np.isnan(np.diagonal(S11.to_numpy(), axis1=-2, axis2=-1)).any(axis=0)
-            diag2_nan = np.isnan(np.diagonal(S22.to_numpy(), axis1=-2, axis2=-1)).any(axis=0)
-            keep_inds1 = np.where(~diag1_nan)[0]
-            keep_inds2 = np.where(~diag2_nan)[0]
-            keep_mode_inds1 = [S11.mode_index_in[i] for i in keep_inds1]
-            keep_mode_inds2 = [S22.mode_index_in[i] for i in keep_inds2]
+            # Use the same active port-mode labels as field_in_basis.
+            keep_mode_inds1 = trial_basis_mode_inds(S11, sweep_index, f)
+            keep_mode_inds2 = trial_basis_mode_inds(S22, sweep_index, f)
 
             if modes1_provided:
                 S11 = S11.sel(mode_index_in=keep_mode_inds1, mode_index_out=keep_mode_inds1)
@@ -725,15 +1106,6 @@ class EMESimulationData(AbstractYeeGridSimulationData):
                 S12 = S12.sel(mode_index_in=keep_mode_inds2)
                 S21 = S21.sel(mode_index_out=keep_mode_inds2)
                 S22 = S22.sel(mode_index_in=keep_mode_inds2, mode_index_out=keep_mode_inds2)
-
-            if self.simulation._sweep_modes:
-                # Only the port modes vary across sweeps; the new-basis Grams above
-                # are unchanged, so recompute just the port-dependent overlaps.
-                # Force the same single convention as above.
-                port_modes1, port_modes2 = self.port_modes_list_sweep[sweep_index]
-                port_modes1 = _force_integration_convention(port_modes1, rebase_colocated)
-                port_modes2 = _force_integration_convention(port_modes2, rebase_colocated)
-                O1_full, O2_full, gp1_full, gp2_full = _port_overlaps(port_modes1, port_modes2)
 
             # Right-hand factor G_port_b^{-T}: pre-multiply each S block on its
             # IN-port-b axis before the dot with O_b. Full formula (G_new_a^{-1}
@@ -851,10 +1223,10 @@ class EMESimulationData(AbstractYeeGridSimulationData):
             if G2_inv is not None:
                 S21_np = np.einsum("fij,fjk->fik", G2_inv, S21_np)
                 S22_np = np.einsum("fij,fjk->fik", G2_inv, S22_np)
-            data11[:, sweep_index, :, :] = S11_np
-            data12[:, sweep_index, :, :] = S12_np
-            data21[:, sweep_index, :, :] = S21_np
-            data22[:, sweep_index, :, :] = S22_np
+            data11[:, sweep_position, :, :] = S11_np
+            data12[:, sweep_position, :, :] = S12_np
+            data21[:, sweep_position, :, :] = S21_np
+            data22[:, sweep_position, :, :] = S22_np
 
         coords11 = {
             "f": f,
@@ -902,10 +1274,143 @@ class EMESimulationData(AbstractYeeGridSimulationData):
         smatrix = EMESMatrixDataset(S11=xrS11, S12=xrS12, S21=xrS21, S22=xrS22)
         return smatrix
 
+    @staticmethod
+    def _directional_field_coefficients(
+        port_index: int,
+        overlaps: dict[tuple[int, int], np.ndarray],
+        port_bases: tuple[ModeSolverData, ModeSolverData],
+        keep_inds: list[int] | None,
+        mode_index: list[int],
+        freqs: np.ndarray,
+    ) -> DataArray:
+        """Expansion coefficients of the target in the active port modes of a directional
+        result, from the overlap table of the port's (forward, backward) bases and the target."""
+        labels = (
+            np.asarray(keep_inds)
+            if keep_inds is not None
+            else np.asarray(port_bases[0].n_complex.mode_index)
+        )
+        incoming, _ = _directional_port_transforms(
+            port_index, overlaps, [_label_positions(basis, labels) for basis in port_bases]
+        )
+        return xr.DataArray(
+            incoming.transpose(0, 2, 1),
+            coords={"f": freqs, "mode_index_0": list(mode_index), "mode_index_1": labels},
+            dims=("f", "mode_index_0", "mode_index_1"),
+        )
+
+    def _field_in_basis_transform(
+        self,
+        modes: TargetBasis | tuple[TargetBasis, TargetBasis],
+        port_index: Literal[0, 1],
+        field_freqs: np.ndarray,
+        skip_gram_normalization: bool,
+    ) -> tuple[FieldData | ModeData, np.ndarray, Callable[[list[int] | None], DataArray]]:
+        """Prepare the target and an expansion map that reuses overlaps across sweeps.
+
+        Select either the opposite-direction Lorentz pairing or the forward-only Gram
+        convention once. Field assembly consumes the same coefficients in either case.
+        """
+        pair = self._direction_pair(modes, port_index)
+        modes = (
+            self._extract_basis_if_needed(modes, port_index=port_index)
+            if pair is None
+            else pair[port_index]
+        )
+
+        def frequencies(basis: FieldData | ModeData) -> np.ndarray:
+            stored_freqs = self.smatrix.S11.f.values if self.smatrix is not None else field_freqs
+            freqs = np.array(
+                sorted(
+                    set(_basis_freqs(basis)).intersection(
+                        field_freqs, self.simulation.freqs, stored_freqs
+                    )
+                )
+            )
+            if freqs.size == 0:
+                raise SetupError(
+                    "The provided mode data shares no frequencies with the stored field "
+                    "data, the simulation, and any scattering matrix used for the change "
+                    "of basis; cannot change basis on an empty frequency set."
+                )
+            return freqs
+
+        if self.port_modes_backward_raw is not None or pair is not None:
+            expected = "+" if port_index == 0 else "-"
+            if _stored_direction(modes) != expected:
+                raise SetupError(
+                    f"Field excitation at port {port_index + 1} requires mode data recorded "
+                    f"with direction='{expected}'."
+                )
+            if skip_gram_normalization:
+                raise SetupError(
+                    "'skip_gram_normalization' is not supported with backward port "
+                    "modes or target pairs."
+                )
+            forward, backward = self._port_modes(port_index), self._port_modes_backward(port_index)
+            incident = forward if port_index == 0 else backward
+            colocated = _rebasing_colocated(incident, None, modes, None)
+            modes, forward, backward = _common_frequency_grid(
+                *(
+                    _force_integration_convention(basis, colocated)
+                    for basis in (modes, forward, backward)
+                ),
+                stored_ports=(False, True, True),
+            )
+            freqs = frequencies(modes)
+            overlaps = _directional_overlaps(
+                {0: forward, 1: backward, 2 + port_index: modes}, freqs, colocated
+            )
+            mode_index = list(next(iter(modes.field_components.values())).mode_index.values)
+
+            def directional_coefficients(keep_inds: list[int] | None) -> DataArray:
+                return self._directional_field_coefficients(
+                    port_index, overlaps, (forward, backward), keep_inds, mode_index, freqs
+                )
+
+            return modes, freqs, directional_coefficients
+
+        if _stored_direction(modes) == "-":
+            raise SetupError(
+                "'modes' holds backward ('-') mode fields, but this result expresses its "
+                "ports in forward modes. Use data recorded with direction='+'."
+            )
+        port_modes = self._port_modes(port_index)
+        colocated = _rebasing_colocated(port_modes, None, modes, None)
+        modes = _force_integration_convention(modes, colocated)
+        port_modes = _force_integration_convention(port_modes, colocated)
+        modes, port_modes = modes._interpolated_copies_if_needed(port_modes)
+        freqs = frequencies(modes)
+        interp_spec = modes.monitor.mode_spec.interp_spec if isinstance(modes, ModeData) else None
+        overlaps = modes.outer_dot(port_modes, conjugate=False)
+        if "mode_index" not in next(iter(modes.field_components.values())).coords:
+            overlaps = overlaps.expand_dims(dim={"mode_index_0": [0]}, axis=1)
+        overlaps = _interp_to_f(modes, overlaps, interp_spec, freqs).sel(f=freqs)
+        if not skip_gram_normalization:
+            gram = _interp_to_f(
+                port_modes,
+                port_modes.outer_dot(port_modes, conjugate=False),
+                getattr(getattr(port_modes.monitor, "mode_spec", None), "interp_spec", None),
+                freqs,
+            ).sel(f=freqs)
+
+        def gram_coefficients(keep_inds: list[int] | None) -> DataArray:
+            selected = overlaps if keep_inds is None else overlaps.sel(mode_index_1=keep_inds)
+            if not skip_gram_normalization:
+                port_gram = (
+                    gram
+                    if keep_inds is None
+                    else gram.sel(mode_index_0=keep_inds, mode_index_1=keep_inds)
+                )
+                selected = _port_expansion_coeffs(selected, port_gram)
+            return selected
+
+        return modes, freqs, gram_coefficients
+
     def field_in_basis(
         self,
         field: EMEFieldData,
-        modes: FieldData | ModeData = None,
+        modes: TargetBasis | tuple[TargetBasis, TargetBasis] = None,
         port_index: Literal[0, 1] = 0,
         skip_gram_normalization: bool = False,
     ) -> EMEFieldData:
@@ -923,8 +1428,12 @@ class EMESimulationData(AbstractYeeGridSimulationData):
         ----------
         field: EMEFieldData
             EME field to express in new basis.
-        modes: Union[FieldData, ModeData]
-            New modal basis. If None, use port_modes.
+        modes: Union[FieldData, ModeData, EMEModeSolverData, tuple]
+            New modal basis. If None, use port_modes. Either a single basis or a pair
+            recorded with ``direction="+"`` and ``direction="-"``, as in
+            :meth:`smatrix_in_basis`. When the result stores ``port_modes_backward``, a
+            single basis must be recorded in the direction of the excitation: ``"+"`` for
+            port 1 and ``"-"`` for port 2.
         port_index: Literal[0, 1]
             Port to excite.
         skip_gram_normalization: bool = False
@@ -942,7 +1451,7 @@ class EMESimulationData(AbstractYeeGridSimulationData):
             in computation.
         """
 
-        if self.port_modes is None:
+        if self.port_modes_raw is None:
             raise SetupError(
                 "Cannot convert the EME field to the provided "
                 "basis, because 'port_modes' is 'None'. Please set 'store_port_modes' "
@@ -958,107 +1467,78 @@ class EMESimulationData(AbstractYeeGridSimulationData):
         else:
             sweep_indices = [0]
 
-        port_modes = self.port_modes_list_sweep[0][port_index]
-
         modes_provided = modes is not None
-        if not modes_provided:
-            modes = self.port_modes_list_sweep[0][port_index]
-
-        # Compute the change of basis in the port modes' integration convention -- Yee
-        # for EME -- matching how the field was computed and smatrix_in_basis. A target
-        # basis's use_colocated_integration is not honored; only colocate=True forces
-        # colocated (boundary storage makes Yee integration impossible).
-        rebase_colocated = (
-            _integration_colocated(port_modes)
-            or bool(getattr(getattr(modes, "monitor", None), "colocate", True))
-            or not _shares_tangential_grid(port_modes, modes)
-        )
-        port_modes = _force_integration_convention(port_modes, rebase_colocated)
         if modes_provided:
-            modes = _force_integration_convention(modes, rebase_colocated)
+            modes, f, coefficients = self._field_in_basis_transform(
+                modes,
+                port_index,
+                next(iter(field.field_components.values())).f.values,
+                skip_gram_normalization,
+            )
+        else:
+            field_freqs = next(iter(field.field_components.values())).f.values
+            f = np.array(sorted(set(field_freqs).intersection(self.simulation.freqs)))
+            if f.size == 0:
+                raise SetupError(
+                    "The provided mode data shares no frequencies with the stored field "
+                    "data and the simulation; cannot change basis on an empty frequency set."
+                )
 
-        # Interpolate the overlaps/Grams onto the frequency grid when a basis uses
-        # frequency interpolation, exactly as smatrix_in_basis does -- so the two
-        # paths cannot disagree.
-        mode_spec = modes.monitor.mode_spec if isinstance(modes, ModeData) else None
-        interp_spec = mode_spec.interp_spec if mode_spec is not None else None
-        port_interp_spec = getattr(
-            getattr(port_modes.monitor, "mode_spec", None), "interp_spec", None
+        # With no new basis this method only selects an excitation port. Preserve the
+        # field monitor's padded mode axis; extracted port modes intentionally omit
+        # all-NaN padding and therefore cannot size this no-op basis change.
+        mode_index_source = (
+            list(modes.field_components.values())[0]
+            if modes_provided
+            else list(field.field_components.values())[0]
         )
-
-        modes_present = "mode_index" in list(modes.field_components.values())[0].coords
+        modes_present = "mode_index" in mode_index_source.coords
         if modes_present:
-            mode_index = list(modes.field_components.values())[0].mode_index.to_numpy()
+            mode_index = mode_index_source.mode_index.to_numpy()
         else:
             mode_index = [0]
-
-        f1 = list(modes.field_components.values())[0].f.values
-        f2 = list(field.field_components.values())[0].f.values
-
-        f = np.array(sorted(set(f1).intersection(f2).intersection(self.simulation.freqs)))
 
         # set up field arrays
         field_data = {}
         field_coords = {}
         for field_key, field_comp in field.field_components.items():
-            shape = list(field_comp.shape)
-            shape[-1] = len(mode_index)
-            shape[-2] = 1
+            field_comp_on_f = field_comp.sel(f=f)
+            shape = list(field_comp_on_f.shape)
+            shape[field_comp_on_f.dims.index("mode_index")] = len(mode_index)
+            shape[field_comp_on_f.dims.index("eme_port_index")] = 1
             field_data[field_key] = np.empty(shape, dtype=complex)
             field_data[field_key][:] = np.nan
             field_coords[field_key] = {
                 "x": field_comp.x.to_numpy(),
                 "y": field_comp.y.to_numpy(),
                 "z": field_comp.z.to_numpy(),
-                "f": field_comp.f.to_numpy(),
+                "f": f,
                 "sweep_index": sweep_indices,
                 "eme_port_index": [port_index],
                 "mode_index": mode_index,
             }
 
         # populate the arrays
-        for sweep_index in sweep_indices:
-            if self.simulation._sweep_modes:
-                port_modes = self.port_modes_list_sweep[sweep_index][port_index]
-                port_modes = _force_integration_convention(port_modes, rebase_colocated)
+        for sweep_position, sweep_index in enumerate(sweep_indices):
             if modes_provided:
-                # Rebase through the same trial basis smatrix_in_basis uses: drop the
-                # port modes the S-matrix dropped (sweep-truncated or increasing-/
-                # ModeSortSpec-filtered), so filtered modes don't leak into the result
-                # and dropped modes aren't mistaken for incomplete data and rejected.
-                # Fall back to every port mode when no S-matrix defines the trial basis.
+                # Use the same active trial basis as smatrix_in_basis at this sweep.
                 keep_inds = (
-                    _trial_basis_mode_inds(
+                    trial_basis_mode_inds(
                         self.smatrix.S11 if port_index == 0 else self.smatrix.S22, sweep_index, f
                     )
                     if self.smatrix is not None
                     else None
                 )
-                overlaps = modes.outer_dot(port_modes, conjugate=False)
-                if not modes_present:
-                    overlaps = overlaps.expand_dims(dim={"mode_index_0": [0]}, axis=1)
-                overlaps = _interp_to_f(modes, overlaps, interp_spec, f).sel(f=f)
-                if keep_inds is not None:
-                    overlaps = overlaps.sel(mode_index_1=keep_inds)
-                if not skip_gram_normalization:
-                    # Expansion coefficients d = O @ G_port^{-1} (raw O assumes
-                    # orthonormal port modes); G_port in the same Yee convention.
-                    port_gram = _interp_to_f(
-                        port_modes,
-                        port_modes.outer_dot(port_modes, conjugate=False),
-                        port_interp_spec,
-                        f,
-                    ).sel(f=f)
-                    if keep_inds is not None:
-                        port_gram = port_gram.sel(mode_index_0=keep_inds, mode_index_1=keep_inds)
-                    overlaps = _port_expansion_coeffs(overlaps, port_gram)
+                overlaps = coefficients(keep_inds)
 
             for field_key, field_comp in field.field_components.items():
-                field_comp_data = field_comp.sel(f=f).to_numpy()
+                field_comp_selected = field_comp.sel(
+                    f=f, sweep_index=sweep_index, eme_port_index=port_index
+                )
                 if modes_provided:
                     # we loop here to avoid memory issues from broadcasting
-                    field_data[field_key][..., sweep_index, 0, :] = 0
-                    field_mode_inds = [int(m) for m in field_comp.mode_index.values]
+                    field_data[field_key][..., sweep_position, 0, :] = 0
+                    field_mode_inds = [int(m) for m in field_comp_selected.mode_index.values]
                     if keep_inds is None:
                         iter_inds = field_mode_inds
                     else:
@@ -1074,10 +1554,9 @@ class EMESimulationData(AbstractYeeGridSimulationData):
                                 "covering all trial-basis modes before calling 'field_in_basis'."
                             )
                         iter_inds = keep_inds
-                    for mode_index_old in iter_inds:
-                        field_comp_curr = field_comp_data[
-                            ..., sweep_index, port_index, mode_index_old
-                        ]
+                    field_comp_data = field_comp_selected.sel(mode_index=iter_inds).to_numpy()
+                    for mode_position, mode_index_old in enumerate(iter_inds):
+                        field_comp_curr = field_comp_data[..., mode_position]
                         overlap = overlaps.sel(mode_index_1=mode_index_old).to_numpy()
                         # iter_inds holds only active trial-basis modes (dropped ones are
                         # excluded via keep_inds), so an all-NaN field slice here is
@@ -1094,13 +1573,13 @@ class EMESimulationData(AbstractYeeGridSimulationData):
                         # -> raise rather than silently drop its contribution (matches
                         # smatrix_in_basis and the changelog).
                         _require_finite(overlap)
-                        field_data[field_key][..., sweep_index, 0, :] += (
+                        field_data[field_key][..., sweep_position, 0, :] += (
                             field_comp_curr[..., None] * overlap[None, None, None, :, :]
                         )
                 else:
-                    field_data[field_key][..., sweep_index, 0, :] = field_comp_data[
-                        ..., sweep_index, port_index, :
-                    ]
+                    field_data[field_key][..., sweep_position, 0, :] = (
+                        field_comp_selected.to_numpy()
+                    )
 
         for field_key in field.field_components.keys():
             new_fields[field_key] = EMEScalarFieldDataArray(
@@ -1112,4 +1591,14 @@ class EMESimulationData(AbstractYeeGridSimulationData):
             if not sweep_in_field:
                 new_fields[field_key] = new_fields[field_key].drop_vars("sweep_index")
 
-        return field.updated_copy(**new_fields, deep=False)
+        monitor_num_modes = None
+        if modes_present:
+            monitor_num_modes = int(np.max(mode_index)) + 1 if mode_index.size > 0 else 0
+
+        monitor = field.monitor.updated_copy(
+            freqs=list(f),
+            num_modes=monitor_num_modes,
+            deep=False,
+            validate=False,
+        )
+        return field.updated_copy(monitor=monitor, **new_fields, deep=False)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from tidy3d.components.base import cached_property
 from tidy3d.components.data.data_array import (
@@ -13,6 +15,7 @@ from tidy3d.components.data.data_array import (
     EMEInterfaceDiagnosticDataArray,
     EMEInterfaceSMatrixDataArray,
     EMEModeIndexDataArray,
+    EMEOverlapDataArray,
     EMEScalarFieldDataArray,
     EMEScalarModeFieldDataArray,
     EMESMatrixDataArray,
@@ -104,6 +107,9 @@ class EMEOverlapDataset(Dataset):
 
     Notes
     -----
+        Each overlap block is indexed by ``(f, eme_cell_index, mode_index_out,
+        mode_index_in)`` and is independent of propagation sweeps.
+
         ``Oij`` is the unconjugated overlap computed using the E field of cell ``i``
         and the H field of cell ``j``.
 
@@ -111,18 +117,33 @@ class EMEOverlapDataset(Dataset):
         in cell ``i``, and ``mode_index_in`` refers to the mode index in cell ``j``.
     """
 
-    O11: EMEInterfaceSMatrixDataArray = Field(
+    O11: EMEOverlapDataArray = Field(
         title="O11 matrix",
         description="Overlap integral between E field and H field in the same cell.",
     )
-    O12: EMEInterfaceSMatrixDataArray = Field(
+    O12: EMEOverlapDataArray = Field(
         title="O12 matrix",
         description="Overlap integral between E field on side 1 and H field on side 2.",
     )
-    O21: EMEInterfaceSMatrixDataArray = Field(
+    O21: EMEOverlapDataArray = Field(
         title="O21 matrix",
         description="Overlap integral between E field on side 2 and H field on side 1.",
     )
+
+    @field_validator("O11", "O12", "O21", mode="before")
+    @classmethod
+    def _normalize_legacy_overlap_sweep_axis(cls, value: Any) -> Any:
+        """Normalize the singleton sweep axis stored by legacy overlap datasets."""
+        if not hasattr(value, "dims") or "sweep_index" not in value.dims:
+            return value
+        if value.sizes["sweep_index"] != 1:
+            raise ValueError(
+                "EMEOverlapDataArray does not support multiple 'sweep_index' entries. "
+                "Only a singleton legacy 'sweep_index' dimension can be normalized. "
+                "Select one 'sweep_index' entry, or migrate saved legacy result data "
+                "with an earlier Tidy3D version."
+            )
+        return value.squeeze(dim="sweep_index", drop=True)
 
 
 class EMECoefficientDataset(Dataset):
@@ -161,37 +182,51 @@ class EMECoefficientDataset(Dataset):
     """
 
     A: EMECoefficientDataArray | None = Field(
-        None,
+        default=None,
         title="A coefficient",
         description="Coefficient for forward mode in this cell.",
     )
 
     B: EMECoefficientDataArray | None = Field(
-        None,
+        default=None,
         title="B coefficient",
         description="Coefficient for backward mode in this cell.",
     )
 
+    n_complex_backward: EMEModeIndexDataArray | None = Field(
+        default=None,
+        description="Complex-valued effective propagation indices of the backward EME modes, "
+        "when they are not reflections of the forward modes. Like ``n_complex``, they describe "
+        "propagation in the modes' own direction.",
+    )
+
+    flux_backward: EMEFluxDataArray | None = Field(
+        default=None,
+        description="Power flux of the backward EME modes, when they are not reflections of "
+        "the forward modes. Integrated along the positive propagation axis like ``flux``, so it "
+        "is negative for backward-propagating modes.",
+    )
+
     n_complex: EMEModeIndexDataArray | None = Field(
-        None,
+        default=None,
         title="Propagation Index",
-        description="Complex-valued effective propagation indices associated with the EME modes.",
+        description="Complex-valued effective propagation indices of the forward EME modes.",
     )
 
     flux: EMEFluxDataArray | None = Field(
-        None,
+        default=None,
         title="Flux",
         description="Power flux of the EME modes.",
     )
 
     interface_smatrices: EMEInterfaceSMatrixDataset | None = Field(
-        None,
+        default=None,
         title="Interface S Matrices",
         description="S matrices associated with the interfaces between EME cells.",
     )
 
     overlaps: EMEOverlapDataset | None = Field(
-        None, title="Overlaps", description="Overlaps between EME modes."
+        default=None, title="Overlaps", description="Overlaps between EME modes."
     )
 
     @cached_property
@@ -202,15 +237,16 @@ class EMECoefficientDataset(Dataset):
         ``interface_smatrices`` blocks are normalized using the square root of
         the absolute real mode flux, so that the forward and backward power of
         each mode are given directly by ``|A|^2`` and ``|B|^2``, respectively,
-        without additional normalization by flux. Zero-flux modes are left
+        without additional normalization by flux. When ``flux_backward`` is
+        present, ``B`` and the backward channels use it. Zero-flux modes are left
         unscaled. Interface S-matrix normalization requires flux for both
         adjacent EME cells.
 
         Returns
         -------
         :class:`.EMECoefficientDataset`
-            A new dataset with flux-normalized coefficients. The ``flux`` field
-            is set to ``None`` to prevent double normalization.
+            A new dataset with flux-normalized coefficients. The ``flux`` and
+            ``flux_backward`` fields are set to ``None`` to prevent double normalization.
         """
         if self.flux is None:
             raise ValidationError(
@@ -218,9 +254,15 @@ class EMECoefficientDataset(Dataset):
                 "so normalization cannot be performed."
             )
         fields = {"A": self.A, "B": self.B}
-        power_flux = np.abs(np.real(self.flux))
-        scale = np.sqrt(power_flux)
-        scale = scale.where(scale != 0, 1)
+
+        def flux_scale(flux: EMEFluxDataArray) -> EMEFluxDataArray:
+            scale = np.sqrt(np.abs(np.real(flux)))
+            return scale.where(scale != 0, 1)
+
+        scale = flux_scale(self.flux)
+        # Without a backward flux, B uses the forward normalization.
+        backward_scale = scale if self.flux_backward is None else flux_scale(self.flux_backward)
+        scales = {"A": scale, "B": backward_scale}
         flux_cell_indices = np.asarray(scale.eme_cell_index.values)
         for key, field in fields.items():
             if field is not None:
@@ -236,7 +278,7 @@ class EMECoefficientDataset(Dataset):
                         "simulation's virtual-cell mapping; manually expand/remap flux to "
                         "the same 'eme_cell_index' coordinates before normalizing."
                     )
-                scale_field = scale.sel(eme_cell_index=field_cell_indices)
+                scale_field = scales[key].sel(eme_cell_index=field_cell_indices)
                 fields[key] = field * scale_field.rename(mode_index="mode_index_out")
         if self.interface_smatrices is not None:
             interface_smatrices = self.interface_smatrices
@@ -264,22 +306,32 @@ class EMECoefficientDataset(Dataset):
                     "'eme_cell_interval_space=1' when requesting normalized interface "
                     "S matrices, or provide flux for both cells adjacent to each interface."
                 )
-            scale1 = scale.sel(eme_cell_index=interface_cell_indices)
-            scale2 = scale.sel(eme_cell_index=right_cell_indices)
-            scale2 = scale2.assign_coords(eme_cell_index=interface_cell_indices)
-            scale1_out = scale1.rename(mode_index="mode_index_out")
-            scale1_in = scale1.rename(mode_index="mode_index_in")
-            scale2_out = scale2.rename(mode_index="mode_index_out")
-            scale2_in = scale2.rename(mode_index="mode_index_in")
+
+            def side(values: EMEFluxDataArray, cell_indices: np.ndarray) -> EMEFluxDataArray:
+                return values.sel(eme_cell_index=cell_indices).assign_coords(
+                    eme_cell_index=interface_cell_indices
+                )
+
+            # Left incidence is forward in the left cell and right incidence backward
+            # in the right cell; outgoing channels are the opposite directions.
+            f1, b1 = (side(values, interface_cell_indices) for values in (scale, backward_scale))
+            f2, b2 = (side(values, right_cell_indices) for values in (scale, backward_scale))
+
+            def out(values: EMEFluxDataArray) -> EMEFluxDataArray:
+                return values.rename(mode_index="mode_index_out")
+
+            def inc(values: EMEFluxDataArray) -> EMEFluxDataArray:
+                return values.rename(mode_index="mode_index_in")
 
             fields["interface_smatrices"] = interface_smatrices.updated_copy(
-                S11=interface_smatrices.S11 * scale1_out / scale1_in,
-                S12=interface_smatrices.S12 * scale1_out / scale2_in,
-                S21=interface_smatrices.S21 * scale2_out / scale1_in,
-                S22=interface_smatrices.S22 * scale2_out / scale2_in,
+                S11=interface_smatrices.S11 * out(b1) / inc(f1),
+                S12=interface_smatrices.S12 * out(b1) / inc(b2),
+                S21=interface_smatrices.S21 * out(f2) / inc(f1),
+                S22=interface_smatrices.S22 * out(f2) / inc(b2),
             )
         # for safety to prevent normalizing twice
         fields["flux"] = None
+        fields["flux_backward"] = None
         return self.updated_copy(**fields)
 
 
@@ -368,7 +420,7 @@ class EMEDiagnosticsData(Dataset):
     """Diagnostic quantities associated with an EME simulation."""
 
     interface_residuals: EMEInterfaceDiagnostics | None = Field(
-        None,
+        default=None,
         title="Interface Residuals",
         description="Direct physical residual diagnostics for local EME interface solves.",
     )
@@ -403,32 +455,32 @@ class EMEFieldDataset(ElectromagneticFieldDataset):
     """
 
     Ex: EMEScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ex",
         description="Spatial distribution of the x-component of the electric field of the mode.",
     )
     Ey: EMEScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ey",
         description="Spatial distribution of the y-component of the electric field of the mode.",
     )
     Ez: EMEScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Ez",
         description="Spatial distribution of the z-component of the electric field of the mode.",
     )
     Hx: EMEScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hx",
         description="Spatial distribution of the x-component of the magnetic field of the mode.",
     )
     Hy: EMEScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hy",
         description="Spatial distribution of the y-component of the magnetic field of the mode.",
     )
     Hz: EMEScalarFieldDataArray | None = Field(
-        None,
+        default=None,
         title="Hz",
         description="Spatial distribution of the z-component of the magnetic field of the mode.",
     )
@@ -440,9 +492,8 @@ class EMEModeSolverDataset(ElectromagneticFieldDataset):
     Notes
     -----
         Each field component is an :class:`.EMEScalarModeFieldDataArray` with coordinates
-        ``(x, y, z, f, eme_cell_index, mode_index)`` and optionally ``sweep_index``
-        when a frequency sweep is used. Also stores the complex propagation index
-        ``n_complex`` for each mode.
+        ``(x, y, z, f, eme_cell_index, mode_index)``. Also stores the complex propagation
+        index ``n_complex`` for each mode.
 
     Example
     -------
@@ -451,20 +502,18 @@ class EMEModeSolverDataset(ElectromagneticFieldDataset):
     >>> y = [0, 1, 2]
     >>> z = [0]
     >>> f = [2e14]
-    >>> sweep_index = [0]
     >>> eme_cell_index = [0, 1, 2]
     >>> mode_index = [0, 1]
     >>> field_coords = dict(
-    ...     x=x, y=y, z=z, f=f, sweep_index=sweep_index,
-    ...     eme_cell_index=eme_cell_index, mode_index=mode_index,
+    ...     x=x, y=y, z=z, f=f, eme_cell_index=eme_cell_index, mode_index=mode_index,
     ... )
     >>> field = EMEScalarModeFieldDataArray(
-    ...     (1+1j) * np.random.random((2,3,1,1,1,3,2)), coords=field_coords
+    ...     (1+1j) * np.random.random((2,3,1,1,3,2)), coords=field_coords
     ... )
     >>> index_coords = dict(
-    ...     f=f, sweep_index=sweep_index, eme_cell_index=eme_cell_index, mode_index=mode_index,
+    ...     f=f, eme_cell_index=eme_cell_index, mode_index=mode_index,
     ... )
-    >>> n_complex = EMEModeIndexDataArray((1+0.01j) * np.ones((1,1,3,2)), coords=index_coords)
+    >>> n_complex = EMEModeIndexDataArray((1+0.01j) * np.ones((1,3,2)), coords=index_coords)
     >>> data = EMEModeSolverDataset(
     ...     n_complex=n_complex, Ex=field, Ey=field, Ez=field, Hx=field, Hy=field, Hz=field,
     ... )

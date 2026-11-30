@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: searoute
-Version: 1.6.1
+Version: 1.6.2
 Summary: A python package for generating the shortest sea route between two points on Earth.
 Home-page: 
 Author: Gent Halili
@@ -310,7 +310,7 @@ sr.searoute(..., include_ports = True, port_params = {'ports_in_areas': areas})
   ["northwest"]
   ```
 
-  Supported values:  `babalmandab`, `bosporus`, `gibraltar`, `suez`, `panama`, `ormuz`, `northwest`, `malacca`, `sunda`, `chili`, `south_africa`, `don-volga`
+  Supported values:  `babalmandab`, `bosporus`, `gibraltar`, `suez`, `panama`, `ormuz`, `northwest`, `malacca`, `sunda`, `chili`, `south_africa`, `bering`, `dardanelles`, `don-volga`
 
 * **`include_ports`** *(optional)*
   If `True`, the algorithm includes the **port of loading (POL)** and **port of discharge (POD)** in the result.
@@ -579,13 +579,19 @@ Change Log
 - Updated CITATION
 - Updated README
 
-1.6.0 (29/11/2026)
+1.6.1 (29/11/2026)
 ------------------
 - Added the Volga–Don canal as passage #58
 - Improvements in marnet geojson #51 and #57 (PR)
 - Fixed #55 
 - Updated README
 
+1.6.2 (29/11/2026)
+------------------
+- Added missing passages (PR #60)
+- updated utils potential bug wih distance coefficients
+- Updated CHANGELOG
+- Updated README
 
 
 

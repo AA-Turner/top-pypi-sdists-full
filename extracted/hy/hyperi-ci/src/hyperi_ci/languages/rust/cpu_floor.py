@@ -54,6 +54,46 @@ _ACTIVE: dict[str, str] = {}
 _RUNNER_VALUE: dict[str, str | None] = {}
 # One baseline sysroot per package set, removed at exit.
 _SYSROOTS: dict[tuple[str, ...], Path] = {}
+# glibc's start files, linked into every x86_64 -gnu binary.
+_START_FILES = (
+    Path("/usr/lib/x86_64-linux-gnu/Scrt1.o"),
+    Path("/usr/lib/x86_64-linux-gnu/crt1.o"),
+)
+_BASELINE_LEVEL = "x86-64-baseline"
+_WARNED: set[str] = set()
+
+
+def userland_isa_level() -> str | None:
+    """Return the highest x86-64 level the host's glibc start files are marked with.
+
+    A -gnu binary linked here inherits that mark unless stripping removes it.
+    """
+    if shutil.which("readelf") is None:
+        return None
+    for path in _START_FILES:
+        if not path.is_file():
+            continue
+        result = run_cmd(["readelf", "-n", str(path)], check=False, capture=True)
+        for line in (result.stdout or "").splitlines():
+            _, marker, levels = line.partition("x86 ISA needed:")
+            if marker:
+                return levels.split(",")[-1].strip() or None
+        return None
+    return None
+
+
+def _warn_floor_off_on_raised_userland() -> None:
+    """Warn once that a floor-off -gnu build on this host may still need a newer CPU."""
+    level = userland_isa_level()
+    if not level or level == _BASELINE_LEVEL or level in _WARNED:
+        return
+    _WARNED.add(level)
+    warn(
+        f"cpu floor: off, but this host's glibc start files are marked {level}, and "
+        f"its gcc builds C dependencies for {level}. An x86_64 -gnu binary built "
+        "here can need that CPU: check it with readelf -n and on qemu -cpu Westmere, "
+        "or build on a baseline userland. docs/languages/rust.md#cpu-floor-check"
+    )
 
 
 def target_rustflags_key(target: str) -> str:
@@ -150,6 +190,7 @@ def floor_for(
     """
     if config.setting(f"{_KEY}.enabled") is not True:
         info(f"cpu floor: off, {_KEY}.enabled is not true")
+        _warn_floor_off_on_raised_userland()
         return {}
     for name in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"):
         if name in environ:

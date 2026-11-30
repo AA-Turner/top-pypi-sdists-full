@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from math import isclose
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
+from flexcompute.core.validation import raise_first_error
+from flexcompute.em.mode.spec.constants import (
+    MODE_DATA_KEY_SORT_ORDER,
+    MODE_DATA_KEYS,
+    _build_sort_order_description,
+)
+from flexcompute.em.mode.spec.validation import (
+    validate_angle_rotation,
+    validate_bend_axis,
+    validate_bend_radius,
+    validate_fill_fraction_box,
+    validate_filter_pol_sort_conflict,
+    validate_filtered_modes,
+    validate_group_index_step,
+    validate_interpolation_points,
+    validate_interpolation_tracking,
+    validate_keep_modes_count,
+)
 from pydantic import (
     Field,
     FiniteFloat,
@@ -29,59 +46,9 @@ from .validators import is_close_to_glancing_angle
 
 if TYPE_CHECKING:
     from tidy3d.compat import Self
+    from tidy3d.components.types import Axis, Bound
 
 GROUP_INDEX_STEP = 0.005
-MODE_DATA_KEYS = Literal[
-    "n_eff",
-    "k_eff",
-    "TE_fraction",
-    "TM_fraction",
-    "wg_TE_fraction",
-    "wg_TM_fraction",
-    "mode_area",
-    "fill_fraction_box",
-]
-
-# Default sort order for each mode data key when no sort_reference is provided.
-# "descending" for quantities where higher values are typically preferred.
-# "ascending" for quantities where lower values are typically preferred.
-# NOTE: When adding a new key to MODE_DATA_KEYS, you must also add it here.
-MODE_DATA_KEY_SORT_ORDER: dict[str, Literal["ascending", "descending"]] = {
-    "n_eff": "descending",  # higher n_eff = more confined
-    "k_eff": "ascending",  # lower k_eff = less loss
-    "TE_fraction": "descending",  # higher = more TE-like
-    "TM_fraction": "descending",  # higher = more TM-like
-    "wg_TE_fraction": "descending",  # higher = more TE-like
-    "wg_TM_fraction": "descending",  # higher = more TM-like
-    "mode_area": "ascending",  # smaller = more confined
-    "fill_fraction_box": "descending",  # higher = more overlap with box
-}
-
-# Validate that all MODE_DATA_KEYS are present in MODE_DATA_KEY_SORT_ORDER
-_MODE_DATA_KEYS_SET = set(MODE_DATA_KEYS.__args__)
-_missing_keys = _MODE_DATA_KEYS_SET - set(MODE_DATA_KEY_SORT_ORDER.keys())
-if _missing_keys:
-    raise RuntimeError(
-        f"MODE_DATA_KEY_SORT_ORDER is missing entries for: {_missing_keys}. "
-        "Please add default sort orders for all MODE_DATA_KEYS."
-    )
-
-
-def _build_sort_order_description() -> str:
-    """Build the sort_order field description dynamically from MODE_DATA_KEY_SORT_ORDER."""
-    descending_keys = [k for k, v in MODE_DATA_KEY_SORT_ORDER.items() if v == "descending"]
-    ascending_keys = [k for k, v in MODE_DATA_KEY_SORT_ORDER.items() if v == "ascending"]
-
-    desc_str = ", ".join(f"``{k}``" for k in descending_keys)
-    asc_str = ", ".join(f"``{k}``" for k in ascending_keys)
-
-    return (
-        "Sort order for the selected key or difference to reference value. "
-        "If ``None``, the default depends on ``sort_key`` and ``sort_reference``. "
-        "When ``sort_reference`` is provided, defaults to ``'ascending'`` (closest to reference first). "
-        f"Otherwise, defaults to the natural order for each key: ``'descending'`` for {desc_str} "
-        f"(higher values first); ``'ascending'`` for {asc_str} (lower values first)."
-    )
 
 
 class ModeSortSpec(Tidy3dBaseModel):
@@ -101,31 +68,32 @@ class ModeSortSpec(Tidy3dBaseModel):
 
     # Filtering stage
     filter_key: MODE_DATA_KEYS | None = Field(
-        None,
+        default=None,
         title="Filtering key",
         description="Quantity used to filter modes into two groups before sorting.",
     )
     filter_reference: float = Field(
-        0.0,
+        default=0.0,
         title="Filtering reference",
         description="Reference value used in the filtering stage.",
     )
     filter_order: Literal["over", "under"] = Field(
-        "over",
+        default="over",
         title="Filtering order",
         description="Select whether the first group contains values over or under the reference.",
     )
     bounding_box: Box | None = Field(
-        None,
+        default=None,
         title="Bounding box",
         description=(
             "Regular 3D tidy3d :class:`~tidy3d.Box` used by metrics such as ``'fill_fraction_box'``. "
-            "The extent along the propagation axis is ignored for the metric, but the box must "
-            "still intersect the monitor plane. Required when filtering or sorting with that key."
+            "The position and extent along the mode-plane normal axis are ignored for the metric. "
+            "For simulation and mode-solver setup, the box must intersect the effective mode plane "
+            "along both tangential axes. Required when filtering or sorting with that key."
         ),
     )
     keep_modes: Literal["all"] | Literal["filtered"] | PositiveInt = Field(
-        "all",
+        default="all",
         title="Keep Modes",
         description=(
             "If ``filtered``, modes that do not satisfy the filter criterion are removed entirely "
@@ -137,19 +105,19 @@ class ModeSortSpec(Tidy3dBaseModel):
 
     # Sorting stage
     sort_key: MODE_DATA_KEYS = Field(
-        "n_eff",
+        default="n_eff",
         title="Sorting key",
         description="Quantity used to sort modes within each filtered group.",
     )
     sort_reference: float | None = Field(
-        None,
+        default=None,
         title="Sorting reference",
         description=(
             "If provided, sorting is based on the absolute difference to this reference value."
         ),
     )
     sort_order: Literal["ascending", "descending"] | None = Field(
-        None,
+        default=None,
         title="Sorting direction",
         description=_build_sort_order_description(),
     )
@@ -173,7 +141,7 @@ class ModeSortSpec(Tidy3dBaseModel):
 
     # Frequency tracking - applied after sorting and filtering
     track_freq: TrackFreq | None = Field(
-        "central",
+        default="central",
         title="Tracking base frequency",
         description="If provided, enables cross-frequency mode tracking. Can be 'lowest', "
         "'central', or 'highest', which refers to the frequency **index** in the list of "
@@ -183,26 +151,42 @@ class ModeSortSpec(Tidy3dBaseModel):
 
     @model_validator(mode="after")
     def _drop_requires_filter(self: Self) -> Self:
-        val = self.keep_modes
-        if val == "filtered" and self.filter_key is None:
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    "ModeSortSpec.keep_modes 'filtered' requires 'filter_key' to be set."
-                ),
-                "filter_key",
-            )
+        # A thin check: ``import tidy3d`` builds a ModeSortSpec as the ModeSpec default, so the
+        # construction path would load the moved schema at import.
+        from tidy3d.em.translate.components import _present
+
+        _present(self, validate_filtered_modes(self.keep_modes, self.filter_key))
         return self
 
     @model_validator(mode="before")
     @classmethod
     def _bounding_box_required_for_fill_fraction(cls, data: dict[str, Any]) -> dict[str, Any]:
-        bbox = data.get("bounding_box")
-        keys = (data.get("filter_key"), data.get("sort_key"))
-        if any(key == "fill_fraction_box" for key in keys) and bbox is None:
-            raise ValidationError(
-                "ModeSortSpec.bounding_box must be set when using 'fill_fraction_box'."
-            )
+        # A thin check, built at import as ``_drop_requires_filter`` says.
+        raise_first_error(
+            validate_fill_fraction_box(
+                data.get("filter_key"), data.get("sort_key"), data.get("bounding_box")
+            ),
+            ValidationError,
+        )
         return data
+
+    def _bounding_box_intersects_tangentially(
+        self, simulation_bounds: Bound, normal_axis: Axis
+    ) -> bool:
+        """Whether the fill-fraction box intersects the simulation in both tangential axes."""
+        uses_bounding_box = any(
+            key == "fill_fraction_box" for key in (self.filter_key, self.sort_key)
+        )
+        if not uses_bounding_box or self.bounding_box is None:
+            return True
+
+        sim_min, sim_max = simulation_bounds
+        box_min, box_max = self.bounding_box.bounds
+        tangential_axes = (axis for axis in range(3) if axis != normal_axis)
+        return all(
+            box_min[axis] <= sim_max[axis] and box_max[axis] >= sim_min[axis]
+            for axis in tangential_axes
+        )
 
     @property
     def has_custom_sort_or_filter(self) -> bool:
@@ -327,17 +311,10 @@ class CustomSampling(FrequencySamplingSpec):
 
     freqs: FreqArray = Field(
         title="Frequencies",
-        description="Custom array of frequency sampling points.",
+        description="Custom array of frequency sampling points. Requires at least two "
+        "strictly increasing frequencies: stored mode data and its interpolation assume a "
+        "sorted frequency grid.",
     )
-
-    @field_validator("freqs")
-    @classmethod
-    def _validate_freqs(cls, val: FreqArray) -> FreqArray:
-        """Validate custom frequencies."""
-        freqs_array = np.asarray(val)
-        if freqs_array.size < 2:
-            raise ValidationError("Custom sampling requires at least 2 frequency points.")
-        return val
 
     def sampling_points(self, freqs: FreqArray) -> FreqArray:
         """Return the custom frequency sampling points.
@@ -390,8 +367,8 @@ class ModeInterpSpec(Tidy3dBaseModel):
     See Also
     --------
 
-    :class:`ModeSolver`:
-        Mode solver that can use this specification for efficient broadband computation.
+    :class:`ModeSimulation`:
+        Mode simulation that can use this specification for efficient broadband computation.
 
     :class:`ModeSolverMonitor`:
         Monitor that can use this specification to reduce mode computation cost.
@@ -407,7 +384,7 @@ class ModeInterpSpec(Tidy3dBaseModel):
     )
 
     method: Literal["linear", "cubic", "poly"] = Field(
-        "linear",
+        default="linear",
         title="Interpolation Method",
         description="Method for interpolating mode data between computed frequencies. "
         "'linear' uses linear interpolation (faster, requires 2+ points). "
@@ -418,7 +395,7 @@ class ModeInterpSpec(Tidy3dBaseModel):
     )
 
     reduce_data: bool = Field(
-        False,
+        default=False,
         title="Reduce Data",
         description="Applies only to :class:`ModeSolverData`. If ``True``, fields and quantities "
         "are only recorded at interpolation source frequency points. "
@@ -430,30 +407,11 @@ class ModeInterpSpec(Tidy3dBaseModel):
     @model_validator(mode="after")
     def _validate_method_needs_points(self) -> Self:
         """Validate that the method has enough points."""
-        val = self.method
-        sampling_spec = self.sampling_spec
-        if sampling_spec is None:
-            return self
+        # A thin check: ``import tidy3d`` builds ModeInterpSpec objects, so the construction path
+        # would load the moved schema at import.
+        from tidy3d.em.translate.components import _present
 
-        num_points = sampling_spec._num_points
-        if val == "cubic" and num_points < 4:
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    "Cubic interpolation requires at least 4 frequency points. "
-                    f"Got {num_points} points. "
-                    "Use method='linear' or increase num_points."
-                ),
-                "method",
-            )
-        if val == "poly" and num_points < 3:
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    "Polynomial interpolation requires at least 3 frequency points. "
-                    f"Got {num_points} points. "
-                    "Use method='linear' or increase num_points."
-                ),
-                "method",
-            )
+        _present(self, validate_interpolation_points(self.method, self.num_points))
         return self
 
     @classmethod
@@ -530,7 +488,9 @@ class ModeInterpSpec(Tidy3dBaseModel):
         Parameters
         ----------
         freqs : FreqArray
-            Custom array of frequency sampling points.
+            Custom array of frequency sampling points. Must contain at least two
+            strictly increasing frequencies: stored mode data and its interpolation
+            assume a sorted frequency grid.
         method : Literal["linear", "cubic", "poly"]
             Interpolation method. Default is 'linear'.
         reduce_data : bool
@@ -588,25 +548,25 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     """
 
     num_modes: PositiveInt = Field(
-        1,
+        default=1,
         title="Number of modes",
         description="Number of modes returned by mode solver.",
     )
 
     target_neff: PositiveFloat | None = Field(
-        None,
+        default=None,
         title="Target effective index",
         description="Guess for effective index of the mode.",
     )
 
     num_pml: tuple[NonNegativeInt, NonNegativeInt] = Field(
-        (0, 0),
+        default=(0, 0),
         title="Number of PML layers",
         description="Number of standard pml layers to add in the two tangential axes.",
     )
 
     filter_pol: Literal["te", "tm"] | None = Field(
-        None,
+        default=None,
         title="Polarization filtering",
         description="The solver always computes the ``num_modes`` modes closest to the given "
         "``target_neff``. If ``filter_pol==None``, they are simply sorted in order of decreasing "
@@ -622,14 +582,14 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     )
 
     angle_theta: float = Field(
-        0.0,
+        default=0.0,
         title="Polar Angle",
         description="Polar angle of the propagation axis from the injection axis.",
         json_schema_extra={"units": RADIAN},
     )
 
     angle_phi: float = Field(
-        0.0,
+        default=0.0,
         title="Azimuth Angle",
         description="Azimuth angle of the propagation axis in the plane orthogonal to the "
         "injection axis.",
@@ -637,16 +597,18 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     )
 
     precision: Literal["auto", "single", "double"] = Field(
-        "double",
+        default="double",
         title="single, double, or automatic precision in mode solver",
         description="The solver will be faster and using less memory under "
         "single precision, but more accurate under double precision. "
         "Choose ``'auto'`` to apply double precision if the simulation contains a good "
-        "conductor, single precision otherwise.",
+        "conductor, single precision otherwise. Explicitly selecting ``'single'`` or "
+        "``'auto'`` is deprecated and will be removed in a future version; use "
+        "``'double'`` instead.",
     )
 
     bend_radius: FiniteFloat | None = Field(
-        None,
+        default=None,
         title="Bend radius",
         description="A curvature radius for simulation of waveguide bends. Can be negative, in "
         "which case the mode plane center has a smaller value than the curvature center along the "
@@ -655,7 +617,7 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     )
 
     bend_axis: Axis2D | None = Field(
-        None,
+        default=None,
         title="Bend axis",
         description="Index into the two tangential axes defining the normal to the "
         "plane in which the bend lies. This must be provided if ``bend_radius`` is not ``None``. "
@@ -664,7 +626,7 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     )
 
     angle_rotation: bool = Field(
-        False,
+        default=False,
         title="Use fields rotation when ``angle_theta`` is not zero",
         description="Defines how modes are computed when ``angle_theta`` is not zero. "
         "If ``False``, a coordinate transformation is applied through the permittivity and permeability tensors."
@@ -677,13 +639,13 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     )
 
     track_freq: TrackFreq | None = Field(
-        None,
+        default=None,
         title="Mode Tracking Frequency (deprecated)",
         description="Deprecated. Use 'sort_spec.track_freq' instead.",
     )
 
     group_index_step: PositiveFloat | bool = Field(
-        False,
+        default=False,
         title="Frequency step for group index computation",
         description="Control the computation of the group index alongside the effective index. If "
         "set to a positive value, it sets the fractional frequency step used in the numerical "
@@ -700,7 +662,7 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     )
 
     interp_spec: ModeInterpSpec | None = Field(
-        None,
+        default=None,
         title="Mode frequency interpolation specification",
         description="Specification for computing modes at a reduced set of frequencies and "
         "interpolating to obtain results at all requested frequencies. This can significantly "
@@ -735,23 +697,13 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
         cls._normalize_legacy_mode_sort_spec(data)
         return data
 
+    # The checks below call the core rules from the class itself. ModeSpec has no moved schema
+    # yet, because EMEModeSpec and the microwave mode specs subclass it.
     @model_validator(mode="after")
     def _keep_modes_at_most_num_modes(self: Self) -> Self:
-        val = self.sort_spec
-        if val is not None:
-            if isinstance(val.keep_modes, int):
-                num_modes = self.num_modes
-                if val.keep_modes > num_modes:
-                    raise ValidationError(
-                        "ModeSortSpec.keep_modes cannot be larger than 'num_modes'. "
-                        f"Currently these are {val.keep_modes} and {num_modes}. "
-                        "The mode solver computes 'num_modes' modes, applies "
-                        "the mode sorting and filtering from the 'ModeSortSpec', "
-                        "and then keeps the top 'keep_modes' modes. Consider lowering "
-                        "'keep_modes', increasing 'num_modes', setting "
-                        "'keep_modes=\"filtered\"' to keep exactly those modes matching "
-                        "the filter, or setting 'keep_modes=\"all\"' to keep all modes."
-                    )
+        raise_first_error(
+            validate_keep_modes_count(self.num_modes, self.sort_spec.keep_modes), ValidationError
+        )
         return self
 
     @field_validator("group_index_step", mode="before")
@@ -766,18 +718,14 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     @classmethod
     def _validate_group_index_step_size(cls, val: bool | PositiveFloat) -> bool | PositiveFloat:
         """Ensure group-index step is < 1."""
-        if val is not False and val >= 1:
-            raise ValidationError(
-                "Parameter 'group_index_step' must be a fractional value less than 1."
-            )
+        raise_first_error(validate_group_index_step(val), ValidationError)
         return val
 
     @field_validator("bend_radius")
     @classmethod
     def _validate_bend_radius_not_zero(cls, v: float | None) -> float | None:
         """`bend_radius` magnitude must be non-zero."""
-        if v is not None and isclose(v, 0):
-            raise SetupError("The magnitude of 'bend_radius' must be larger than 0.")
+        raise_first_error(validate_bend_radius(v), SetupError)
         return v
 
     @field_validator("angle_theta")
@@ -794,17 +742,15 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     @model_validator(mode="after")
     def _check_bend_axis_given(self) -> Self:
         """``bend_axis`` must be provided when ``bend_radius`` is set."""
-        if self.bend_radius is not None and self.bend_axis is None:
-            raise SetupError("'bend_axis' must also be defined if 'bend_radius' is defined.")
+        raise_first_error(validate_bend_axis(self.bend_radius, self.bend_axis), SetupError)
         return self
 
     @model_validator(mode="after")
     def _check_angle_rotation_with_phi(self) -> Self:
         """``angle_rotation`` requires ``angle_phi`` % (π/2) == 0."""
-        if self.angle_rotation and not isclose(self.angle_phi % (np.pi / 2), 0):
-            raise ValidationError(
-                "'angle_phi' must be a multiple of 'π/2' when 'angle_rotation' is enabled."
-            )
+        raise_first_error(
+            validate_angle_rotation(self.angle_rotation, self.angle_phi), ValidationError
+        )
         return self
 
     @model_validator(mode="after")
@@ -832,12 +778,12 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     @model_validator(mode="after")
     def _filter_pol_and_sort_spec_exclusive(self) -> Self:
         """Ensure that 'filter_pol' and 'sort_spec' are not used together."""
-        sort_spec = self.sort_spec
-        if self.filter_pol is not None and sort_spec.has_custom_sort_or_filter:
-            raise SetupError(
-                "'filter_pol' cannot be used simultaneously with sorting or filtering "
-                "defined in 'sort_spec'. Define the filtering in 'sort_spec' exclusively."
-            )
+        raise_first_error(
+            validate_filter_pol_sort_conflict(
+                self.filter_pol, self.sort_spec.has_custom_sort_or_filter
+            ),
+            SetupError,
+        )
         return self
 
     @field_validator("filter_pol")
@@ -849,6 +795,24 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
                 "'filter_pol' is deprecated and will be removed in future versions. "
                 "Please use 'sort_spec' instead."
             )
+        return val
+
+    @field_validator("precision")
+    @classmethod
+    def _non_double_precision_deprecated(cls, val: str) -> str:
+        """Warn that explicitly selecting a precision other than double is deprecated."""
+        if val == "double":
+            return val
+        detail = (
+            " It resolves to single precision unless that mode solve contains a good conductor."
+            if val == "auto"
+            else ""
+        )
+        log.warning(
+            f"Explicitly selecting mode-solver precision '{val}' is deprecated and will be "
+            f"removed in a future version.{detail} Use 'double' instead.",
+            log_once=True,
+        )
         return val
 
     @field_validator("track_freq")
@@ -877,19 +841,10 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     @model_validator(mode="after")
     def _interp_spec_needs_tracking(self) -> Self:
         """Ensure frequency tracking is enabled when using interpolation."""
-        val = self.interp_spec
-        if val is None:
-            return self
-
-        # Check if track_freq is enabled (prefer ModeSpec.track_freq, else sort_spec.track_freq)
-        track_freq = self.track_freq
-        sort_spec = self.sort_spec
-        if self.__class__._track_freq_from_specs(track_freq, sort_spec) is None:
-            raise ValidationError(
-                "Mode frequency interpolation requires frequency tracking to be enabled. "
-                "Please set 'sort_spec.track_freq' to 'central', 'lowest', or 'highest'."
-            )
-
+        raise_first_error(
+            validate_interpolation_tracking(self.interp_spec is not None, self._track_freq),
+            ValidationError,
+        )
         return self
 
     @property
@@ -906,9 +861,25 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     def _sampling_freqs_mode_solver_data(self, freqs: list[float]) -> list[float]:
         """Frequencies that will be stored in ModeSolverData after group index calculation and, possibly, interpolation is applied."""
         if self.interp_spec is not None and self.interp_spec.reduce_data:
-            # note that if len(freqs) < interp_spec.num_points, the result will be freqs itself
+            # note that if num_points >= len(freqs), the result will be freqs itself
             freqs = self.interp_spec.sampling_points(freqs)
         return freqs
+
+    def _stored_freqs_mode_solver_data(
+        self, sim_freqs: list[float], target_freqs: list[float]
+    ) -> list[float]:
+        """Frequencies stored for a monitor requesting ``target_freqs``.
+
+        A reduced interpolation basis is sampled from the full simulation grid;
+        otherwise mode data is stored directly on the requested monitor grid.
+        """
+        if (
+            self.interp_spec is not None
+            and self.interp_spec.reduce_data
+            and self._is_interp_spec_applied(sim_freqs)
+        ):
+            return self._sampling_freqs_mode_solver_data(freqs=list(sim_freqs))
+        return self._sampling_freqs_mode_solver_data(freqs=list(target_freqs))
 
     def _sampling_freqs_mode_solver(
         self,
@@ -916,7 +887,7 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
     ) -> list[float]:
         """Frequencies that mode solver needs to compute modes at."""
         if self.interp_spec is not None:
-            # note that if len(freqs) < interp_spec.num_points, the result will be freqs itself
+            # note that if num_points >= len(freqs), the result will be freqs itself
             freqs = self.interp_spec.sampling_points(freqs)
 
         if self.group_index_step > 0:
@@ -925,7 +896,14 @@ class AbstractModeSpec(Tidy3dBaseModel, ABC):
         return freqs
 
     def _is_interp_spec_applied(self, freqs: FreqArray) -> bool:
-        """Whether interp_spec is used to compute modes at the given frequencies."""
+        """Whether interp_spec is used to compute modes at the given frequencies.
+
+        Exactly the condition under which ``ModeInterpSpec.sampling_points`` resamples:
+        it returns ``freqs`` untouched unless ``num_points < len(freqs)``, so the count
+        comparison here and the actual change of solve grid are the same test. The
+        equivalence is pinned by
+        ``test_eme_interp_spec_applied_matches_actual_resampling``.
+        """
         return self.interp_spec is not None and self.interp_spec.num_points < len(freqs)
 
     def _same_nontrivial_interp_spec(self, other: ModeSpec) -> bool:
@@ -952,7 +930,7 @@ class ModeSpec(AbstractModeSpec):
         found by popping the injection axis from ``{x,y,z}``. For example, if injection axis is ``y``, the planar
         axes are ordered ``{x,z}``.
 
-        .. image:: /notebooks/img/ring_modes.png
+        .. image:: ../../notebooks/ModesBentAngled/assets/ring_modes.png
 
         The :attr:`bend_axis` is the axis normal to the plane in which the bend lies, (``z`` in the diagram below). In
         the mode specification, it is defined locally for the mode plane as one of the two axes tangential to the
@@ -962,7 +940,7 @@ class ModeSpec(AbstractModeSpec):
         along the tangential axis perpendicular to the bend axis. This radius can also be negative, if the center of
         the mode plane is smaller than the center of the bend.
 
-        .. image:: /notebooks/img/mode_angled.png
+        .. image:: ../../notebooks/ModesBentAngled/assets/mode_angled.png
 
     Example
     -------

@@ -18,6 +18,7 @@ from .op_handlers.upload import _record_upload_fallback  # noqa: F401
 # At module load, not in the drain: a module first imported while a script exits clears
 # its pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
 from ...values import unstorable
+from .ignored_points import record_ignored
 
 if TYPE_CHECKING:
     from probe.sdk.delivery.journal.journal import Journal
@@ -115,7 +116,10 @@ def _execute(
             # dropped as delivered, never sent to 404.
             return {"dropped": "lineage feature not declared"}
     if op.get("kind") == "http":
-        return _send_http(client, op, run_ids)
+        response = _send_http(client, op, run_ids)
+        # What a metrics answer ignored, for the training process to warn about (`ignored_points.py`).
+        record_ignored(journal.dir, op["method"], op["path"], response)
+        return response
     if op.get("kind") == "multipart_upload":
         # Plan (g): an artifact over 64 MiB, one slice per visit (see
         # `sdk/artifact/storage_handlers/multipart/multipart.py`); raises OpInProgress until done.

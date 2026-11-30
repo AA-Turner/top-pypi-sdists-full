@@ -32,7 +32,7 @@ from setuptools.command.build_py import build_py
 from setuptools.command.install import install
 
 PACKAGE = 'ibm_db'
-VERSION = '3.3.0'
+VERSION = '3.4.0'
 LICENSE = 'Apache License 2.0'
 readme = os.path.join(os.path.dirname(__file__),'README.md')
 
@@ -496,8 +496,12 @@ package_data = { 'ibm_db_tests': [ 'run_individual_tests', '*.png', '*.jpg']}
 data_files = [ (get_python_lib(), ['./README.md']),
                (get_python_lib(), ['./CHANGES.md']),
                (get_python_lib(), ['./LICENSE'])]
+# get_python_lib() is an absolute path in the build environment, which a
+# wheel would store as is; a wheel carries LICENSE in its metadata instead.
+if 'bdist_wheel' in sys.argv:
+    data_files = []
 
-modules = ['ibm_db_dbi', 'testfunctions', 'ibmdb_tests', 'ibm_db_ctx', '_ibm_db_register_dll']
+modules = ['ibm_db_dbi', 'ibm_db_otel', 'testfunctions', 'ibmdb_tests', 'ibm_db_ctx', '_ibm_db_register_dll']
 
 if 'zos' == sys.platform:
     ext_modules = _ext_modules(os.path.join(os.getcwd(), include_dir), library, ibm_db_lib, ibm_db_lib_runtime)
@@ -554,12 +558,11 @@ setup( name    = PACKAGE,
                     'Operating System :: MacOS',
                     'Operating System :: MacOS :: MacOS X',
                     'Programming Language :: Python',
-                    'Programming Language :: Python :: 3.9',
-                    'Programming Language :: Python :: 3.10',
                     'Programming Language :: Python :: 3.11',
                     'Programming Language :: Python :: 3.12',
                     'Programming Language :: Python :: 3.13',
                     'Programming Language :: Python :: 3.14',
+                    'Programming Language :: Python :: 3.15',
                     'Topic :: Database :: Front-Ends'],
 
     long_description = open(readme).read(),

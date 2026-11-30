@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from dreamscale_core.deploy_errors import wrong_wire
 from dreamscale_core.isaac05_deploy import (
     CONTEXT_FRAMES,
     ISAAC05_BASE_MODEL,
@@ -34,16 +35,16 @@ from dreamscale_core.isaac05_deploy import (
     preset_cameras,
 )
 
+from dreamscale import deploy_bases
+from dreamscale.deploy_bases.session import (
+    build_runtime_contract,
+    check_rtc,
+    parse_deployment_core,
+)
 from dreamscale.policy.deployment import PresetLayout
-from dreamscale.policy.pi05_deployment import PRESET_LAYOUTS
 
 # Allow the server to prepare each new instruction before its first observation.
 TASK_PREPARE_TIMEOUT_S = 300.0
-_FIELDS = (
-    "id", "preset", "image_hw", "state_dim", "action_dim", "action_layout", "action_space",
-    "frame", "n_obs_steps", "model_horizon", "executed_actions", "action_hz",
-    "trained_rtc_max_delay", "rtc_method",
-)
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,7 @@ class Isaac05SessionDeployment:
     @property
     def layout(self) -> PresetLayout | None:
         """That robot's joint layout and observe helper (the shared preset wire)."""
-        return PRESET_LAYOUTS.get(self.robot) if self.robot else None
+        return deploy_bases.robot_presets().get(self.robot) if self.robot else None
 
     @property
     def normalized_gripper_indices(self) -> tuple[int, ...]:
@@ -105,25 +106,22 @@ class Isaac05SessionDeployment:
 
     @classmethod
     def from_json(cls, data):
-        if not isinstance(data, dict) or data.get("base_model") != ISAAC05_BASE_MODEL or (
-            data.get("source_format", ISAAC05_SOURCE_FORMAT) != ISAAC05_SOURCE_FORMAT
-        ):
-            raise ValueError("the server returned no Isaac 0.5 deployment contract")
-        try:
-            values = {key: data[key] for key in _FIELDS}
-            result = cls(
-                **{**values, "image_hw": tuple(values["image_hw"]),
-                   "action_layout": tuple(values["action_layout"])},
-                cameras=tuple(Isaac05Camera.model_validate(camera) for camera in data["cameras"]),
-                rtc_max_delay=data.get("rtc_max_delay"),
-                joint_unit=data.get("joint_unit"),
-                gripper_unit=data.get("gripper_unit"),
-                gripper_indices=tuple(data.get("gripper_indices") or ()),
-                bundle_layout=data.get("layout"),
-                image_fit=data.get("image_fit", "stretch"),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("incomplete Isaac 0.5 deployment contract") from error
+        result = cls(**parse_deployment_core(
+            data, base_model=ISAAC05_BASE_MODEL, label="Isaac 0.5",
+            keys=("preset", "frame", "n_obs_steps", "model_horizon", "trained_rtc_max_delay",
+                  "rtc_method"),
+            camera=Isaac05Camera.model_validate, source_format=ISAAC05_SOURCE_FORMAT,
+            extra=lambda data: {
+                "image_hw": tuple(data["image_hw"]),
+                "action_layout": tuple(data["action_layout"]),
+                "rtc_max_delay": data.get("rtc_max_delay"),
+                "joint_unit": data.get("joint_unit"),
+                "gripper_unit": data.get("gripper_unit"),
+                "gripper_indices": tuple(data.get("gripper_indices") or ()),
+                "bundle_layout": data.get("layout"),
+                "image_fit": data.get("image_fit", "stretch"),
+            },
+        ))
         if (
             any(type(value) is not int or not 1 <= value <= bound for value, bound in (
                 (result.state_dim, MAX_STATE_DIM),
@@ -164,54 +162,23 @@ class Isaac05SessionDeployment:
                    for key, value in PRESET_FIELDS[result.preset].items()
                    if key in cls.__dataclass_fields__)
         ):
-            raise ValueError(f"the server's {result.preset} Isaac 0.5 deployment isn't that "
-                             "robot's wire")
-        if result.rtc_method == "off":
-            if result.rtc_max_delay is not None:
-                raise ValueError("an Isaac 0.5 deployment with RTC off has no prefix cap")
-        elif result.rtc_method not in ("trained", "test_time") or (
-            type(result.rtc_max_delay) is not int
-            or not 1 <= result.rtc_max_delay <= (
-                result.trained_rtc_max_delay if result.rtc_method == "trained"
-                else MAX_MODEL_HORIZON - 1
-            )
-        ):
-            raise ValueError(
-                f"the server returned an unknown RTC setting {result.rtc_method!r} for this "
-                "Isaac 0.5 deployment"
-            )
+            raise wrong_wire("Isaac 0.5", deploy_bases.robot_presets()[result.preset].label)
+        check_rtc("Isaac 0.5", result.rtc_method, result.rtc_max_delay, {
+            "trained": result.trained_rtc_max_delay, "test_time": MAX_MODEL_HORIZON - 1,
+        })
         return result
 
 
 def runtime_contract(resolved, deployment):
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, Isaac05SessionDeployment):
         deployment = Isaac05SessionDeployment.from_json(deployment)
-    hold = "current_position" if deployment.joints else "wait"
-    # Both RTC methods ride the late-bound prefix contract (test-time: the server guides).
-    trained = deployment.rtc_method in ("trained", "test_time")
-    expected = {
-        "backend": "pytorch",
-        "rtc": "on" if trained else "off",
-        "rtc_contract": TRAINED_RTC_CONTRACT if trained else None,
-        "action_hz": deployment.action_hz,
-        "chunk_size": deployment.executed_actions,
-        "action_dim": deployment.action_dim,
-        "action_space": deployment.action_space,
-        "hold_behavior": hold,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError("Isaac 0.5 runtime differs from the deployment's sealed contract")
     layout = deployment.layout
-    return RuntimeContract(
-        action_hz=float(deployment.action_hz),
-        chunk_size=deployment.executed_actions,
-        action_dim=deployment.action_dim,
-        action_space=deployment.action_space,
-        hold_behavior=hold,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
+    return build_runtime_contract(
+        resolved, deployment, label="Isaac 0.5",
+        # Both RTC methods ride the late-bound prefix contract (test-time: the server guides).
+        rtc_contract=(TRAINED_RTC_CONTRACT if deployment.rtc_method in ("trained", "test_time")
+                      else None),
+        hold_behavior="current_position" if deployment.joints else "wait",
         joint_unit=deployment.joint_unit if deployment.joints else None,
         normalized_gripper_indices=deployment.normalized_gripper_indices,
         task_prepare_timeout_s=TASK_PREPARE_TIMEOUT_S,

@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 import numpy as np
+from flexcompute.core.validation import raise_first_error
+from flexcompute.em.lumped_element.validation import grid_too_coarse_message
 from pydantic import (
     Field,
     NonNegativeFloat,
@@ -30,15 +32,15 @@ from tidy3d.log import log
 
 from .base import cached_property, keyed_cache
 from .geometry.base import Box, ClipOperation, Geometry, GeometryGroup
+from .geometry.float_utils import increment_float
 from .geometry.primitives import Cylinder
-from .geometry.utils import (
+from .grid.snapping import (
     SnapBehavior,
     SnapLocation,
     SnappingSpec,
     snap_box_to_grid,
     snap_point_to_grid,
 )
-from .geometry.utils_2d import increment_float
 from .medium import PEC2D, Debye, Drude, Lorentz, Medium, Medium2D, PoleResidue
 from .microwave.base import MicrowaveBaseModel
 from .microwave.formulas.circuit_parameters import (
@@ -158,16 +160,6 @@ class LumpedCircuitComponent(MicrowaveBaseModel):
             data = {**data, "name": f"{element_type}_{uuid.uuid4().hex[:12]}"}
         return data
 
-    @model_validator(mode="after")
-    def _validate_nodes_distinct(self) -> Self:
-        """Reject self-loops: node_plus and node_minus must differ."""
-        if self.node_plus == self.node_minus:
-            raise ValueError(
-                "node_plus and node_minus must be distinct; "
-                f"got the same node {self.node_plus!r} for both (self-loop is not allowed)."
-            )
-        return self
-
 
 class LumpedElement(MicrowaveBaseModel, ABC):
     """Base class describing the interface all lumped elements obey."""
@@ -179,7 +171,7 @@ class LumpedElement(MicrowaveBaseModel, ABC):
     )
 
     num_grid_cells: PositiveInt | None = Field(
-        DEFAULT_LUMPED_ELEMENT_NUM_CELLS,
+        default=DEFAULT_LUMPED_ELEMENT_NUM_CELLS,
         title="Lumped element grid cells",
         description="Number of mesh grid cells associated with the lumped element along each direction. "
         "Used in generating the suggested list of :class:`.MeshOverrideStructure` objects. "
@@ -187,7 +179,7 @@ class LumpedElement(MicrowaveBaseModel, ABC):
     )
 
     enable_snapping_points: bool = Field(
-        True,
+        default=True,
         title="Snap Grid To Lumped Element",
         description="When enabled, snapping points are automatically generated to snap grids to key "
         "geometric features of the lumped element for more accurate modelling.",
@@ -231,8 +223,9 @@ class LumpedElement(MicrowaveBaseModel, ABC):
         which are ready to be added to the :class:`.Simulation`"""
         return [self.to_structure(grid, frequency_range=frequency_range)]
 
-    def _check_grid_size(self, grid: Grid) -> None:
-        """Raise :class:`.SetupError` if the simulation grid is too coarse to resolve this element.
+    def _check_grid_size(self, grid: Grid, subject: str | None = None) -> None:
+        """Raise :class:`.SetupError` if the simulation grid is too coarse to resolve this element,
+        naming the element by ``subject`` (its name by default).
 
         No-op by default; subclasses override when a coarse grid can degenerate the geometry."""
 
@@ -256,7 +249,7 @@ class RectangularLumpedElement(LumpedElement, Box):
     )
 
     snap_perimeter_to_grid: bool = Field(
-        True,
+        default=True,
         title="Snap Perimeter to Grid",
         description="When enabled, the perimeter of the lumped element is snapped to the simulation grid, "
         "which improves accuracy when the number of grid cells is low within the element. Sides of the element "
@@ -296,23 +289,20 @@ class RectangularLumpedElement(LumpedElement, Box):
                 "on the grid and surrounding media); access it via 'Simulation.volumetric_structures'."
             )
 
-    def _check_grid_size(self, grid: Grid) -> None:
-        """Raise :class:`.SetupError` if the grid is too coarse to resolve this element as a sheet.
+    def _check_grid_size(self, grid: Grid, subject: str | None = None) -> None:
+        """Raise :class:`.SetupError` if the grid is too coarse to resolve this element as a sheet,
+        naming the element by ``subject`` (``lumped element '<name>'`` by default).
 
         Both planar and line elements are realized as a single-grid-cell-wide :class:`.Medium2D`
         sheet, so each axis transverse to the ``voltage_axis`` needs at least two grid cells. With
         fewer, the dual-cell snap and neighbor probe degenerate -- otherwise surfacing during
         volumetric resolution as a cryptic "zero volume", ``IndexError``, or divide-by-zero."""
-        num_cells = grid.num_cells
-        for axis in range(3):
-            if axis == self.voltage_axis or num_cells[axis] >= 2:
-                continue
-            raise SetupError(
-                f"Grid is too coarse along the '{'xyz'[axis]}' axis for lumped element "
-                f"'{self.name}' at '{self.center}': it is realized as a single-grid-cell-wide "
-                f"Medium2D sheet and needs at least two grid cells along each axis transverse to "
-                f"its 'voltage_axis'. Refine the 'GridSpec' along '{'xyz'[axis]}'."
-            )
+        if subject is None:
+            subject = f"lumped element '{self.name}'"
+        if message := grid_too_coarse_message(
+            self.voltage_axis, self.center, grid.num_cells, subject
+        ):
+            raise SetupError(message)
 
     @cached_property
     def _voltage_axis_2d(self) -> Axis2D:
@@ -450,19 +440,6 @@ class RectangularLumpedElement(LumpedElement, Box):
     def monitor_name(self) -> str:
         return f"{self.name}_monitor"
 
-    @model_validator(mode="after")
-    def _voltage_axis_has_extent(self) -> Self:
-        """Ensure the voltage drop axis has nonzero extent: it must lie in the plane of a sheet
-        element, and be the single nonzero (line) axis of a one-dimensional element."""
-        if self.size[self.voltage_axis] == 0:
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    f"'voltage_axis' must be a nonzero-size dimension of lumped element '{self.name}'."
-                ),
-                "voltage_axis",
-            )
-        return self
-
 
 class LumpedResistor(RectangularLumpedElement):
     """Class representing a rectangular lumped resistor. Lumped resistors are appended to the list
@@ -514,7 +491,7 @@ class CoaxialLumpedResistor(LumpedElement):
     )
 
     center: Coordinate = Field(
-        (0.0, 0.0, 0.0),
+        default=(0.0, 0.0, 0.0),
         title="Center",
         description="Center of object in x, y, and z.",
         json_schema_extra={"units": MICROMETER},
@@ -576,23 +553,19 @@ class CoaxialLumpedResistor(LumpedElement):
     @classmethod
     def _center_not_inf(cls, val: Coordinate) -> Coordinate:
         """Make sure center is not infinitiy."""
-        if any(np.isinf(v) for v in val):
-            raise ValidationError("'center' can not contain 'td.inf' terms.")
-        return val
+        # A thin check for field order: as a field error, Pydantic reports it together with the
+        # model's other field errors. The construction path runs after the model is built and
+        # raises one error.
+        from flexcompute.em.lumped_element.schema import (
+            CoaxialLumpedResistor as CoaxialLumpedResistorSchema,
+        )
+        from flexcompute.em.lumped_element.validation import (
+            validate_center_finite,
+        )
 
-    @model_validator(mode="after")
-    def _ensure_inner_diameter_is_smaller(self) -> Self:
-        """Ensures that the inner diameter is smaller than the outer diameter, so that the final shape is an annulus."""
-        val = self.inner_diameter
-        outer_diameter = self.outer_diameter
-        if val >= outer_diameter:
-            self._raise_validation_error_at_loc(
-                ValidationError(
-                    f"The 'inner_diameter' {val} of a coaxial lumped element must be less than its 'outer_diameter' {outer_diameter}."
-                ),
-                "inner_diameter",
-            )
-        return self
+        resistor = CoaxialLumpedResistorSchema.model_construct(center=val)
+        raise_first_error(validate_center_finite(resistor), ValidationError)
+        return val
 
     @cached_property
     def _sheet_conductance(self) -> float:
@@ -759,28 +732,28 @@ class RLCNetwork(MicrowaveBaseModel):
     """
 
     resistance: PositiveFloat | None = Field(
-        None,
+        default=None,
         title="Resistance",
         description="Resistance value in ohms.",
         json_schema_extra={"units": OHM},
     )
 
     capacitance: PositiveFloat | None = Field(
-        None,
+        default=None,
         title="Capacitance",
         description="Capacitance value in farads.",
         json_schema_extra={"units": FARAD},
     )
 
     inductance: PositiveFloat | None = Field(
-        None,
+        default=None,
         title="Inductance",
         description="Inductance value in henrys.",
         json_schema_extra={"units": HENRY},
     )
 
     network_topology: Literal["series", "parallel"] = Field(
-        "series",
+        default="series",
         title="Network Topology",
         description="Describes whether network elements are connected in ``series`` or ``parallel``.",
     )
@@ -975,17 +948,6 @@ class RLCNetwork(MicrowaveBaseModel):
             result_medium = combine_equivalent_medium_in_parallel(med, result_medium)
         return result_medium
 
-    @model_validator(mode="after")
-    def _validate_single_element(self) -> Self:
-        """At least one element should be defined."""
-        val = self.inductance
-        resistance = self.resistance
-        capacitance = self.capacitance
-        all_items_are_none = all(item is None for item in [resistance, capacitance, val])
-        if all_items_are_none:
-            raise ValueError("At least one element must be defined in the 'RLCNetwork'.")
-        return self
-
 
 class AdmittanceNetwork(MicrowaveBaseModel):
     """Class for representing a network consisting of an arbitrary number of resistors,
@@ -1104,7 +1066,7 @@ class _AdmittanceFitter(MicrowaveBaseModel, ABC):
     """
 
     freq_range: FreqBound | None = Field(
-        None,
+        default=None,
         title="Frequency Range",
         description="Frequency range in Hz for fitting the admittance. When set, must satisfy "
         "0 < f_min < f_max (fitting requires strictly positive frequencies). "
@@ -1144,19 +1106,19 @@ class _AdmittanceFitter(MicrowaveBaseModel, ABC):
     @classmethod
     def _validate_freq_range(cls, v: FreqBound | None) -> FreqBound | None:
         """Require freq_range to have 0 < f_min < f_max when set (fitting requires ω > 0)."""
-        if v is None:
-            return v
-        f_min, f_max = v[0], v[1]
-        if f_min <= 0:
-            raise ValueError(
-                "freq_range must have a positive minimum frequency (fitting requires ω > 0). "
-                f"Got freq_range={v}."
-            )
-        if f_min >= f_max:
-            raise ValueError(
-                f"freq_range must have strictly increasing (f_min, f_max). Got freq_range={v}."
-            )
-        return (f_min, f_max)
+        # A thin check for field order: as a field error, Pydantic reports it together with the
+        # model's other field errors. The construction path runs after the model is built and
+        # raises one error.
+        from flexcompute.em.lumped_element.schema import (
+            CircuitImpedanceModel as CircuitImpedanceModelSchema,
+        )
+        from flexcompute.em.lumped_element.validation import (
+            validate_fit_freq_range,
+        )
+
+        model = CircuitImpedanceModelSchema.model_construct(freq_range=v)
+        raise_first_error(validate_fit_freq_range(model), ValueError)
+        return v
 
     @abstractmethod
     def _get_effective_admittance(
@@ -1441,12 +1403,6 @@ class CircuitImpedanceModel(_AdmittanceFitter):
     # augmented-MNA backend could support DC-safe inductor branches and ideal/controlled
     # sources by adding auxiliary branch-current equations; see class docstring Notes.
 
-    @model_validator(mode="after")
-    def _validate_circuit_connected(self) -> Self:
-        """Reject invalid circuits: disconnected graph, or port nodes not distinct or not in graph."""
-        self._assert_circuit_connected()
-        return self
-
     @staticmethod
     def _parse_spice_value(s: str) -> float:
         """Parse a SPICE value string including scale suffixes.
@@ -1729,59 +1685,6 @@ class CircuitImpedanceModel(_AdmittanceFitter):
 
         return A, node_mapper, branch_admittance_at
 
-    def _assert_circuit_connected(self) -> None:
-        """Raise ValueError if this circuit's component graph is disconnected or port nodes are invalid.
-
-        Validates: (1) at least one component, (2) graph is connected, (3) port_node_plus
-        and port_node_minus are distinct and each is a node in the component graph.
-        """
-        component_list = list(self.components)
-        if not component_list:
-            raise ValueError("Circuit must have at least one component and form a connected graph.")
-        # Build set of nodes and adjacency (by node name)
-        nodes: set[str] = set()
-        adj: dict[str, list[str]] = {}
-        for comp in component_list:
-            a, b = comp.node_plus, comp.node_minus
-            nodes.add(a)
-            nodes.add(b)
-            adj.setdefault(a, []).append(b)
-            adj.setdefault(b, []).append(a)
-
-        # Validate port nodes at construction so errors surface early
-        if self.port_node_plus == self.port_node_minus:
-            raise ValueError(
-                "Port nodes must be distinct: port_node_plus and port_node_minus cannot be the same."
-            )
-        if self.port_node_plus not in nodes:
-            raise ValueError(
-                f"port_node_plus={self.port_node_plus!r} is not a node in the circuit; "
-                "it must be an endpoint of at least one R, L, or C component."
-            )
-        if self.port_node_minus not in nodes:
-            raise ValueError(
-                f"port_node_minus={self.port_node_minus!r} is not a node in the circuit; "
-                "it must be an endpoint of at least one R, L, or C component."
-            )
-
-        # BFS from first node
-        start = next(iter(nodes))
-        reachable: set[str] = set()
-        queue: list[str] = [start]
-        while queue:
-            n = queue.pop()
-            if n in reachable:
-                continue
-            reachable.add(n)
-            for neighbor in adj.get(n, []):
-                if neighbor not in reachable:
-                    queue.append(neighbor)
-        if reachable != nodes:
-            raise ValueError(
-                "Circuit is disconnected: not all nodes are reachable from the same component. "
-                "Ensure every component shares at least one node with the rest (single connected graph)."
-            )
-
     def _get_effective_admittance(
         self,
         frequencies: np.ndarray | list[float] | None = None,
@@ -1995,12 +1898,6 @@ class LinearLumpedElement(RectangularLumpedElement):
     ...                         name="LumpedRL"
     ...                   )
 
-
-    See Also
-    --------
-
-    **Notebooks:**
-        * `Using lumped elements in Tidy3D simulations <../../notebooks/LinearLumpedElements.html>`_
     """
 
     network: NetworkType = Field(
@@ -2010,7 +1907,7 @@ class LinearLumpedElement(RectangularLumpedElement):
     )
 
     dist_type: LumpDistType = Field(
-        "on",
+        default="on",
         title="Distribute Type",
         description="Switches between the different methods for distributing the lumped element over "
         "the grid.",
@@ -2026,16 +1923,11 @@ class LinearLumpedElement(RectangularLumpedElement):
 
     When using a :attr:`dist_type` other than ``on`` additional parasitic network elements are
     introduced, see below. Thin connections lead to a higher inductance, while wide connections
-    lead to a higher parasitic capacitance. Follow the link to the associated notebook for an example
-    of using this field.
+    lead to a higher parasitic capacitance.
 
     .. image:: /_static/img/lumped_dist_type.png
         :width: 50%
 
-    See Also
-    --------
-    **Notebooks:**
-        * `Using lumped elements in Tidy3D simulations <../../notebooks/LinearLumpedElements.html>`_
     """
 
     def _create_box_for_network(self, grid: Grid) -> Box:

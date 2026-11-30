@@ -11,6 +11,13 @@ import numpy as np
 from numpy.typing import NDArray
 from phonopy.cui.settings import ConfParser, Settings, fracval
 
+# Conf keys turned on by V5 = .TRUE. (--v5) unless given explicitly.
+V5_DEFAULT_KEYS = (
+    "exclude_gamma_acoustic",
+    "average_degenerate_weights",
+    "isotope_two_sided_weights",
+)
+
 
 class Phono3pySettings(Settings):
     """Setting parameter container."""
@@ -38,6 +45,7 @@ class Phono3pySettings(Settings):
         self.is_gruneisen: bool = False
         self.is_imag_self_energy: bool = False
         self.is_isotope: bool = False
+        self.use_isotope_two_sided_weights: bool = False
         self.is_joint_dos: bool = False
         self.is_kappa_star: bool = True
         self.is_lbte: bool = False
@@ -114,9 +122,23 @@ class Phono3pyConfParser(ConfParser[Phono3pySettings]):
             self._read_file(filename)
         if args is not None:
             self._read_options(args)
+        self._set_v5_defaults()
         self._parse_conf()
         self.settings = Phono3pySettings(load_phono3py_yaml=load_phono3py_yaml)
         self._set_settings(self.settings)
+
+    def _set_v5_defaults(self) -> None:
+        """Turn on the options that will be on by default in v5.0.
+
+        With V5 = .TRUE. in the conf file or --v5, the conf keys in
+        V5_DEFAULT_KEYS are set to .TRUE. unless they are given in the conf
+        file or by command options, which take precedence.
+
+        """
+        if self._confs.get("v5", "").lower() != ".true.":
+            return
+        for key in V5_DEFAULT_KEYS:
+            self._confs.setdefault(key, ".true.")
 
     def _read_options(self, args: argparse.Namespace) -> None:
         super()._read_options(args)  # store data in self._confs
@@ -220,6 +242,16 @@ class Phono3pyConfParser(ConfParser[Phono3pySettings]):
                 self._confs["isotope"] = ".true."
             elif args.is_isotope is False:
                 self._confs["isotope"] = ".false."
+
+        if "use_isotope_two_sided_weights" in arg_list:
+            if args.use_isotope_two_sided_weights:
+                self._confs["isotope_two_sided_weights"] = ".true."
+            elif args.use_isotope_two_sided_weights is False:
+                self._confs["isotope_two_sided_weights"] = ".false."
+
+        if "v5" in arg_list:
+            if args.v5:
+                self._confs["v5"] = ".true."
 
         if "is_joint_dos" in arg_list:
             if args.is_joint_dos:
@@ -524,6 +556,7 @@ class Phono3pyConfParser(ConfParser[Phono3pySettings]):
                 "gruneisen",
                 "imag_self_energy",
                 "isotope",
+                "isotope_two_sided_weights",
                 "joint_dos",
                 "lbte",
                 "N_U",
@@ -755,6 +788,10 @@ class Phono3pyConfParser(ConfParser[Phono3pySettings]):
         # Calculate lifetime due to isotope scattering
         if "isotope" in params:
             settings.is_isotope = params["isotope"]
+
+        # Tetrahedron weights of isotope scattering from both sides of vertices
+        if "isotope_two_sided_weights" in params:
+            settings.use_isotope_two_sided_weights = params["isotope_two_sided_weights"]
 
         # Calculate joint-DOS
         if "joint_dos" in params:

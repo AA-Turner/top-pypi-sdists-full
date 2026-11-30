@@ -7,43 +7,46 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import xarray as xr
+from flexcompute.em.derivatives import recorded_bytes
+from flexcompute.em.derivatives.execute import frequency_chunk_size
 
 import tidy3d as td
-import tidy3d.system as system_utils
 from tidy3d.components.autograd import get_static
-from tidy3d.components.autograd.derivative_utils import DerivativeInfo
-from tidy3d.components.autograd.utils import accumulate_field_map as _accumulate_field_map
-from tidy3d.components.data.data_array import FreqDataArray
-from tidy3d.components.geometry.bound_ops import bounds_contains, bounds_intersection
-from tidy3d.components.source.adjoint_helpers import (
-    collapse_source_adjoint_to_dataset_frequency,
+from tidy3d.components.autograd.derivative_utils import (
+    DerivativeInfo,
+    contains_clip_operation,
 )
-from tidy3d.components.source.field import AbstractGaussianBeam
-from tidy3d.config import config
+from tidy3d.components.autograd.monitor_names import adjoint_monitor_name
+from tidy3d.components.autograd.utils import accumulate_field_map as _accumulate_field_map
+from tidy3d.components.bound_ops import bounds_intersection
+from tidy3d.components.thin_lens import validate_thin_lens_adjoint_background
+from tidy3d.em.translate.shape_terms import warn_collar_source_cuts
 from tidy3d.exceptions import AdjointError
 from tidy3d.log import log
 from tidy3d.packaging import disable_local_subpixel
 
 from .flux_monitor import expand_flux_monitor_vjps
-from .utils import E_to_D, filter_vjp_map, get_derivative_maps, scale_field_data
+from .utils import (
+    E_to_D,
+    expand_custom_vjp_configs,
+    filter_vjp_map,
+    get_derivative_maps,
+    scale_field_data,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tidy3d.components.autograd import AutogradFieldMap
-    from tidy3d.components.data.data_array import ScalarFieldDataArray
+    from tidy3d.components.autograd.spacing import SamplingResolution
+    from tidy3d.components.data.data_array import FreqDataArray, ScalarFieldDataArray
     from tidy3d.components.geometry.base import Box
     from tidy3d.components.geometry.utils import GeometryType
     from tidy3d.components.monitor import Monitor
 
     from .context import AdjointPostprocessInputs
-    from .types import DerivativeView, NumericalStructureConfig
-
-
-# Scaling factor for chunk-dependent memory growth on top of the baseline estimate.
-ADJOINT_MEMORY_MULTIPLIER = 6.0
-# Baseline factor for the always-live forward/adjoint field and permittivity datasets.
-ADJOINT_MEMORY_BASELINE_MULTIPLIER = 2.0
+    from .derivatives import DerivativeRun
+    from .types import NumericalStructureConfig
 
 
 @dataclass(frozen=True)
@@ -55,41 +58,39 @@ class AdjointSetupResult:
 
 
 def make_adjoint_monitors(
-    simulation: td.Simulation,
-    sim_fields_keys: list[tuple],
+    simulation: td.Simulation, derivative_run: DerivativeRun
 ) -> list[Monitor]:
-    """Return the structure adjoint monitors used by adjoint simulations."""
-    monitors_fld, monitors_eps = simulation._make_adjoint_monitors(sim_fields_keys)
-    return [*monitors_fld, *monitors_eps]
+    """The adjoint monitors: the program's, and the volumetric ones of callback-owned paths."""
+
+    monitors_fld, monitors_eps = simulation._make_adjoint_monitors(
+        list(derivative_run.callback_keys)
+    )
+    return [*monitors_fld, *monitors_eps, *derivative_run.adjoint_monitors]
 
 
-def _resolve_freq_chunk_size(
-    n_freqs: int, max_freqs_from_budget: Callable[[int], int], fallback_num_freqs: int = 1
-) -> int:
-    """Resolve frequency chunk size from available memory and a budget callback."""
-    if n_freqs < 1:
-        return 0
-    fallback_chunk = min(n_freqs, fallback_num_freqs)
+def _sampling_resolution_fields(
+    sampling_resolution: SamplingResolution | None,
+) -> dict[str, float | None]:
+    """Return resolved ``DerivativeInfo`` sampling fields from optional precomputed data."""
 
-    available_bytes = system_utils.get_available_memory_bytes()
-    if available_bytes < 0:
-        return fallback_chunk
-
-    max_freqs_by_budget = max_freqs_from_budget(available_bytes)
-    if max_freqs_by_budget < 1:
-        td.log.warning(
-            "Adjoint postprocessing may exceed the available memory budget even at one "
-            "frequency per chunk; forcing chunk size to 1.",
-            log_once=True,
-        )
-    return max(1, min(n_freqs, max_freqs_by_budget))
+    if sampling_resolution is None:
+        return {
+            "resolved_adaptive_vjp_spacing": None,
+            "resolved_material_length_scale": None,
+            "resolved_material_wavelength": None,
+        }
+    return {
+        "resolved_adaptive_vjp_spacing": sampling_resolution.spacing,
+        "resolved_material_length_scale": sampling_resolution.material_length_scale,
+        "resolved_material_wavelength": sampling_resolution.material_wavelength,
+    }
 
 
 def setup_adj(
     data_fields_vjp: AutogradFieldMap,
     sim_data_orig: td.SimulationData,
-    sim_fields_keys: list[tuple],
     max_num_adjoint_per_fwd: int,
+    derivative_run: DerivativeRun,
     already_filtered: bool = False,
     sim_data_fwd: td.SimulationData | None = None,
     return_result: bool = False,
@@ -105,6 +106,18 @@ def setup_adj(
     if not data_fields_vjp:
         result = AdjointSetupResult([])
         return result if return_result else result.simulations
+
+    # Unused overlap monitors need not satisfy the adjoint profile contract.
+    for index in {path[1] for path in data_fields_vjp}:
+        monitor = sim_data_orig.data[index].monitor
+        if isinstance(monitor, td.ThinLensOverlapMonitor):
+            traced_fields = [path for binding in derivative_run.bindings for path in binding.paths]
+            validate_thin_lens_adjoint_background(
+                sim_data_orig.simulation,
+                monitor,
+                np.asarray(monitor.freqs),
+                traced_fields=[*traced_fields, *derivative_run.callback_keys],
+            )
 
     data_fields_vjp, sim_data_for_adj = expand_flux_monitor_vjps(
         data_fields_vjp=data_fields_vjp,
@@ -129,13 +142,14 @@ def setup_adj(
     # make adjoint simulation from that SimulationData
     data_vjp_paths = set(data_fields_vjp.keys())
 
-    adjoint_monitors = make_adjoint_monitors(sim_data_orig.simulation, sim_fields_keys)
+    adjoint_monitors = make_adjoint_monitors(sim_data_orig.simulation, derivative_run)
 
     adjoint_setup_result = sim_data_vjp._make_adjoint_sims_with_result(
         data_vjp_paths=data_vjp_paths,
         adjoint_monitors=adjoint_monitors,
     )
     sims_adj = adjoint_setup_result.simulations
+    warn_collar_source_cuts(derivative_run.program, sims_adj)
 
     if len(sims_adj) > max_num_adjoint_per_fwd:
         raise AdjointError(
@@ -186,9 +200,17 @@ def _get_freq_coords(field_data: td.FieldData) -> np.ndarray:
     return np.array(first_field_component.coords["f"].values)
 
 
-def _estimate_dataset_bytes(dataset: td.PermittivityData | td.FieldData) -> int:
-    """Estimate total byte size of field components in a dataset."""
-    return sum(np.asarray(comp.values).nbytes for comp in dataset.field_components.values())
+def _callback_data_bytes(
+    sim_data_fwd: td.SimulationData, sim_data_adj: td.SimulationData, structure_index: int
+) -> int:
+    """Bytes of one structure's volumetric callback data: forward and adjoint fields, permittivity.
+
+    Sized from the raw data, since indexing the simulation data would copy every monitor.
+    """
+    return sum(
+        recorded_bytes(data, adjoint_monitor_name(index=structure_index, monitor_tag=tag))
+        for data, tag in ((sim_data_fwd, "fld"), (sim_data_adj, "fld"), (sim_data_adj, "eps"))
+    )
 
 
 def _require_freq_ascending(
@@ -269,342 +291,142 @@ def _to_sim_fields_vjp(
     return sim_fields_vjp
 
 
+def _warn_if_adjoint_did_not_decay(
+    sim_data_adj: td.SimulationData, sim_data_fwd: td.SimulationData
+) -> None:
+    """Warn when an adjoint run ended with its fields still ringing but the forward's had not.
+
+    Every adjoint run time is derived from the forward one, either by inheriting it or, for
+    a combined temporal simulation, from the duration the forward actually ran. Neither is
+    a guarantee about the adjoint itself: adjoint sources can excite longer-lived content
+    than the forward sources did, and an adjoint truncated mid-ring-down biases its
+    gradients without failing in any visible way. Comparing against the forward keeps this
+    to the case worth acting on -- a forward that never converged is its own problem, and
+    the forward pipeline already reports it.
+
+    The forward record is the original simulation data, which is what the adjoint plan is
+    built from and what a temporal pulse is sized against. A forward carrying no solver
+    log is skipped rather than read from some other container: without that log the
+    reduction could not verify the measured duration either, so no adjoint run was
+    shortened and there is nothing here that standard grouping would not also face.
+    """
+
+    shutoff = sim_data_adj.simulation.shutoff
+    if shutoff <= 0.0:
+        return
+    # checked rather than caught: 'field_decay' raises for a missing log, and a raised
+    # 'Tidy3dError' logs itself, so catching it would emit the noise this guard avoids
+    if sim_data_adj.log is None or sim_data_fwd.log is None:
+        return
+
+    adjoint_decay_data = sim_data_adj.field_decay
+    forward_decay_data = sim_data_fwd.field_decay
+    if len(adjoint_decay_data) == 0 or len(forward_decay_data) == 0:
+        return
+
+    adjoint_decay = float(adjoint_decay_data.values[-1])
+    forward_decay = float(forward_decay_data.values[-1])
+    if adjoint_decay <= shutoff or forward_decay > shutoff:
+        return
+
+    log.warning(
+        "The adjoint simulation ended before its fields decayed below the shutoff "
+        f"threshold (final field decay {adjoint_decay:.3g} vs threshold {shutoff:g}), "
+        "while the forward simulation did decay. Adjoint sources can excite longer-lived "
+        "content than the forward sources did, so the gradients from this run may be "
+        "truncated. Consider increasing 'run_time' on the forward simulation; if this "
+        "adjoint came from a combined field-source reduction, raising "
+        "'config.adjoint.field_source_temporal_max_run_time_ratio' lengthens it.",
+        log_once=True,
+    )
+
+
 @disable_local_subpixel
 def postprocess_adj(
     sim_data_adj: td.SimulationData,
     *,
     postprocess_inputs: AdjointPostprocessInputs,
 ) -> AutogradFieldMap:
-    """Postprocess some data from the adjoint simulation into the VJP for the original sim flds."""
-    sim_data_orig = postprocess_inputs.sim_data_orig
-    sim_data_fwd = postprocess_inputs.sim_data_fwd
-    sim_fields_keys = postprocess_inputs.sim_fields_keys
-    numerical_structure_map = postprocess_inputs.numerical_structure_map
-    custom_vjp = postprocess_inputs.custom_vjp
+    """VJPs from one adjoint simulation: the program's paths, then each user callback's paths.
 
-    def get_all_paths(match_structure_index: int) -> tuple[tuple[Any, ...], ...]:
-        """Get traced autograd paths for one structure index.
+    A numerical callback that accepts ``query_results`` is called once per executor batch, so
+    its ``derivative_info`` chunks and its query results cover the same frequencies; the batch
+    plan therefore budgets those callbacks' volumetric data too.
+    """
 
-        ``sim_fields_keys`` can contain entries for both ``"structures"`` and ``"sources"``.
-        Restricting to ``"structures"`` here avoids mixing source paths into
-        structure-level ``custom_vjp`` expansion when indices overlap.
-        """
-        return tuple(
-            tuple(component_path)
-            for component_type, component_index, *component_path in sim_fields_keys
-            if component_type == "structures" and component_index == match_structure_index
-        )
+    from .derivatives import run_vjps
 
-    custom_vjp_lookup: dict[int, dict[tuple[str, str], Callable[..., Any]]] = {}
-    if custom_vjp:
-        for vjp_config in custom_vjp:
-            structure_index = vjp_config.structure
-            vjp_fn = vjp_config.compute_derivatives
-            path = vjp_config.path_key
-
-            if path is None:
-                for match_path in get_all_paths(structure_index):
-                    custom_vjp_lookup.setdefault(structure_index, {})[match_path[0:2]] = vjp_fn
-            else:
-                custom_vjp_lookup.setdefault(structure_index, {})[path] = vjp_fn
-
-    # group the paths by component type and index
-    sim_vjp_map = defaultdict(list)
-    for component_type, component_index, *component_path in sim_fields_keys:
-        sim_vjp_map[(component_type, component_index)].append(tuple(component_path))
-    numerical_structure_map = numerical_structure_map or {}
-
-    structure_indices = {
-        component_index
-        for (component_type, component_index) in sim_vjp_map
-        if component_type == "structures"
+    _warn_if_adjoint_did_not_decay(sim_data_adj, postprocess_inputs.sim_data_orig)
+    run = postprocess_inputs.derivative_run
+    queried = {
+        index
+        for kind, index, *_ in run.callback_keys
+        if kind == "numerical"
+        and postprocess_inputs.numerical_structure_map[index]._accepts_query_results
     }
-    numerical_indices = {
-        component_index
-        for (component_type, component_index) in sim_vjp_map
-        if component_type == "numerical"
-    }
-    overlap_indices = structure_indices & numerical_indices
-    if overlap_indices:
-        overlap_str = ", ".join(map(str, sorted(overlap_indices)))
-        raise AdjointError(
-            "Invalid autograd field mapping: structure index(es) "
-            f"{overlap_str} have both 'structures' and 'numerical' traced paths. "
-            "A structure index must be handled by exactly one VJP path."
-        )
-
-    # compute the VJP for each component
-    sim_fields_vjp = {}
-    for (component_type, component_index), component_paths in sim_vjp_map.items():
-        if component_type == "structures":
-            sim_fields_vjp.update(
-                _process_structure_gradients(
-                    sim_data_adj,
-                    sim_data_orig,
-                    sim_data_fwd,
-                    component_index,
-                    component_paths,
-                    custom_vjp=custom_vjp_lookup.get(component_index),
-                )
-            )
-        elif component_type == "sources":
-            sim_fields_vjp.update(
-                _process_source_gradients(
-                    sim_data_adj, sim_data_orig, sim_data_fwd, component_index, component_paths
-                )
-            )
-        elif component_type == "numerical":
-            numerical_structure = numerical_structure_map.get(component_index)
-            if numerical_structure is None:
-                raise AdjointError(
-                    "No NumericalStructureConfig found for numerical structure index "
-                    f"{component_index}. Available indices: {sorted(numerical_structure_map.keys())}."
-                )
-            sim_fields_vjp.update(
-                _process_structure_gradients(
-                    sim_data_adj,
-                    sim_data_orig,
-                    sim_data_fwd,
-                    component_index,
-                    structure_paths=[],
-                    custom_vjp=None,
-                    numerical_structure=numerical_structure,
-                    numerical_paths=component_paths,
-                )
+    callback_bytes = sum(
+        _callback_data_bytes(postprocess_inputs.sim_data_fwd, sim_data_adj, index)
+        for index in queried
+    )
+    program_vjps = run_vjps(run, postprocess_inputs.sim_data_fwd, sim_data_adj, callback_bytes)
+    sim_fields_vjp = dict(program_vjps.vjps)
+    custom_vjp_lookup = expand_custom_vjp_configs(
+        postprocess_inputs.custom_vjp, postprocess_inputs.sim_fields_keys
+    )
+    owned: dict[tuple[str, int], list[tuple]] = defaultdict(list)
+    for kind, index, *path in run.callback_keys:
+        owned[kind, index].append(tuple(path))
+    for (kind, index), paths in owned.items():
+        common = {
+            "sim_data_adj": sim_data_adj,
+            "sim_data_orig": postprocess_inputs.sim_data_orig,
+            "sim_data_fwd": postprocess_inputs.sim_data_fwd,
+            "structure_index": index,
+            "sampling_resolution": postprocess_inputs.sampling_resolutions.get(index),
+        }
+        if kind == "structures":
+            vjp = _process_callback_gradients(
+                **common, structure_paths=paths, custom_vjp=custom_vjp_lookup.get(index)
             )
         else:
-            raise ValueError(
-                f"Unexpected component_type='{component_type}' for component_index={component_index}. "
-                "Expected 'structures', 'sources', or 'numerical'."
+            config = postprocess_inputs.numerical_structure_map[index]
+            queried = config._accepts_query_results
+            vjp = _process_callback_gradients(
+                **common,
+                structure_paths=[],
+                numerical_structure=config,
+                numerical_paths=paths,
+                query_results_by_chunk=program_vjps.query_results.get(index) if queried else None,
+                query_bindings=tuple(
+                    b for b in run.bindings if b.paths[0][:2] == ("numerical", index)
+                )
+                if queried
+                else (),
+                freq_chunk_size=program_vjps.batch_size if queried else None,
             )
-
+        sim_fields_vjp.update(vjp)
     return sim_fields_vjp
 
 
-def _compute_source_time_scaling(
-    source: td.Source,
-    simulation: td.Simulation,
-    frequencies: np.ndarray,
-    source_dataset_freq: float,
-) -> FreqDataArray:
-    """Compute frequency-dependent source-time scale for source VJP processing."""
-
-    freqs = np.asarray(frequencies, dtype=float)
-    spectrum_freqs = np.full_like(freqs, source_dataset_freq)
-    spectrum = source.source_time.spectrum(
-        simulation.tmesh,
-        spectrum_freqs,
-        simulation.dt,
-    )
-    spectrum = np.asarray(spectrum, dtype=complex)
-
-    # - 2.0: real-objective / one-sided-frequency adjoint convention.
-    # - 2*pi (f -> omega): convert Hz-based quantities to angular-frequency form.
-    # - 2*pi (domega = 2*pi*df): Fourier measure conversion for the current convention.
-    # - c0: wavelength/frequency conversion (omega * lambda = 2*pi*c0).
-    real_objective_factor = 2.0
-    hz_to_omega_factor = 2.0 * np.pi
-    fourier_measure_factor = 2.0 * np.pi
-    wavelength_frequency_factor = td.C_0
-    scale_prefactor = (
-        real_objective_factor
-        * hz_to_omega_factor
-        * fourier_measure_factor
-        * wavelength_frequency_factor
-    )
-    scale = scale_prefactor * spectrum * (source_dataset_freq / freqs)
-    return FreqDataArray(scale, coords={"f": freqs})
-
-
-def _get_source_dataset_frequency(source: td.Source) -> float:
-    """Get source-dataset frequency for custom sources."""
-    if isinstance(source, td.CustomFieldSource):
-        dataset = source.field_dataset
-    elif isinstance(source, td.CustomCurrentSource):
-        dataset = source.current_dataset
-    elif isinstance(source, AbstractGaussianBeam):
-        # Gaussian-like source derivatives are remapped through an analytic mock
-        # field dataset constructed at source_time._freq0 (single frequency), so
-        # use the same reference frequency for source-time scaling.
-        return float(source.source_time._freq0)
-    else:
-        raise TypeError(
-            f"Source dataset frequency is only defined for custom sources, got '{source.type}'."
-        )
-    component = next(iter(dataset.field_components.values()))
-    freqs = np.asarray(component.coords["f"].data, dtype=float).reshape(-1)
-    return float(freqs[0])
-
-
-def _warn_if_nonuniform_gaussian_source_background(
-    simulation: td.Simulation,
-    bounds_intersect: tuple[tuple[float, float, float], tuple[float, float, float]],
-    source_freqs: np.ndarray,
-) -> None:
-    """Warn if Gaussian source bounds contain non-uniform epsilon at sampled frequencies."""
-    lower, upper = bounds_intersect
-    source_box = td.Box(
-        center=tuple(0.5 * (lower[axis] + upper[axis]) for axis in range(3)),
-        size=tuple(upper[axis] - lower[axis] for axis in range(3)),
-    )
-    for freq in source_freqs:
-        eps_volume = np.asarray(
-            simulation.epsilon(
-                box=source_box,
-                coord_key="centers",
-                freq=float(freq),
-            ).values
-        ).reshape(-1)
-        if eps_volume.size == 0:
-            continue
-        eps_min = np.min(eps_volume)
-        eps_max = np.max(eps_volume)
-        if not np.isclose(eps_min, eps_max):
-            log.warning(
-                "Gaussian-like source derivative remap assumes a uniform background index "
-                "across the source extent, but epsilon is not uniform over the source bounds "
-                f"intersection at f={float(freq):.6g} Hz (eps_min={eps_min}, eps_max={eps_max}; "
-                "non-uniformity may also occur at other frequencies). "
-                "Using center-sampled refractive index for gradient computation."
-            )
-            break
-
-
-def _geometry_contains_clip_operation(geometry: GeometryType) -> bool:
-    """Return True when ``geometry`` contains a ClipOperation at any depth."""
-    if geometry is None:
-        return False
-
-    if isinstance(geometry, td.ClipOperation):
-        return True
-
-    if isinstance(geometry, td.Transformed):
-        return _geometry_contains_clip_operation(geometry.geometry)
-
-    if isinstance(geometry, td.GeometryArray):
-        return _geometry_contains_clip_operation(geometry.geometry)
-
-    if isinstance(geometry, td.GeometryGroup):
-        return any(_geometry_contains_clip_operation(g) for g in geometry.geometries)
-
-    return False
-
-
-def _process_source_gradients(
-    sim_data_adj: td.SimulationData,
-    sim_data_orig: td.SimulationData,
-    sim_data_fwd: td.SimulationData,
-    source_index: int,
-    source_paths: list[tuple],
-) -> AutogradFieldMap:
-    """Process gradients for a specific source."""
-
-    source = sim_data_fwd.simulation.sources[source_index]
-    monitor_name = f"source_adjoint_{source_index}"
-
-    fld_adj = sim_data_adj[monitor_name]
-    fld_adj = fld_adj.grid_corrected_copy
-    _require_freq_ascending(
-        fld_adj, component_type="source", component_index=source_index, dataset_name="field data"
-    )
-
-    adjoint_frequencies = _get_freq_coords(fld_adj)
-    monitor_freqs = np.array(fld_adj.monitor.freqs)
-    _validate_adjoint_frequencies(
-        adjoint_frequencies=adjoint_frequencies,
-        monitor_freqs=monitor_freqs,
-        component_type="source",
-        component_index=source_index,
-    )
-
-    source_dataset_freq = _get_source_dataset_frequency(source)
-    source_time_scaling = _compute_source_time_scaling(
-        source=source,
-        simulation=sim_data_orig.simulation,
-        frequencies=adjoint_frequencies,
-        source_dataset_freq=source_dataset_freq,
-    )
-
-    # Apply both adjoint post-normalization and source-time scaling in one pass.
-    combined_scale = sim_data_adj.simulation.post_norm * source_time_scaling
-    fld_adj = scale_field_data(fld_adj, combined_scale)
-    if not isinstance(source, AbstractGaussianBeam):
-        fld_adj = collapse_source_adjoint_to_dataset_frequency(
-            fld_adj, float(np.asarray(source_dataset_freq).reshape(-1)[0])
-        )
-
-    e_adj = {k: v for k, v in fld_adj.field_components.items() if k.startswith("E")}
-    h_adj = {k: v for k, v in fld_adj.field_components.items() if k.startswith("H")}
-
-    bounds = source.geometry.bounds
-    bounds_intersect = bounds_intersection(sim_data_orig.simulation.bounds, bounds)
-
-    center = tuple(
-        0.5 * (bounds_intersect[0][axis] + bounds_intersect[1][axis]) for axis in range(3)
-    )
-    point_box = td.Box(center=center, size=(0.0, 0.0, 0.0))
-    source_freqs = np.asarray(next(iter(e_adj.values())).coords["f"].data).reshape(-1)
-    if isinstance(source, AbstractGaussianBeam):
-        _warn_if_nonuniform_gaussian_source_background(
-            simulation=sim_data_orig.simulation,
-            bounds_intersect=bounds_intersect,
-            source_freqs=source_freqs,
-        )
-    eps_samples = [
-        np.asarray(
-            sim_data_orig.simulation.epsilon(
-                box=point_box,
-                coord_key="centers",
-                freq=float(freq),
-            ).values
-        ).reshape(-1)[0]
-        for freq in source_freqs
-    ]
-    source_background_index = FreqDataArray(
-        np.sqrt(np.asarray(eps_samples, dtype=complex)),
-        coords={"f": source_freqs},
-    )
-
-    # Source VJP currently does not use permittivity data.
-    derivative_info = DerivativeInfo(
-        paths=source_paths,
-        E_der_map={},
-        D_der_map={},
-        E_fwd={},
-        E_adj=e_adj,
-        D_fwd={},
-        D_adj={},
-        H_fwd={},
-        H_adj=h_adj,
-        eps_data={},
-        source_background_index=source_background_index,
-        frequencies=_get_freq_coords(fld_adj),
-        bounds=bounds,
-        bounds_intersect=bounds_intersect,
-        simulation_bounds=sim_data_orig.simulation.bounds,
-        updated_epsilon=lambda _replacement_geometry: None,
-    )
-
-    source_vjp = source._compute_derivatives(derivative_info)
-
-    return _to_sim_fields_vjp(
-        component_type="sources",
-        component_index=source_index,
-        component_vjp=source_vjp,
-    )
-
-
-def _process_structure_gradients(
+def _process_callback_gradients(
     sim_data_adj: td.SimulationData,
     sim_data_orig: td.SimulationData,
     sim_data_fwd: td.SimulationData,
     structure_index: int,
     structure_paths: list[tuple],
+    sampling_resolution: SamplingResolution | None,
     custom_vjp: dict[tuple[str, str], Callable[..., Any]] | None = None,
     numerical_structure: NumericalStructureConfig | None = None,
     numerical_paths: list[tuple] | None = None,
+    query_results_by_chunk: list[tuple[np.ndarray, dict[str, dict[tuple, Any]]]] | None = None,
+    query_bindings: tuple[Any, ...] = (),
+    freq_chunk_size: int | None = None,
 ) -> AutogradFieldMap:
-    """Process gradients for a specific structure."""
+    """Gradients of one structure's callback-owned paths, from its volumetric monitors.
+
+    ``structure_paths`` are custom-VJP paths; ``numerical_paths`` go to the numerical
+    structure's ``compute_derivatives``. Both receive a ``DerivativeInfo`` per frequency chunk.
+    """
 
     structure_paths = structure_paths or []
     numerical_paths = numerical_paths or []
@@ -621,9 +443,9 @@ def _process_structure_gradients(
         )
 
     # grab the forward and adjoint data
-    fld_fwd = sim_data_fwd._get_adjoint_data(structure_index, data_type="fld")
-    fld_adj = sim_data_adj._get_adjoint_data(structure_index, data_type="fld")
-    eps_data = sim_data_adj._get_adjoint_data(structure_index, data_type="eps")
+    fld_fwd = sim_data_fwd._get_adjoint_data(structure_index, monitor_tag="fld")
+    fld_adj = sim_data_adj._get_adjoint_data(structure_index, monitor_tag="fld")
+    eps_data = sim_data_adj._get_adjoint_data(structure_index, monitor_tag="eps")
 
     _require_freq_ascending(
         fld_fwd,
@@ -656,11 +478,7 @@ def _process_structure_gradients(
     # post normalize the adjoint fields if a single, broadband source
     fld_adj = scale_field_data(fld_adj, sim_data_adj.simulation.post_norm)
 
-    combined_data_size = (
-        _estimate_dataset_bytes(fld_adj)
-        + _estimate_dataset_bytes(eps_data)
-        + _estimate_dataset_bytes(fld_fwd)
-    )
+    combined_data_size = _callback_data_bytes(sim_data_fwd, sim_data_adj, structure_index)
 
     # Filter forward field data to match adjoint monitor frequencies.
     fld_fwd = _filter_frequency_data(
@@ -678,9 +496,7 @@ def _process_structure_gradients(
     )
 
     structure = sim_data_fwd.simulation.structures[structure_index]
-    clipped_geometry = (
-        structure.geometry if _geometry_contains_clip_operation(structure.geometry) else None
-    )
+    clipped_geometry = structure.geometry if contains_clip_operation(structure.geometry) else None
 
     # auto permittivity detection
     sim_orig = sim_data_orig.simulation
@@ -742,35 +558,10 @@ def _process_structure_gradients(
     n_freqs = len(adjoint_frequencies)
     H_info_exists = np.all([f"H{dim}" in fld_fwd.field_components for dim in "xyz"])
 
-    def estimate_peak_bytes(num_chunk_freqs: int) -> int:
-        return int(
-            ADJOINT_MEMORY_BASELINE_MULTIPLIER * combined_data_size
-            + (num_chunk_freqs / n_freqs) * combined_data_size * ADJOINT_MEMORY_MULTIPLIER
-        )
+    if freq_chunk_size is None:
+        from .derivatives import execution_settings
 
-    user_desired_freqs = config.adjoint.solver_freq_chunk_size
-    if user_desired_freqs is not None and user_desired_freqs > 0:
-        freq_chunk_size = min(n_freqs, user_desired_freqs)
-        available_bytes = system_utils.get_available_memory_bytes()
-        if available_bytes > 0:
-            budget_bytes = int(available_bytes * config.adjoint.memory_allotment_fraction)
-            if combined_data_size > 0 and estimate_peak_bytes(freq_chunk_size) > budget_bytes:
-                td.log.warning(
-                    "Configured adjoint frequency chunk size may exceed the available memory budget; "
-                    "continuing with the configured chunk size.",
-                    log_once=True,
-                )
-    else:
-
-        def max_freqs_from_budget(available_bytes: int) -> int:
-            budget_bytes = int(available_bytes * config.adjoint.memory_allotment_fraction)
-            numerator = budget_bytes - ADJOINT_MEMORY_BASELINE_MULTIPLIER * combined_data_size
-            denominator = combined_data_size * ADJOINT_MEMORY_MULTIPLIER
-            return int(n_freqs * numerator / denominator) if denominator > 0 else n_freqs
-
-        freq_chunk_size = _resolve_freq_chunk_size(
-            n_freqs=n_freqs, max_freqs_from_budget=max_freqs_from_budget, fallback_num_freqs=1
-        )
+        freq_chunk_size = frequency_chunk_size(n_freqs, combined_data_size, execution_settings())
 
     # process in chunks
     vjp_value_map = {}
@@ -855,124 +646,48 @@ def _process_structure_gradients(
             bounds_intersect=bounds_intersect,
             simulation_bounds=sim_data_orig.simulation.bounds,
             is_medium_pec=structure.medium.is_pec,
-            background_medium_is_pec=structure.background_medium
-            and structure.background_medium.is_pec,
+            background_medium_is_pec=structure._background_medium
+            and structure._background_medium.is_pec,
             clipped_geometry=clipped_geometry,
+            **_sampling_resolution_fields(sampling_resolution),
         )
 
         if structure_paths:
-            # compute derivatives for chunk
-            vjp_chunk = structure._compute_derivatives(derivative_info, vjp_fns=custom_vjp)
+            vjp_chunk = structure._custom_vjp_derivatives(derivative_info, custom_vjp)
 
             # accumulate results
             _accumulate_field_map(vjp_value_map, vjp_chunk)
 
         if use_numerical_vjp:
-
-            def _derivative_helper_impl(
-                helper_derivative_info: DerivativeInfo,
-                *,
-                derivative_view: DerivativeView | None = None,
-                chunk_derivative_info: DerivativeInfo,
-            ) -> AutogradFieldMap:
-                requested_sections = {
-                    path[0]
-                    for path in helper_derivative_info.paths
-                    if len(path) > 0 and path[0] in ("geometry", "medium")
-                }
-
-                target_geometry = structure.geometry
-                target_medium = structure.medium
-                if derivative_view is not None:
-                    if derivative_view.geometry is not None:
-                        target_geometry = derivative_view.geometry
-                    if "geometry" in requested_sections:
-                        if derivative_view.geometry is None:
-                            log.warning(
-                                "derivative_helper received geometry paths but "
-                                "derivative_view.geometry is None; falling back to the original "
-                                "structure geometry.",
-                                log_once=True,
-                            )
-                    if derivative_view.medium is not None:
-                        target_medium = derivative_view.medium
-                    if "medium" in requested_sections:
-                        if derivative_view.medium is None:
-                            log.warning(
-                                "derivative_helper received medium paths but "
-                                "derivative_view.medium is None; falling back to the original "
-                                "structure medium.",
-                                log_once=True,
-                            )
-
-                target_structure = structure.updated_copy(
-                    geometry=target_geometry,
-                    medium=target_medium,
-                )
-                target_is_medium_pec = target_structure.medium.is_pec
-                target_background_medium_is_pec = bool(
-                    target_structure.background_medium and target_structure.background_medium.is_pec
-                )
-                if target_is_medium_pec and not chunk_derivative_info.is_medium_pec:
-                    raise AdjointError(
-                        "derivative_helper cannot switch to a PEC medium in derivative_view when "
-                        "the original structure was non-PEC because the required magnetic-field "
-                        "derivative data were not collected."
+            if numerical_structure._accepts_query_results:
+                if query_results_by_chunk:
+                    batch = chunk_start // freq_chunk_size
+                    frequencies, query_results = (
+                        query_results_by_chunk[batch]
+                        if batch < len(query_results_by_chunk)
+                        else ((), {})
                     )
-                if (
-                    target_background_medium_is_pec
-                    and not chunk_derivative_info.background_medium_is_pec
-                ):
-                    raise AdjointError(
-                        "derivative_helper cannot switch to a PEC background medium in "
-                        "derivative_view when the original structure background was non-PEC "
-                        "because the required magnetic-field derivative data were not collected."
-                    )
-                target_bounds = target_structure.geometry.bounds
-                if derivative_view is not None and derivative_view.geometry is not None:
-                    if not bounds_contains(struct_bounds, target_bounds):
+                    # chunks pair with program batches by position, which holds while both
+                    # cover the adjoint run's frequencies in the same order
+                    if not np.array_equal(frequencies, np.asarray(select_adjoint_freqs)):
                         raise AdjointError(
-                            "derivative_helper derivative_view.geometry bounds must be contained "
-                            "within the original structure bounds because derivative fields are "
-                            "evaluated on the original monitor volume."
+                            f"Numerical structure {structure_index}'s callback chunk covers "
+                            f"frequencies {np.asarray(select_adjoint_freqs).tolist()}, but its "
+                            f"derivative-program batch covers {np.asarray(frequencies).tolist()}; "
+                            "its query results would be paired with the wrong frequencies."
                         )
-                # Numerical VJP helpers can request paths that did not go through setup_run().
-                for helper_path in helper_derivative_info.paths:
-                    target_structure._resolve_autograd_route(tuple(helper_path))
-                shared_interpolators = helper_derivative_info.interpolators
-                if shared_interpolators is None:
-                    # Reuse per-chunk interpolators to avoid rebuilding in helper loops.
-                    shared_interpolators = chunk_derivative_info.create_interpolators()
-                # Do not replace eps_data or forward/adjoint fields here: derivative_view only
-                # changes derivative dispatch geometry/medium and does not rerun simulations.
-                helper_derivative_info_use = helper_derivative_info.updated_copy(
-                    bounds=target_bounds,
-                    bounds_intersect=bounds_intersection(sim_orig.bounds, target_bounds),
-                    updated_epsilon=make_updated_epsilon(
-                        select_adjoint_freqs=helper_derivative_info.frequencies,
-                    ),
-                    is_medium_pec=target_is_medium_pec,
-                    background_medium_is_pec=target_background_medium_is_pec,
-                    clipped_geometry=(
-                        target_structure.geometry
-                        if _geometry_contains_clip_operation(target_structure.geometry)
-                        else None
-                    ),
-                    interpolators=shared_interpolators,
-                    deep=False,
-                )
-                return target_structure._compute_derivatives(helper_derivative_info_use)
+                else:
+                    # no executor batches means no executable terms: every declared query is a
+                    # zero binding, so it binds here, on this chunk's frequencies
+                    from .derivatives import bind_queries
 
-            derivative_helper = functools.partial(
-                _derivative_helper_impl,
-                chunk_derivative_info=derivative_info,
-            )
-
-            if numerical_structure._uses_derivative_helper:
+                    query_results = bind_queries({}, query_bindings, select_adjoint_freqs).get(
+                        structure_index, {}
+                    )
                 gradients = numerical_vjp_fn(
                     numerical_params_static,
                     derivative_info=derivative_info,
-                    derivative_helper=derivative_helper,
+                    query_results=query_results,
                 )
             else:
                 gradients = numerical_vjp_fn(

@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp-dev"
-version = "9.4.0.dev3830"
+version = "9.4.0.dev3862"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -41,7 +41,7 @@ dependencies = [
     "opentelemetry-api>=1.45.2",
     "platformdirs>=4.0.0",
     "psutil>=7.0.0",
-    "py-key-value-aio[filetree,keyring,memory]>=0.4.6,<0.5.0",
+    "py-key-value-aio[filetree,keyring,memory]>=0.4.6,<0.6.0",
     "pydantic-settings>=2.0.0",
     "pyjwt[crypto]>=2.10.1",
     "pyperclip>=1.9.0",
@@ -53,7 +53,7 @@ dependencies = [
     "starlette>=1.0.1",
     "typing-extensions>=4.13.0",
     "typing-inspection>=0.4.1",
-    "uncalled-for>=0.6.1",
+    "uncalled-for>=0.6.3",
     "uvicorn>=0.35; sys_platform != 'emscripten'",
     "watchfiles>=1.0.0",
     "httpx[socks]>=0.28.1,<0.29",

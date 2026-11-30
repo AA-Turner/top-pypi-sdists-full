@@ -6,13 +6,16 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 
 import autograd.numpy as np
+from autograd.tracer import isbox
+from flexcompute.core.validation import raise_first_error
+from flexcompute.em.transformation.validation import validate_nonzero_norm
 from pydantic import Field, field_validator
 
 from tidy3d._runtime import always_validate
 from tidy3d.constants import RADIAN
 from tidy3d.exceptions import ValidationError
 
-from .autograd import TracedFloat
+from .autograd import TracedCoordinate, TracedFloat, get_static
 from .base import Tidy3dBaseModel, cached_property
 from .types import Axis, Coordinate
 
@@ -65,7 +68,7 @@ class AbstractRotation(ABC, Tidy3dBaseModel):
             Rotated vector.
         """
 
-        if self.isidentity:
+        if self.isidentity and not isbox(self.angle):
             return vector
 
         if len(vector.shape) == 1:
@@ -87,7 +90,7 @@ class AbstractRotation(ABC, Tidy3dBaseModel):
             Rotated tensor.
         """
 
-        if self.isidentity:
+        if self.isidentity and not isbox(self.angle):
             return tensor
 
         return np.matmul(self.matrix, np.matmul(tensor, self.matrix.T))
@@ -97,14 +100,14 @@ class RotationAroundAxis(AbstractRotation):
     """Rotation of vectors and tensors around a given vector."""
 
     axis: Axis | Coordinate = Field(
-        0,
+        default=0,
         title="Axis of Rotation",
         description="A vector that specifies the axis of rotation, or a single int: 0, 1, or 2, "
         "indicating x, y, or z.",
     )
 
     angle: TracedFloat = Field(
-        0.0,
+        default=0.0,
         title="Angle of Rotation",
         description="Angle of rotation in radians.",
         json_schema_extra={"units": RADIAN},
@@ -123,11 +126,15 @@ class RotationAroundAxis(AbstractRotation):
     @field_validator("axis")
     @classmethod
     def _validate_axis_nonzero_norm(cls, val: Coordinate) -> Coordinate:
-        norm = np.linalg.norm(val)
-        if np.isclose(norm, 0):
-            raise ValidationError(
-                "The norm of vector 'axis' cannot be zero. Please provide a proper rotation axis."
-            )
+        # A thin check for field order and performance: as a field error, Pydantic reports it
+        # together with the model's other field errors, and the construction path would make
+        # every rotation and reflection the geometry helpers build several times slower.
+        from flexcompute.em.transformation.schema import (
+            RotationAroundAxis as RotationAroundAxisSchema,
+        )
+
+        rotation = RotationAroundAxisSchema.model_construct(axis=val)
+        raise_first_error(validate_nonzero_norm(rotation), ValidationError)
         return val
 
     @cached_property
@@ -140,7 +147,7 @@ class RotationAroundAxis(AbstractRotation):
     def matrix(self) -> TensorReal:
         """Rotation matrix."""
 
-        if self.isidentity:
+        if self.isidentity and not isbox(self.angle):
             return np.eye(3)
         return rotation_matrix_around_axis(axis=self.axis, angle=self.angle)
 
@@ -192,28 +199,31 @@ class AbstractReflection(ABC, Tidy3dBaseModel):
 class ReflectionFromPlane(AbstractReflection):
     """Reflection of vectors and tensors around a given vector."""
 
-    normal: Coordinate = Field(
-        (1, 0, 0),
+    normal: TracedCoordinate = Field(
+        default=(1, 0, 0),
         title="Normal of the reflecting plane",
         description="A vector that specifies the normal of the plane of reflection",
     )
 
     @field_validator("normal")
     @classmethod
-    def _validate_normal_nonzero_norm(cls, val: Coordinate) -> Coordinate:
-        norm = np.linalg.norm(val)
-        if np.isclose(norm, 0):
-            raise ValidationError(
-                "The norm of vector 'normal' cannot be zero. Please provide a proper normal vector."
-            )
+    def _validate_normal_nonzero_norm(cls, val: TracedCoordinate) -> TracedCoordinate:
+        # A thin check for field order and performance, as ``RotationAroundAxis.axis`` has.
+        from flexcompute.em.transformation.schema import (
+            ReflectionFromPlane as ReflectionFromPlaneSchema,
+        )
+
+        reflection = ReflectionFromPlaneSchema.model_construct(normal=get_static(val))
+        raise_first_error(validate_nonzero_norm(reflection), ValidationError)
         return val
 
     @cached_property
     def matrix(self) -> TensorReal:
         """Reflection matrix."""
 
-        norm = np.linalg.norm(self.normal)
-        n = self.normal / norm
+        normal = np.array(self.normal)
+        norm = np.linalg.norm(normal)
+        n = normal / norm
         R = np.eye(3) - 2 * np.outer(n, n)
 
         return R

@@ -1,5 +1,7 @@
 """LiteLLM Router chat model integration for LangChain."""
 
+import importlib
+import warnings
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from functools import partial
 from typing import Any
@@ -19,11 +21,12 @@ from langchain_core.messages import (
     BaseMessage,
 )
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from litellm.router_utils.fallback_event_handlers import get_fallback_model_group
 
 from langchain_litellm.chat_models.litellm import (
+    _FALLBACK_SETTINGS,
     _REPLAY_SETTINGS,
     ChatLiteLLM,
-    _aliased,
     _convert_delta_to_message_chunk,
     _convert_dict_to_message,
     _cost_metadata,
@@ -31,21 +34,20 @@ from langchain_litellm.chat_models.litellm import (
     _create_usage_metadata,
     _extract_root_provider_specific_fields,
     _get_field,
+    _is_claude,
     _keep_reasoning_items,
     _keep_thinking_blocks,
+    _refuses_forced_tools,
     _rejoin_split_reply,
+    _resolve_deployment,
+    _response_id_metadata,
+    _response_store_key,
     _responses_api_gap,
     _sends_manual_thinking,
     _sends_to_responses_api,
+    _sent_base,
     _stream_cost_metadata,
     _ThinkingBlockAssembler,
-)
-
-# Router settings that re-send a request to another group.
-_FALLBACK_SETTINGS = (
-    "fallbacks",
-    "context_window_fallbacks",
-    "content_policy_fallbacks",
 )
 
 
@@ -53,60 +55,118 @@ def _without_none(params: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in params.items() if value is not None}
 
 
-def _deployment_gap(deployment: Mapping[str, Any]) -> str | None:
+def _litellm_effort_rule() -> (
+    Callable[[Mapping[str, Any], Mapping[str, Any]], dict[str, Any]] | None
+):
+    """litellm's rule for what a call's ``reasoning_effort`` drops from a deployment,
+    on ``litellm.Router`` or in the shaping module of its Rust core, or None."""
+    rule = getattr(
+        litellm.Router, "_deployment_params_with_request_reasoning_override", None
+    )
+    if rule is not None:
+        return rule
+    try:
+        shaping = importlib.import_module("litellm.router_rust.invoke.shaping")
+    except ImportError:
+        return None
+    return getattr(shaping, "deployment_params_with_request_reasoning_override", None)
+
+
+def _deployment_as_sent(
+    own: Mapping[str, Any], defaults: Mapping[str, Any], call: Mapping[str, Any]
+) -> dict[str, Any]:
+    """A deployment's params as the Router sends them for a call.
+
+    litellm first drops from the deployment what the call's ``reasoning_effort``
+    replaces. Each Router default that is not None then goes over the deployment's
+    own, and the call's params over both, except the call's model, which names the
+    group. Tools add up, the deployment's own first. A Router default list counts
+    after them, as saved histories' digests do, though litellm sends only the
+    deployment's.
+    """
+    rule = _litellm_effort_rule()
+    if rule is None and call.get("reasoning_effort") is not None:
+        warnings.warn(
+            "ChatLiteLLMRouter cannot find litellm's rule for what a call's "
+            "reasoning_effort drops from a Router deployment, on litellm.Router or in "
+            "litellm.router_rust.invoke.shaping. It counts the deployment's own "
+            "thinking beside the call's effort instead, which can keep replay off and "
+            "make a forced tool_choice 'auto'. Upgrade langchain-litellm, or install "
+            "an earlier litellm.",
+            stacklevel=1,
+        )
+    layered = {
+        **_without_none(defaults),
+        **{key: value for key, value in call.items() if key != "model"},
+    }
+    sent = {**(own if rule is None else rule(own, call)), **layered}
+    tools = [*(own.get("tools") or []), *(layered.get("tools") or [])]
+    if tools:
+        sent["tools"] = tools
+    return sent
+
+
+def _deployment_gap(
+    deployment: Mapping[str, Any], model_info: Mapping[str, Any] | None = None
+) -> str | None:
     """Why litellm does not send a deployment to a Responses API, or None when it
     does, with the name that fixes it where renaming can.
 
-    The deployment is resolved in the order ``litellm.completion`` resolves it
-    before it picks the route: the named credential fills what is missing,
-    ``base_url`` replaces ``api_base``, the model alias applies, and the ``azure``
-    flag or a ``deployment_id`` forces Azure.
+    The deployment is resolved as ``_resolve_deployment`` resolves it, and
+    ``model_info`` is its own, whose ``mode`` can pin the API its calls go to.
     """
-    resolved = dict(deployment)
-    litellm.utils.load_credentials_from_list(resolved)
-    model: str = resolved["model"]
-    provider = resolved.get("custom_llm_provider")
-    # Where litellm replaces the model, renaming the deployment cannot help.
-    replaced = []
-    aliased = _aliased(model) or model
-    if aliased != model:
-        replaced.append(f"litellm.model_alias_map renames it {aliased!r}")
-        model = aliased
-    if resolved.get("azure") is True:
-        replaced.append("azure=True makes it an Azure deployment")
-        provider = "azure"
-    if resolved.get("deployment_id") is not None:
-        replaced.append(
-            f"its deployment_id {resolved['deployment_id']!r} replaces the model name"
-        )
-        model, provider = resolved["deployment_id"], "azure"
-    base_url = resolved.get("base_url")
+    resolved, model, provider, replaced = _resolve_deployment(deployment)
     try:
         named, provider, _, _ = litellm.get_llm_provider(
-            model=model,
-            custom_llm_provider=provider,
-            api_base=base_url if base_url is not None else resolved.get("api_base"),
+            model=model, custom_llm_provider=provider, api_base=_sent_base(resolved)
         )
     except litellm.BadRequestError:
         # A prompt-management deployment names its model only once the prompt loads.
         return "litellm cannot tell which provider serves it"
-    gap = _responses_api_gap(named, provider)
+    gap = _responses_api_gap(named, provider, model_info)
     if gap is None:
         return None
+    # Where litellm replaces the model, renaming the deployment cannot help.
     if replaced:
         return f"{gap}, since {' and '.join(replaced)}"
     bare = named.removeprefix("chat_completions/").removeprefix("responses/")
+    # A rename must keep the model the provider reads: litellm drops every
+    # 'responses/' in it, and a proxy reads a 'chat_completions/' prefix too.
+    if "responses/" in bare or (provider == "litellm_proxy" and bare != named):
+        return gap
     if _sends_to_responses_api(f"responses/{bare}", provider):
         return f"{gap}; name it '{provider}/responses/{bare}'"
     return gap
+
+
+def _deployment_store_key(
+    deployment: Mapping[str, Any],
+) -> tuple[str, tuple[str, ...], tuple[str, ...]] | None:
+    """The provider, servers and credentials that pick a deployment's response store,
+    resolved as ``_deployment_gap`` resolves it, or None when litellm cannot tell."""
+    resolved, model, provider, _ = _resolve_deployment(deployment)
+    try:
+        _, provider, _, _ = litellm.get_llm_provider(
+            model=model, custom_llm_provider=provider, api_base=_sent_base(resolved)
+        )
+    except litellm.BadRequestError:
+        return None
+    return _response_store_key(
+        provider,
+        _sent_base(resolved),
+        resolved.get("api_key"),
+        resolved.get("organization"),
+        resolved.get("extra_headers"),
+    )
 
 
 token_usage_key_name = "token_usage"  # nosec # incorrectly flagged as password
 model_extra_key_name = "model_extra"  # nosec # incorrectly flagged as password
 
 
-def _deployment_metadata(response: Any) -> dict[str, Any]:
-    """Name which deployment the router picked, never the rest of `_hidden_params`.
+def _deployment_metadata(response: Any, router: Any) -> dict[str, Any]:
+    """Name which deployment the router picked and its model, never the rest of
+    `_hidden_params`. A fallback answers from another group than the one called.
 
     `_hidden_params` also carries `api_base` and the resolved request params, and
     this metadata reaches every trace and log. Only the router routes, and only its
@@ -114,7 +174,44 @@ def _deployment_metadata(response: Any) -> dict[str, Any]:
     which drops the private attribute this reads.
     """
     model_id = _get_field(_get_field(response, "_hidden_params"), "model_id")
-    return {"model_id": model_id} if model_id is not None else {}
+    if model_id is None:
+        return {}
+    metadata = {"model_id": model_id}
+    for deployment in getattr(router, "model_list", None) or []:
+        if (deployment.get("model_info") or {}).get("id") == model_id:
+            model_name = (deployment.get("litellm_params") or {}).get("model")
+            # A wildcard deployment names a pattern, which litellm fills in per call.
+            if model_name and "*" not in model_name:
+                metadata["model_name"] = model_name
+            break
+    return metadata
+
+
+def _merge_token_usage(target: dict[str, Any], source: Mapping[str, Any]) -> None:
+    """Sum `source` into `target`, one level at a time.
+
+    LiteLLM's `Usage` carries nested detail objects (`prompt_tokens_details`,
+    `completion_tokens_details`), so a plain `+=` over the top-level keys adds a dict to a
+    dict on the second response. Numeric leaves are summed and nested objects are merged
+    the same way; a `None` leaf never erases a total another response supplied.
+    """
+    for key, value in source.items():
+        if isinstance(value, Mapping):
+            nested = target.get(key)
+            if not isinstance(nested, dict):
+                nested = {}
+                target[key] = nested
+            _merge_token_usage(nested, value)
+        elif value is None:
+            target.setdefault(key, None)
+        elif isinstance(value, int | float) and isinstance(
+            target.get(key), int | float
+        ):
+            target[key] += value
+        else:
+            # The shapes disagree (a detail object on one response, a number or nothing on
+            # another), so the most recent value wins rather than raising.
+            target[key] = value
 
 
 class ChatLiteLLMRouter(ChatLiteLLM):
@@ -138,7 +235,15 @@ class ChatLiteLLMRouter(ChatLiteLLM):
     for one only a wildcard deployment serves. A deployment litellm sends there on
     its own, such as
     ``openai/gpt-5-pro``, passes, but its reasoning items do not go back; name it
-    ``openai/responses/gpt-5-pro`` for that.
+    ``openai/responses/gpt-5-pro`` for that. A deployment whose ``model_info`` sets
+    ``mode`` is checked by where litellm then sends it.
+
+    ``use_previous_response_id=True`` checks the same way, then also raises unless
+    every deployment of the group keeps its replies in one response store: the same
+    provider, base and credentials, including any a named credential supplies. A
+    chained call may land on any deployment, and only the store that issued its id
+    holds that reply. It raises under a litellm proxy too, since the proxy picks
+    the store.
 
     Example:
         .. code-block:: python
@@ -161,9 +266,19 @@ class ChatLiteLLMRouter(ChatLiteLLM):
     router: Any
 
     def __init__(self, *, router: Any, **kwargs: Any) -> None:
-        """Construct Chat LiteLLM Router."""
-        if "model" not in kwargs and router.model_list:
-            kwargs["model"] = router.model_list[0]["model_name"]
+        """Construct Chat LiteLLM Router.
+
+        An unset ``model`` is the first group in the Router's ``model_list``; with
+        no group there, leaving it unset raises ``ValueError``.
+        """
+        if not kwargs.get("model"):
+            if router.model_list:
+                kwargs["model"] = router.model_list[0]["model_name"]
+            elif not kwargs.get("model_name"):
+                raise ValueError(
+                    f'{type(self).__name__} needs a model: pass model="<model group>", '
+                    "since the Router's model_list names none."
+                )
         super().__init__(router=router, **kwargs)  # type: ignore[call-arg]
         self.router = router
 
@@ -200,18 +315,18 @@ class ChatLiteLLMRouter(ChatLiteLLM):
         raise ValueError(f"Model {model_name} not found in model_list.")
 
     def _is_claude_model(self) -> bool:
-        """Answer for the deployment, not the Router alias.
+        """Answer for the deployments a call may reach, not the Router alias.
 
         ``model``/``model_name`` here is the Router's alias, which need not contain
         the provider's model name at all, so the base implementation would miss a
         Claude deployment routed under an unrelated alias.
         """
-        matched = self._group_entries()
+        matched = self._entries_litellm_may_try()
         if not matched:
             return super()._is_claude_model()
         # A model group can fan across providers, so any Claude deployment counts.
         return any(
-            "claude" in str(entry.get("litellm_params", {}).get("model", "")).lower()
+            _is_claude(entry.get("litellm_params", {}).get("model"))
             for entry in matched
         )
 
@@ -232,9 +347,7 @@ class ChatLiteLLMRouter(ChatLiteLLM):
     ) -> str | None:
         """The one endpoint every deployment this request can reach shares.
 
-        Each deployment resolves as a direct call would, layered as the Router
-        layers it: the call's keys over the router's defaults over the deployment's
-        own.
+        Each deployment resolves as a direct call would, layered as the Router sends it.
         """
         groups = self._reachable_groups(params)
         if groups is None:
@@ -350,68 +463,149 @@ class ChatLiteLLMRouter(ChatLiteLLM):
         to route: each deployment has to be one litellm sends there already.
         """
         group = params["model"]
+        flag = (
+            "use_previous_response_id"
+            if self.use_previous_response_id
+            else "use_responses_api"
+        )
         sent = _without_none(params)
         unknown = self._unknown_reach(sent)
         if unknown is not None:
+            hint = (
+                "The flag only checks: without use_responses_api, a deployment "
+                "named '<provider>/responses/<model>' still reaches the "
+                "Responses API."
+                if flag == "use_responses_api"
+                else "Chained calls must reach one response store, so remove that "
+                "routing or disable use_previous_response_id."
+            )
             raise ValueError(
-                f"use_responses_api=True, but {unknown}, so a call to model group "
+                f"{flag}=True, but {unknown}, so a call to model group "
                 f"{group!r} may reach deployments ChatLiteLLMRouter cannot check. "
-                "The flag only checks: without it, a deployment named "
-                "'<provider>/responses/<model>' still reaches the Responses API."
+                f"{hint}"
             )
         deployments = self._deployments(sent)
         if not deployments:
             raise ValueError(
-                "use_responses_api=True, but no model_list entry has model_name "
+                f"{flag}=True, but no model_list entry has model_name "
                 f"{group!r}, so ChatLiteLLMRouter cannot tell which deployments serve "
-                "it, such as a wildcard one."
+                "it, such as a wildcard one. Add an explicit deployment for the "
+                f"group or disable {flag}."
+            )
+        # Ahead of the deployment checks: under a proxy they name the wrong cause.
+        if self.use_previous_response_id and (
+            litellm.use_litellm_proxy is True
+            or litellm.get_secret_bool("USE_LITELLM_PROXY") is True
+        ):
+            raise ValueError(
+                "use_previous_response_id=True cannot safely chain model "
+                f"group {group!r} because litellm.use_litellm_proxy or "
+                "USE_LITELLM_PROXY is enabled and the proxy may select a "
+                "different response store. Disable proxy routing or disable "
+                "use_previous_response_id."
             )
         # Replay ignores this one: the mirrored reply never reaches the caller.
         mirrors = [d["silent_model"] for d in deployments if d.get("silent_model")]
         if mirrors:
             raise ValueError(
-                f"use_responses_api=True, but a deployment of model group {group!r} "
+                f"{flag}=True, but a deployment of model group {group!r} "
                 "sets silent_model, so the Router also sends each call to "
                 f"{', '.join(repr(m) for m in dict.fromkeys(mirrors))}, which "
-                "ChatLiteLLMRouter does not check."
+                "ChatLiteLLMRouter does not check. Remove silent_model or disable "
+                f"{flag}."
             )
         gaps: dict[str, str] = {}
-        for deployment in deployments:
-            gap = _deployment_gap(deployment)
+        entries = self._group_entries(sent.get("model"))
+        for entry, deployment in zip(entries, deployments, strict=True):
+            gap = _deployment_gap(deployment, entry.get("model_info"))
             if gap is not None:
                 gaps.setdefault(deployment["model"], gap)
         if gaps:
             lines = "".join(f"\n- {model!r}: {gap}" for model, gap in gaps.items())
-            raise ValueError(
-                "use_responses_api=True, but litellm would not send every deployment "
-                f"of model group {group!r} to a Responses API:{lines}"
+            # Each line names the rename that fixes it, where a rename can.
+            fix = (
+                "\nChain only deployments litellm sends to a Responses API, or drop "
+                "use_previous_response_id to send the full history."
+                if self.use_previous_response_id
+                else ""
             )
+            raise ValueError(
+                f"{flag}=True, but litellm would not send every deployment "
+                f"of model group {group!r} to a Responses API:{lines}{fix}"
+            )
+        if self.use_previous_response_id:
+            self._check_one_response_store(sent, group)
         return group
+
+    def _check_one_response_store(self, sent: dict[str, Any], group: str) -> None:
+        """Refuse a chained call unless every deployment of ``group`` keeps its
+        replies in one response store, the one that issued the id it chains on."""
+        # previous_response_id names stored state, not a destination, so only this
+        # check leaves it out; the reach checks still see it.
+        store_params = {
+            key: value for key, value in sent.items() if key != "previous_response_id"
+        }
+        deployments = self._deployments(store_params)
+        if any(
+            deployment.get("store") is False
+            or (
+                isinstance(deployment.get("extra_body"), Mapping)
+                and deployment["extra_body"].get("store") is False
+            )
+            for deployment in deployments
+        ):
+            raise ValueError(
+                "use_previous_response_id=True requires stored Responses API "
+                f"replies, but store=False is configured in store or "
+                f"extra_body for model group {group!r}. Remove store=False or "
+                "disable use_previous_response_id."
+            )
+        store_keys = [_deployment_store_key(deployment) for deployment in deployments]
+        if any(key is None for key in store_keys):
+            raise ValueError(
+                "use_previous_response_id=True cannot resolve the response "
+                f"store for every deployment of model group {group!r}. Set a "
+                "supported provider and API base, or disable "
+                "use_previous_response_id."
+            )
+        if any(key != store_keys[0] for key in store_keys[1:]):
+            differences = []
+            if len({key[0] for key in store_keys if key is not None}) > 1:
+                differences.append("different providers")
+            if len({key[1] for key in store_keys if key is not None}) > 1:
+                differences.append("different API base URLs")
+            if len({key[2] for key in store_keys if key is not None}) > 1:
+                differences.append("different credentials")
+            raise ValueError(
+                "use_previous_response_id=True cannot safely chain model "
+                f"group {group!r} because deployments use "
+                f"{', '.join(differences)}. Configure the deployments with "
+                "one shared provider, API base, and credentials, or disable "
+                "use_previous_response_id."
+            )
 
     def _replay_params(self, params: dict[str, Any]) -> Mapping[str, Any]:
         """The group's deployment as sent. With an endpoint there is at least one,
         and every one has the same replay settings."""
         return self._deployments(params)[0]
 
+    def _group_entries(self, group: Any) -> list[Mapping[str, Any]]:
+        """The ``model_list`` entries named after ``group``, in the Router's order."""
+        return [
+            entry
+            for entry in getattr(self.router, "model_list", None) or []
+            if entry.get("model_name") == group
+        ]
+
     def _deployments(self, params: dict[str, Any]) -> list[dict[str, Any]]:
-        """Each deployment of the called group, layered as the Router sends it."""
-        router = self.router
-        defaults = getattr(router, "default_litellm_params", None) or {}
-        call = {key: value for key, value in params.items() if key != "model"}
-        layered = {**{k: v for k, v in defaults.items() if v is not None}, **call}
+        """Each deployment of the called group, layered as the Router sends it, in
+        the order of ``_group_entries``."""
+        defaults = getattr(self.router, "default_litellm_params", None) or {}
         deployments = []
-        for entry in getattr(router, "model_list", None) or []:
-            if entry.get("model_name") != params.get("model"):
-                continue
-            litellm_params = entry.get("litellm_params") or {}
-            deployment = {**litellm_params, **layered}
-            # The Router sends a deployment's own tools ahead of the call's.
-            tools = [
-                *(litellm_params.get("tools") or []),
-                *(layered.get("tools") or []),
-            ]
-            if tools:
-                deployment["tools"] = tools
+        for entry in self._group_entries(params.get("model")):
+            deployment = _deployment_as_sent(
+                entry.get("litellm_params") or {}, defaults, params
+            )
             if not deployment.get("base_model"):
                 deployment["base_model"] = (entry.get("model_info") or {}).get(
                     "base_model"
@@ -420,45 +614,71 @@ class ChatLiteLLMRouter(ChatLiteLLM):
         return deployments
 
     def _litellm_sends_manual_thinking(self, overrides: Mapping[str, Any]) -> bool:
-        """Answer for the Claude deployments the Router may pick.
-
-        A deployment or the Router's defaults can set thinking alone. The Router applies
-        the caller's params to each deployment, by litellm's own rule where it has one,
-        and only then fills gaps from its defaults.
-        """
-        matched = self._group_entries()
+        """Answer for the Claude deployments a call may reach, each as the Router sends
+        it: a deployment or the Router's defaults can set thinking alone."""
+        matched = self._entries_litellm_may_try()
         if not matched:
             return super()._litellm_sends_manual_thinking(overrides)
+        # None means not supplied, so the deployment's value stays.
         caller = _without_none(
             {"max_tokens": self.max_tokens, **self.model_kwargs, **overrides}
         )
-        defaults = _without_none(self.router.default_litellm_params)
-        replace = getattr(
-            litellm.Router, "_deployment_params_with_request_reasoning_override", None
-        )
+        defaults = getattr(self.router, "default_litellm_params", None) or {}
         return any(
-            "claude" in str(params.get("model", "")).lower()
+            _is_claude(params.get("model"))
             and _sends_manual_thinking(
                 params["model"],
                 params.get("custom_llm_provider"),
                 params.get("api_base"),
-                {
-                    **_without_none(replace(params, caller) if replace else params),
-                    **defaults,
-                    **caller,
-                },
+                _deployment_as_sent(params, defaults, caller),
             )
             for params in (entry.get("litellm_params", {}) for entry in matched)
         )
 
-    def _group_entries(self) -> list[dict[str, Any]]:
-        """The ``model_list`` entries this model's alias routes to."""
-        alias = self.model_name or self.model
-        return [
-            entry
-            for entry in self.router.model_list or []
-            if entry.get("model_name") == alias
-        ]
+    def _model_refuses_forced_tools(self, overrides: Mapping[str, Any]) -> bool:
+        """Answer for the deployments a call may reach, not the Router alias."""
+        matched = self._entries_litellm_may_try()
+        if not matched:
+            return super()._model_refuses_forced_tools(overrides)
+        return any(
+            _refuses_forced_tools(
+                params.get("model"), params.get("custom_llm_provider")
+            )
+            for params in (entry.get("litellm_params", {}) for entry in matched)
+        )
+
+    def _entries_litellm_may_try(self) -> list[dict[str, Any]]:
+        """The deployments litellm may try for a call: its group's, then those of each
+        group its fallbacks name, theirs included, every group resolved as the Router
+        resolves it, by name, ``model_group_alias`` or wildcard.
+
+        Chains come from litellm's own lookup. Replay's ``_reachable_groups`` counts
+        every chain, since more groups can only turn replay off; here a chain the call
+        never takes would strip the forced choice from every call.
+
+        Empty when the Router resolves the called group to none, as for a
+        deployment's own model name, which the base class then reads as a model.
+        """
+        router = self.router
+        groups = [self.model_name or self.model]
+        entries = router.get_model_list(model_name=groups[0]) or []
+        if not entries:
+            return []
+        for group in groups:
+            for key in _FALLBACK_SETTINGS:
+                chain, _ = get_fallback_model_group(
+                    getattr(router, key, None) or [], group
+                )
+                for target in chain or []:
+                    # A fallback that overrides params is a dict with its group as
+                    # model, or with no model to retry this group.
+                    name = (
+                        target.get("model") if isinstance(target, Mapping) else target
+                    )
+                    if isinstance(name, str) and name not in groups:
+                        groups.append(name)
+                        entries.extend(router.get_model_list(model_name=name) or [])
+        return entries
 
     def completion_with_retry(
         self, run_manager: CallbackManagerForLLMRun | None = None, **kwargs: Any
@@ -513,14 +733,20 @@ class ChatLiteLLMRouter(ChatLiteLLM):
             )
             return generate_from_stream(stream_iter)
 
+        messages, chained_response_id = self._messages_for_request(messages, kwargs)
         message_dicts, params = self._create_message_dicts(messages, stop)
+        if chained_response_id is not None:
+            params["previous_response_id"] = chained_response_id
         params = self._merge_call_params(params, kwargs)
+        self._validate_chained_request(params)
         # This branch parses a mapping, so it must not inherit stream=True from a
         # streaming=True instance that the caller overrode with stream=False.
         params["stream"] = False
         params = {k: v for k, v in params.items() if v is not None}
         self._prepare_params_for_router(params)
-        reasoning = self._bind_reasoning(messages, message_dicts, params)
+        reasoning = self._bind_reasoning(
+            messages, message_dicts, params, chained_response_id
+        )
         binding = self._bind_thinking(messages, message_dicts, params)
 
         response = self.completion_with_retry(
@@ -541,9 +767,16 @@ class ChatLiteLLMRouter(ChatLiteLLM):
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
         default_chunk_class = AIMessageChunk
+        messages, chained_response_id = self._messages_for_request(messages, kwargs)
         message_dicts, params = self._create_message_dicts(messages, stop)
+        if chained_response_id is not None:
+            params["previous_response_id"] = chained_response_id
         params = {**self._merge_call_params(params, kwargs), "stream": True}
-        if "stream_options" not in kwargs:
+        if params.get("n") is not None and params["n"] > 1:
+            raise ValueError("n must be 1 when streaming.")
+        self._validate_chained_request(params)
+        # `params` already holds the call kwargs and `model_kwargs`; either one wins.
+        if "stream_options" not in params:
             params["stream_options"] = (
                 self.stream_options
                 if self.stream_options is not None
@@ -557,15 +790,20 @@ class ChatLiteLLMRouter(ChatLiteLLM):
             if value is not None or key == "stream_options"
         }
         self._prepare_params_for_router(params)
-        reasoning = self._bind_reasoning(messages, message_dicts, params)
+        reasoning = self._bind_reasoning(
+            messages, message_dicts, params, chained_response_id
+        )
         binding = self._bind_thinking(messages, message_dicts, params)
         thinking = _ThinkingBlockAssembler(*binding) if binding else None
         first_chunk_yielded = False
         cost_named = False
+        reply_id = None
 
         for chunk in self.completion_with_retry(
             messages=message_dicts, run_manager=run_manager, **params
         ):
+            if chunk.get("id"):
+                reply_id = chunk["id"]
             usage_metadata = None
             if chunk.get("usage"):
                 usage_metadata = _create_usage_metadata(chunk["usage"])
@@ -574,7 +812,9 @@ class ChatLiteLLMRouter(ChatLiteLLM):
             # branch below and the content path need these. A cost named on two
             # chunks cannot be merged, since langchain raises on two floats.
             cost_metadata = {} if cost_named else _stream_cost_metadata(chunk)
-            deployment_metadata = _deployment_metadata(chunk)
+            deployment_metadata = (
+                {} if first_chunk_yielded else _deployment_metadata(chunk, self.router)
+            )
 
             if len(chunk["choices"]) == 0:
                 # If the chunk has usage metadata but no content (typical for final stream chunk),
@@ -619,6 +859,8 @@ class ChatLiteLLMRouter(ChatLiteLLM):
 
             if finish_reason is not None and isinstance(chunk, AIMessageChunk):
                 chunk.response_metadata["finish_reason"] = finish_reason
+                if reply_id:
+                    chunk.response_metadata["id"] = reply_id
 
             # Response-level, so here as on invoke, where llm_output lands them.
             if root_metadata and isinstance(chunk, AIMessageChunk):
@@ -643,9 +885,16 @@ class ChatLiteLLMRouter(ChatLiteLLM):
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
         default_chunk_class = AIMessageChunk
+        messages, chained_response_id = self._messages_for_request(messages, kwargs)
         message_dicts, params = self._create_message_dicts(messages, stop)
+        if chained_response_id is not None:
+            params["previous_response_id"] = chained_response_id
         params = {**self._merge_call_params(params, kwargs), "stream": True}
-        if "stream_options" not in kwargs:
+        if params.get("n") is not None and params["n"] > 1:
+            raise ValueError("n must be 1 when streaming.")
+        self._validate_chained_request(params)
+        # `params` already holds the call kwargs and `model_kwargs`; either one wins.
+        if "stream_options" not in params:
             params["stream_options"] = (
                 self.stream_options
                 if self.stream_options is not None
@@ -659,15 +908,20 @@ class ChatLiteLLMRouter(ChatLiteLLM):
             if value is not None or key == "stream_options"
         }
         self._prepare_params_for_router(params)
-        reasoning = self._bind_reasoning(messages, message_dicts, params)
+        reasoning = self._bind_reasoning(
+            messages, message_dicts, params, chained_response_id
+        )
         binding = self._bind_thinking(messages, message_dicts, params)
         thinking = _ThinkingBlockAssembler(*binding) if binding else None
         first_chunk_yielded = False
         cost_named = False
+        reply_id = None
 
         async for chunk in await self.acompletion_with_retry(
             messages=message_dicts, run_manager=run_manager, **params
         ):
+            if chunk.get("id"):
+                reply_id = chunk["id"]
             # Parse usage metadata first
             usage_metadata = None
             if chunk.get("usage"):
@@ -677,7 +931,9 @@ class ChatLiteLLMRouter(ChatLiteLLM):
             # branch below and the content path need these. A cost named on two
             # chunks cannot be merged, since langchain raises on two floats.
             cost_metadata = {} if cost_named else _stream_cost_metadata(chunk)
-            deployment_metadata = _deployment_metadata(chunk)
+            deployment_metadata = (
+                {} if first_chunk_yielded else _deployment_metadata(chunk, self.router)
+            )
 
             # Check for empty choices
             if len(chunk["choices"]) == 0:
@@ -720,6 +976,8 @@ class ChatLiteLLMRouter(ChatLiteLLM):
 
             if finish_reason is not None and isinstance(chunk, AIMessageChunk):
                 chunk.response_metadata["finish_reason"] = finish_reason
+                if reply_id:
+                    chunk.response_metadata["id"] = reply_id
 
             # Response-level, so here as on invoke, where llm_output lands them.
             if root_metadata and isinstance(chunk, AIMessageChunk):
@@ -753,14 +1011,20 @@ class ChatLiteLLMRouter(ChatLiteLLM):
             )
             return await agenerate_from_stream(stream_iter)
 
+        messages, chained_response_id = self._messages_for_request(messages, kwargs)
         message_dicts, params = self._create_message_dicts(messages, stop)
+        if chained_response_id is not None:
+            params["previous_response_id"] = chained_response_id
         params = self._merge_call_params(params, kwargs)
+        self._validate_chained_request(params)
         # This branch parses a mapping, so it must not inherit stream=True from a
         # streaming=True instance that the caller overrode with stream=False.
         params["stream"] = False
         params = {k: v for k, v in params.items() if v is not None}
         self._prepare_params_for_router(params)
-        reasoning = self._bind_reasoning(messages, message_dicts, params)
+        reasoning = self._bind_reasoning(
+            messages, message_dicts, params, chained_response_id
+        )
         binding = self._bind_thinking(messages, message_dicts, params)
 
         response = await self.acompletion_with_retry(
@@ -793,11 +1057,7 @@ class ChatLiteLLMRouter(ChatLiteLLM):
                     if hasattr(token_usage, "model_dump")
                     else dict(token_usage)
                 )
-                for k, v in usage_items.items():
-                    if k in overall_token_usage and overall_token_usage[k] is not None:
-                        overall_token_usage[k] += v
-                    else:
-                        overall_token_usage[k] = v
+                _merge_token_usage(overall_token_usage, usage_items)
             if system_fingerprint is None:
                 system_fingerprint = output.get("system_fingerprint")
         combined = {"token_usage": overall_token_usage, "model_name": self.model}
@@ -819,7 +1079,8 @@ class ChatLiteLLMRouter(ChatLiteLLM):
                 message.response_metadata = {
                     "model_name": self.model_name or self.model,
                     "model_provider": "litellm",
-                    **_deployment_metadata(response),
+                    **_response_id_metadata(response),
+                    **_deployment_metadata(response, self.router),
                     **_cost_metadata(response),
                 }
                 message.usage_metadata = usage_metadata

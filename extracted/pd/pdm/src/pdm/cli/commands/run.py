@@ -106,11 +106,11 @@ def _join_args(args: Sequence[str], for_shell: bool) -> str:
 def interpolate(script: str, args: Sequence[str], for_shell: bool = False) -> tuple[str, bool]:
     """Interpolate placeholders in a script.
 
-    ``run_cwd`` needs shell-specific quoting on Windows. Other script kinds
+    ``pdm`` and ``run_cwd`` need shell-specific quoting on Windows. Other script kinds
     are re-parsed with ``shlex.split``, so POSIX quoting is used for them on all
     platforms.
     """
-    pdm = shlex.join([Path(sys.executable).as_posix(), "-m", "pdm"])
+    pdm = _join_args([Path(sys.executable).as_posix(), "-m", "pdm"], for_shell)
     path = str(Path.cwd())
     if for_shell and sys.platform == "win32":
         cwd = _quote_cwd_for_cmd_exe(path)
@@ -288,13 +288,14 @@ class TaskRunner:
         from dotenv.main import resolve_variables
 
         project = self.project
+        cwd = (project.root / working_dir) if working_dir else project.root if chdir else None
         # The environment is prepared in os.environ, restore it afterwards so
         # the next task of a composite script doesn't inherit it.
         saved_environ = os.environ.copy()
         if not shell and args[0].endswith(".py"):
             script_file = os.path.expanduser(args[0])
-            if working_dir and not os.path.isabs(script_file):
-                script_file = os.path.join(project.root, working_dir, script_file)
+            if cwd is not None and not os.path.isabs(script_file):
+                script_file = os.path.join(cwd, script_file)
             project_env = self._get_script_env(script_file)
         else:
             check_project_file(project)
@@ -341,8 +342,6 @@ class TaskRunner:
                 # The executable belongs to the local packages directory.
                 # Don't load system site-packages
                 os.environ["NO_SITE_PACKAGES"] = "1"
-
-        cwd = (project.root / working_dir) if working_dir else project.root if chdir else None
 
         def forward_signal(signum: int, frame: FrameType | None) -> None:
             if sys.platform == "win32" and signum == signal.SIGINT:

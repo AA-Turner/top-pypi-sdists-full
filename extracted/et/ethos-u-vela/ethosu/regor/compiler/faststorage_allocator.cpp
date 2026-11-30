@@ -118,13 +118,17 @@ void FastStorageComponentAllocator::UpdateMemUsage(MemorySnapshot &memUsage, Liv
 
 // FastStorageAllocator
 
-void FastStorageAllocator::AllocateFeatureMaps(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps,
-    Schedule *schedule, const MemArea &fastStorage, Address stagingLimit, bool reuseIfms)
+
+FastStorageAllocator::FastStorageAllocator(const MemArea &fastStorage, Address stagingLimit) : _fastStorage(fastStorage)
 {
     _stagingLimit = int(std::min(INT64_C(1) << 30, stagingLimit));
+}
+
+
+void FastStorageAllocator::AllocateFeatureMaps(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule, bool reuseIfms)
+{
     // Force all OFMs to fast-storage (except final outputs)
     // _scratchedFms contains the original tensor MemArea (not fast storage) that tensors will be evicted to
-    _scratchedFms.clear();
     for ( auto &schedOp : schedOps )
     {
         if ( !schedOp->IsNpuOp() )
@@ -143,25 +147,26 @@ void FastStorageAllocator::AllocateFeatureMaps(const std::vector<std::unique_ptr
             {
                 LOG_TRACE1("Candidate fast storage tensor: {}\n", ofm->tensor->Name());
                 _scratchedFms[ofm->tensor.get()] = ofm->tensor->memArea;
-                ofm->tensor->memArea = fastStorage;
+                ofm->tensor->memArea = _fastStorage;
             }
-            for ( auto &subOp : schedOp->SubOps() )
-            {
-                ofm = subOp->OFM();
-                if ( !ofm->tensor->consumers.empty() && !ofm->tensor->hasCPUReaders && !ofm->tensor->isGraphOutput &&
-                     !ofm->tensor->isPersistent && _scratchedFms.count(ofm->tensor.get()) == 0 &&
-                     opGroup->NeedsAllocation(ofm->tensor->uid) )
+            schedOp->ForEachOp(
+                [&](SchedulerOperation *subOp)
                 {
-                    LOG_TRACE1("Candidate fast storage tensor: {}\n", ofm->tensor->Name());
-                    _scratchedFms[ofm->tensor.get()] = ofm->tensor->memArea;
-                    ofm->tensor->memArea = fastStorage;
-                }
-            }
+                    auto *subOfm = subOp->OFM();
+                    if ( !subOfm->tensor->consumers.empty() && !subOfm->tensor->hasCPUReaders &&
+                         !subOfm->tensor->isGraphOutput && !subOfm->tensor->isPersistent &&
+                         _scratchedFms.count(subOfm->tensor.get()) == 0 && opGroup->NeedsAllocation(subOfm->tensor->uid) )
+                    {
+                        LOG_TRACE1("Candidate fast storage tensor: {}\n", subOfm->tensor->Name());
+                        _scratchedFms[subOfm->tensor.get()] = subOfm->tensor->memArea;
+                        subOfm->tensor->memArea = _fastStorage;
+                    }
+                });
         }
     }
 
     LiveRangeGraph lrGraph{reuseIfms};
-    lrGraph.ExtractLiveRangesFromCascades(schedOps, schedule, fastStorage, true);
+    lrGraph.ExtractLiveRangesFromCascades(schedOps, schedule, _fastStorage, true);
     // Populate time-array with memory used by live ranges
     _maxMemUsage = lrGraph.GetTemporalMemoryUsage();
     int maxMemoryUsage = _maxMemUsage.maxMemory;
@@ -222,7 +227,7 @@ void FastStorageAllocator::AllocateFeatureMaps(const std::vector<std::unique_ptr
     if ( maxMemoryUsage <= _stagingLimit )
     {
         // All feature maps fit in fast storage
-        ElementwiseSanitizer(schedOps, schedule, fastStorage, lrGraph);
+        ElementwiseSanitizer(schedOps, schedule, lrGraph);
         return;
     }
 
@@ -261,7 +266,7 @@ void FastStorageAllocator::AllocateFeatureMaps(const std::vector<std::unique_ptr
     int sz = int(competingLrs.size());
     if ( sz == 0 )
     {
-        ElementwiseSanitizer(schedOps, schedule, fastStorage, lrGraph);
+        ElementwiseSanitizer(schedOps, schedule, lrGraph);
         return;
     }
 
@@ -357,7 +362,7 @@ void FastStorageAllocator::AllocateFeatureMaps(const std::vector<std::unique_ptr
     }
     vector_span<LiveRange *> span(competingLrs, start, sz);
     AllocateComponent(componentAllocator, span);
-    ElementwiseSanitizer(schedOps, schedule, fastStorage, lrGraph);
+    ElementwiseSanitizer(schedOps, schedule, lrGraph);
 }
 
 // Allocates a connected range of live ranges
@@ -381,8 +386,8 @@ void FastStorageAllocator::AllocateComponent(FastStorageComponentAllocator &allo
 }
 
 // Enforce that all IFMs are in the same memory for opgroups that contains elementwise operators
-void FastStorageAllocator::ElementwiseSanitizer(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps,
-    Schedule *schedule, const MemArea &fastStorage, LiveRangeGraph &lrGraph)
+void FastStorageAllocator::ElementwiseSanitizer(
+    const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule, LiveRangeGraph &lrGraph)
 {
     for ( const auto &schedOp : schedOps )
     {
@@ -414,13 +419,13 @@ void FastStorageAllocator::ElementwiseSanitizer(const std::vector<std::unique_pt
         // Evict all external tensors if any of them are in slow memory
         for ( auto input : externalInputs )
         {
-            if ( input->memArea != fastStorage && !input->IsConstant() )
+            if ( input->memArea != _fastStorage && !input->IsConstant() )
             {
                 // non-fastStorage external input found
                 // evict external tensors
                 for ( auto tensor : externalInputs )
                 {
-                    if ( tensor->memArea == fastStorage )
+                    if ( tensor->memArea == _fastStorage )
                     {
                         bool evict = true;
                         for ( auto &cons : tensor->consumers )
@@ -470,6 +475,51 @@ void FastStorageAllocator::Keep(LiveRange *lr)
         LiveRange::Adjust(_baseMemUsage[t], t, *lr, lr->size);
         assert(_baseMemUsage[t].Used() <= _stagingLimit);
     }
+}
+
+bool FastStorageAllocator::EvictOverspill(LiveRangeGraph &lrGraph)
+{
+    LiveRange *overspill = nullptr;
+
+    // Look for a SINGLE overspill candidate
+    for ( const auto &lr : lrGraph.LiveRanges() )
+    {
+        if ( lr->tensors.empty() ) continue;
+
+        Address address = (*lr->tensors.begin())->AllocatedAddress();
+        if ( (address + lr->size) > _stagingLimit )
+        {
+            overspill = lr.get();
+            break;
+        }
+    }
+
+    // If overspilling range found, scour any intersecting liverange for
+    // the smallest candidate tensor for eviction
+    if ( overspill )
+    {
+        LiveRange *candidate = nullptr;
+
+        for ( const auto &lr : lrGraph.LiveRanges() )
+        {
+            if ( overspill->startTime > lr->endTime || lr->startTime > overspill->endTime ) continue;
+            for ( const auto tensor : lr->tensors )
+            {
+                if ( _scratchedFms.count(tensor) != 0 && (candidate == nullptr || lr->size < candidate->size) )
+                {
+                    candidate = lr.get();
+                }
+            }
+        }
+
+        if ( candidate )
+        {
+            // Send the candidate liverange's tensor back where it came from
+            Evict(candidate);
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace regor

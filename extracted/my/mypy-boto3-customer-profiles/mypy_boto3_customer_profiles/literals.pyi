@@ -48,12 +48,17 @@ __all__ = (
     "IdentityResolutionJobStatusType",
     "IncludeOptionsType",
     "IncludeType",
+    "IntentDomainType",
+    "IntentErrorCodeType",
+    "IntentFilterComparisonOperatorType",
+    "IntentTypeType",
     "JobScheduleDayOfTheWeekType",
     "LayoutTypeType",
     "ListDomainLayoutsPaginatorName",
     "ListDomainObjectTypesPaginatorName",
     "ListEventStreamsPaginatorName",
     "ListEventTriggersPaginatorName",
+    "ListIntentTypesPaginatorName",
     "ListObjectTypeAttributesPaginatorName",
     "ListRecommenderFiltersPaginatorName",
     "ListRecommenderRecipesPaginatorName",
@@ -208,6 +213,21 @@ IdentityResolutionJobStatusType = Literal[
 ]
 IncludeOptionsType = Literal["ALL", "ANY", "NONE"]
 IncludeType = Literal["ALL", "ANY", "NONE"]
+IntentDomainType = Literal["DEFAULT"]
+IntentErrorCodeType = Literal["INSUFFICIENT_DATA", "INTENT_NOT_ENABLED", "INTERNAL_SERVER_ERROR"]
+IntentFilterComparisonOperatorType = Literal[
+    "CONTAINS",
+    "EQUAL",
+    "EXCLUSIVE",
+    "GREATER_THAN",
+    "GREATER_THAN_OR_EQUAL",
+    "INCLUSIVE",
+    "LESS_THAN",
+    "LESS_THAN_OR_EQUAL",
+]
+IntentTypeType = Literal[
+    "LAST_SEARCH_INTENT", "PRICE_SENSITIVITY", "UPGRADE_UPSELL_PROPENSITY", "WEB_SESSION_SUMMARY"
+]
 JobScheduleDayOfTheWeekType = Literal[
     "FRIDAY", "MONDAY", "SATURDAY", "SUNDAY", "THURSDAY", "TUESDAY", "WEDNESDAY"
 ]
@@ -216,6 +236,7 @@ ListDomainLayoutsPaginatorName = Literal["list_domain_layouts"]
 ListDomainObjectTypesPaginatorName = Literal["list_domain_object_types"]
 ListEventStreamsPaginatorName = Literal["list_event_streams"]
 ListEventTriggersPaginatorName = Literal["list_event_triggers"]
+ListIntentTypesPaginatorName = Literal["list_intent_types"]
 ListObjectTypeAttributesPaginatorName = Literal["list_object_type_attributes"]
 ListRecommenderFiltersPaginatorName = Literal["list_recommender_filters"]
 ListRecommenderRecipesPaginatorName = Literal["list_recommender_recipes"]
@@ -441,12 +462,14 @@ ZendeskConnectorOperatorType = Literal[
 ]
 CustomerProfilesServiceName = Literal["customer-profiles"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
@@ -457,7 +480,9 @@ ServiceName = Literal[
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -467,6 +492,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -479,6 +505,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -511,6 +538,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -549,10 +577,13 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
     "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -590,6 +621,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -733,6 +765,7 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
@@ -740,10 +773,12 @@ ServiceName = Literal[
     "partnercentral-account",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -799,7 +834,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -886,6 +923,7 @@ PaginatorName = Literal[
     "list_domain_object_types",
     "list_event_streams",
     "list_event_triggers",
+    "list_intent_types",
     "list_object_type_attributes",
     "list_recommender_filters",
     "list_recommender_recipes",

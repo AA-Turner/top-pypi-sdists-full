@@ -14,7 +14,7 @@
 """  # noqa: E501
 
 
-__version__ = "1.1.5590"
+__version__ = "1.1.5603"
 
 # Define package exports
 __all__ = [
@@ -267,7 +267,6 @@ __all__ = [
     "ScanNowTargetStatus",
     "ScanNowTriggerError",
     "ScanNowTriggerErrorReason",
-    "ScanNowTriggerStatus",
     "ScannedEntityType",
     "ScmType",
     "SdlcAssetDto",
@@ -558,7 +557,6 @@ from legit_api_client.models.scan_now_status_actor import ScanNowStatusActor as 
 from legit_api_client.models.scan_now_target_status import ScanNowTargetStatus as ScanNowTargetStatus
 from legit_api_client.models.scan_now_trigger_error import ScanNowTriggerError as ScanNowTriggerError
 from legit_api_client.models.scan_now_trigger_error_reason import ScanNowTriggerErrorReason as ScanNowTriggerErrorReason
-from legit_api_client.models.scan_now_trigger_status import ScanNowTriggerStatus as ScanNowTriggerStatus
 from legit_api_client.models.scanned_entity_type import ScannedEntityType as ScannedEntityType
 from legit_api_client.models.scm_type import ScmType as ScmType
 from legit_api_client.models.sdlc_asset_dto import SdlcAssetDto as SdlcAssetDto

@@ -104,6 +104,7 @@ ArchEthosU55::ArchEthosU55() : _subkernelMax(8, 8, 65536), _ofmBlockMax(32, 64, 
 {
     _weightEncoder = std::make_unique<EthosU55WeightEncoder>(this);
     _constraints = std::make_unique<EthosU55Constraints>(this);
+    _beatSize = 8;
 }
 
 uint32_t ArchEthosU55::Version()
@@ -246,17 +247,9 @@ std::unique_ptr<ArchitectureOpConfig> ArchEthosU55::GetOpConfig(OpType opType, c
 }
 
 
-std::unique_ptr<ArchitectureOpGroup> ArchEthosU55::CreateOpGroup(const ArchitectureOpGroupQuery &op)
+std::unique_ptr<ArchitectureOpGroup> ArchEthosU55::CreateOpGroup()
 {
-    LOG_TRACE1("Trying to create ArchEthosU55 OpGroup for {}\n", OpTypeToString(op.type));
-
-    auto group = std::make_unique<EthosU55OpGroup>();
-    if ( !group->Add(op) )
-    {
-        return nullptr;
-    }
-
-    return group;
+    return std::make_unique<EthosU55OpGroup>();
 }
 
 std::vector<uint32_t> ArchEthosU55::ConfigRegisters()
@@ -761,13 +754,25 @@ void ArchEthosU55::Call(std::function<void(const std::string &)> callBack)
     callBack(REGOR_ARCH_ETHOSU55);
 }
 
-int EthosU55OpGroup::Add(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn)
+int EthosU55OpGroup::OpIDToIndex(UniqueId opUID)
+{
+    for ( int i = 0; i < _opsCount; ++i )
+    {
+        if ( _ops[i].opId == opUID )
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+ArchitectureOpGroup::Result EthosU55OpGroup::Add(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn)
 {
     LOG_TRACE1("Trying to add op {}\n", OpTypeToString(op.type));
     if ( _opsCount >= 2 )
     {
         // Can only fuse 2 ops
-        return 0;
+        return Result::Rejected;
     }
     else if ( _opsCount == 1 )
     {
@@ -775,59 +780,41 @@ int EthosU55OpGroup::Add(const ArchitectureOpGroupQuery &op, const std::vector<i
         auto hwOp = ArchEthosU55::GetHWOp(_ops[0].type);
         if ( hwOp == EthosU55NpuOp::Dma || hwOp == EthosU55NpuOp::Compound )
         {
-            if ( (_ops[0].type != OpType::Transpose) || (DataTypeStorageSizeBits(_ops[0].ofm.type) != 8) ) return 0;
+            if ( (_ops[0].type != OpType::Transpose) || (DataTypeStorageSizeBits(_ops[0].ofm.type) != 8) )
+                return Result::Rejected;
         }
-    }
 
-    if ( _opsCount > 0 && (!IsActivation(op.type) || IsActivation(_ops[0].type)) )
-    {
         // Can only fuse with activation. Can also not fuse two consecutive activations.
-        return 0;
+        if ( !IsActivation(op.type) || IsActivation(_ops[0].type) )
+        {
+            return Result::Rejected;
+        }
+
+        // There is only one possible dependency path (the preceding operator)
+        int index = dependsOn.empty() ? 0 : OpIDToIndex(dependsOn.front());
+        if ( index < 0 )
+        {
+            return Result::Rejected;
+        }
+
+        const EthosU55OpGroup::OpInfo &prevOp = _ops[index];
+        if ( !op.ifm[0].IsSet() || prevOp.ofm.key != op.ifm[0].key )
+        {
+            return Result::Rejected;
+        }
+
+        _fusedTensors.insert(prevOp.ofm.key);
     }
 
-    for ( int dep : dependsOn )
-    {
-        if ( dep > 0 )
-        {
-            // Don't validate user-specified (positive keys) dependencies
-            continue;
-        }
-        else if ( dep < 0 )
-        {
-            // Convert to group generated keys (negative keys) to array index
-            dep = (-dep) - 1;
-            if ( dep >= _opsCount )
-            {
-                // Missing dependency
-                return 0;
-            }
-        }
-
-        const EthosU55OpGroup::OpInfo &prevOp = _ops[dep];
-
-        if ( prevOp.ofm.key != op.ifm[0].key && (op.inputs == 1 || prevOp.ofm.key != op.ifm[1].key) )
-        {
-            // Can only fuse when ops are connected
-            return 0;
-        }
-        else
-        {
-            _fusedTensors.insert(prevOp.ofm.key);
-        }
-    }
-
-    // Generated key
-    int key = (-_opsCount) - 1;
-
-    // Save copy of op
-    _ops[_opsCount] = op;
-    _opsInternal[_opsCount].dependsOn = dependsOn;
+    // Save a copy of the op
+    static_cast<ArchitectureOpGroupQuery &>(_ops[_opsCount]) = op;
+    _ops[_opsCount].dependsOn = dependsOn;
     _opsCount++;
 
     // Update requirements
     if ( op.type == OpType::LUT ) _requirements.Set(Requirement::UsesLUT);
 
-    return key;
+    return _opsCount == 1 ? Result::Added : Result::Fused;
 }
 
 bool EthosU55OpGroup::NeedsAllocation(UniqueId tensorUID)

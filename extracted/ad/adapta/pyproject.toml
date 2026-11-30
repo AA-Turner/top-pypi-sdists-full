@@ -1,6 +1,6 @@
 [project]
 name = "adapta"
-version = "5.3.9"
+version = "5.3.10"
 description = "Logging, data connectors, monitoring, secret handling and general lifehacks to make data people lives easier."
 requires-python = ">=3.11, <3.16"
 readme = "README.md"
@@ -60,7 +60,10 @@ ml = ["mlflow-skinny~=2.17.0"]
 caching = ["redis[hiredis]~=4.4.0"]
 hashicorp = ["hvac~=0.11.2"]
 trino = ["trino[sqlalchemy]>=0.337,<0.338"]
-snowflake = ["snowflake-connector-python>=3.4.0,<4"]
+snowflake = [
+    "snowflake-connector-python>=3.4.0,<4",
+    "PyJWT>=2,<3",
+]
 storage-delta = ["deltalake>=0.18.1,<0.19"]
 storage-iceberg = ["pyiceberg>=0.11.1,<0.13"]
 storage-cassandra = ["cassandra-driver~=3.30.0"]

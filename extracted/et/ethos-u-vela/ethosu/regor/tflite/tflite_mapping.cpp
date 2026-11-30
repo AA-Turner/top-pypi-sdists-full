@@ -686,6 +686,12 @@ static tflite::ActivationFunctionType GetBuiltinFaf(const tflite::Operator *tfli
 
 bool TfLiteMapping::CanFuseActivationFunction(const Operation *operation)
 {
+    // Passthrough operators retain their fused activation, so their successor is not an extracted activation.
+    if ( operation->Type() == OpType::Passthrough )
+    {
+        return false;
+    }
+
     if ( operation->Passthrough() == nullptr )
     {
         return false;  // Only fuse operators which came in fused

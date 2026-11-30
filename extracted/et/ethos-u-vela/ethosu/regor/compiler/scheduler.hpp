@@ -77,6 +77,7 @@ struct SchedulerOptions
     bool verboseAllocation = false;
     Flags<SchedulerFeature> disabled;
     bool separateIORegions = false;
+    bool separatePersistentRegion = false;
     int cpuTensorAlignment = 16;
     TensorAllocator tensorAllocator = TensorAllocator::HillClimb;
 };
@@ -268,7 +269,7 @@ public:
     std::unordered_map<int, CascadeInfo> cascades;
     MemorySnapshot memorySnapshot;
     int fastStoragePeakUsage = 0;
-    std::unordered_map<MemArea, int, MemArea::hash> memoryUsage;
+    std::unordered_map<MemArea, Address, MemArea::hash> memoryUsage;
     std::unique_ptr<LiveRangeGraph> featureMapLRGraph;
     std::unique_ptr<LiveRangeGraph> stagingLRGraph;
 
@@ -385,7 +386,7 @@ public:
     static std::unique_ptr<Graph> ToGraph(std::vector<std::unique_ptr<SchedulerOperation>> &ops,
         TensorAddressMap &tensorAddressMap, const Graph *srcGraph);
 
-    void AllocateReadOnlyAddresses(Schedule *schedule, IncrementalLinearAllocator &readOnlyAllocator);
+    void AllocateReadOnlyAddresses(Schedule *schedule, IncrementalLinearAllocator &allocator, const MemArea &memArea);
 
     void AllocateIOAddresses(Schedule *schedule, const std::vector<std::unique_ptr<SchedulerOperation>> &ops);
 

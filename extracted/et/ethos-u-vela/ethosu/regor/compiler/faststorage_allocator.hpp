@@ -81,16 +81,17 @@ private:
     // Memory usage without feature maps that still need to be allocated
     MemorySnapshot _baseMemUsage;
     int _stagingLimit = 0;
+    const MemArea _fastStorage;
 
 public:
-    void AllocateFeatureMaps(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule,
-        const MemArea &fastStorage, Address stagingLimit, bool reuseIfms);
+    FastStorageAllocator(const MemArea &fastStorage, Address stagingLimit);
+    void AllocateFeatureMaps(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule, bool reuseIfms);
+    bool EvictOverspill(LiveRangeGraph &lrGraph);
 
 private:
     // Allocates a connected range of live ranges
     void AllocateComponent(FastStorageComponentAllocator &allocator, vector_span<LiveRange *> &lrs);
-    void ElementwiseSanitizer(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule,
-        const MemArea &fastStorage, LiveRangeGraph &lrGraph);
+    void ElementwiseSanitizer(const std::vector<std::unique_ptr<SchedulerOperation>> &schedOps, Schedule *schedule, LiveRangeGraph &lrGraph);
     void Evict(LiveRange *lr);
     void Keep(LiveRange *lr);
 };

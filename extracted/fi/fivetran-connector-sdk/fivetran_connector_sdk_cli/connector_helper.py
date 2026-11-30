@@ -312,6 +312,7 @@ class DeployOptions:
     proxy_id: Optional[str] = None
     proxy_host_config_key: Optional[str] = None
     target_package_id: Optional[str] = None
+    start_sync: bool = False
 
 
 def load_config() -> Optional[dict]:
@@ -950,26 +951,33 @@ def cleanup_uploaded_project(deploy_key: str, package_id: str):
     if not cleanup_result:
         sys.exit(1)
 
-def log_connection_success(response: rq.Response, is_new_connection: bool, connection_id: Optional[str]) -> None:
+def log_connection_success(response: rq.Response, is_new_connection: bool, connection_id: Optional[str],
+                           start_sync: bool = False) -> None:
     """Logs connection creation or update success details.
 
     Args:
         response: The successful HTTP response from the API.
         is_new_connection: True if creating a new connection, False if updating.
         connection_id: The connection ID (provided for updates, extracted for creates).
+        start_sync: True if the deploy asked for the sync to start, so a created connection is already active.
     """
     data = response.json()['data']
     # Extract connection_id from response if not provided (create case)
     conn_id = connection_id if connection_id else data['id']
     # Determine operation text and dashboard action based on flag
     operation = "created" if is_new_connection else "updated"
-    dashboard_action = "to start the initial sync" if is_new_connection else "to manage the connection"
+    if is_new_connection:
+        dashboard_action = "to monitor the initial sync" if start_sync else "to start the initial sync"
+    else:
+        dashboard_action = "to monitor the connection sync" if start_sync else "to manage the connection"
     print_library_log(f"connection {operation}", log_icon=Logging.LogIcon.SUCCESS)
     print_library_log(f"connection id: {conn_id}", indent=True)
     print_library_log(f"runtime python version: {data['config']['python_version']}",
                       level=Logging.Level.INFO, indent=True)
     print_library_log(f"naming strategy: {format_naming_for_display(data['destination_schema_names'])}",
                       level=Logging.Level.INFO, indent=True)
+    if start_sync:
+        print_library_log("connection is active, sync is starting")
     print_library_log(f"visit the Fivetran dashboard {dashboard_action}:")
     print_library_log(f"https://fivetran.com/dashboard/connections/{conn_id}/status")
 
@@ -981,7 +989,8 @@ def handle_connection_response(
     expected_status: int,
     is_new_connection: bool,
     connection_id: Optional[str] = None,
-    cleanup_package_on_failure: bool = True
+    cleanup_package_on_failure: bool = True,
+    start_sync: bool = False
 ) -> None:
     """Common handler for create/update connection responses.
 
@@ -996,13 +1005,14 @@ def handle_connection_response(
             when `package_id` is a pre-existing package this deploy call did not create
             (e.g. `fivetran deploy --package-id <id>`), since it may be shared by other
             connections and was not uploaded by this call.
+        start_sync: True if the deploy asked for the sync to start (`--start-sync`).
     """
     if response.ok and response.status_code == expected_status:
         if are_setup_tests_failing(response):
             operation = "created" if is_new_connection else "updated"
             handle_failing_tests_message_and_exit(response, f"connection {operation} but setup tests failed")
         else:
-            log_connection_success(response, is_new_connection, connection_id)
+            log_connection_success(response, is_new_connection, connection_id, start_sync)
     else:
         action = "create" if is_new_connection else "update"
         print_library_log(
@@ -1014,7 +1024,7 @@ def handle_connection_response(
         sys.exit(1)
 
 def update_connection(id: str, name: str, group: str, config: dict, package_id: str, deploy_key: str, hd_agent_id: str,
-                      proxy_agent_id: str = None):
+                      proxy_agent_id: str = None, paused: bool = None):
     """Updates the connection with the given ID, name, group, configuration, and deployment key.
 
     Args:
@@ -1026,6 +1036,7 @@ def update_connection(id: str, name: str, group: str, config: dict, package_id: 
         deploy_key (str): The deployment key.
         hd_agent_id (str): The hybrid deployment agent ID within the Fivetran system.
         proxy_agent_id (str): The Proxy Agent ID. Pass None to clear an existing proxy association.
+        paused (bool): Whether to pause or unpause the connection. Pass None to leave unchanged.
 
     Returns:
         rq.Response: The response object.
@@ -1039,6 +1050,9 @@ def update_connection(id: str, name: str, group: str, config: dict, package_id: 
         "run_setup_tests": True,
         "proxy_agent_id": proxy_agent_id,
     }
+
+    if paused is not None:
+        json_payload["paused"] = paused
 
     # hybrid_deployment_agent_id is optional when redeploying your connection.
     # Customer can use it to change existing hybrid_deployment_agent_id.
@@ -1198,7 +1212,7 @@ def get_connection_package_id(connection_id: str, deploy_key: str) -> Optional[s
     return (data.get("config") or {}).get("package_id")
 
 def create_connection(deploy_key: str, group_id: str, config: dict, hd_agent_id: str, package_id: str, naming: str,
-                      proxy_agent_id: str = None) -> rq.Response:
+                      proxy_agent_id: str = None, paused: bool = True) -> rq.Response:
     """Creates a new connection with the given deployment key, group ID, and configuration.
 
     Args:
@@ -1209,6 +1223,7 @@ def create_connection(deploy_key: str, group_id: str, config: dict, hd_agent_id:
         package_id (str): The package ID.
         naming (str): The formatted naming strategy (e.g., "FIVETRAN_NAMING" or "SOURCE_NAMING").
         proxy_agent_id (str): The Proxy Agent ID used for proxy routing.
+        paused (bool): Whether the connection starts paused. Defaults to True.
 
     Returns:
         rq.Response: The response object.
@@ -1220,7 +1235,7 @@ def create_connection(deploy_key: str, group_id: str, config: dict, hd_agent_id:
         "group_id": group_id,
         "service": "connector_sdk",
         "config": config,
-        "paused": True,
+        "paused": paused,
         "run_setup_tests": True,
         "sync_frequency": "360",
         "destination_schema_names": naming or (FIVETRAN_NAMING_VALUE + UNDERSCORE_NAMING),
@@ -1872,8 +1887,8 @@ def get_package(package_id: str, deploy_key: str) -> Optional[dict]:
         deploy_key (str): Base64-encoded Fivetran API key.
 
     Returns:
-        Optional[dict]: The package object (with keys such as "id", "connection_id",
-                        "connection_ids"), or None if no package exists with that ID.
+        Optional[dict]: The package object (with keys such as "id", "connection_ids"),
+                        or None if no package exists with that ID.
     """
     response = rq.get(
         f"{constants.PRODUCTION_BASE_URL}/v1/connector-sdk/packages/{package_id}",
@@ -1977,7 +1992,7 @@ def list_packages(api_key: str, limit: Optional[int] = None) -> list:
 
     Returns:
         list: Package objects as returned by the API (each a dict with keys such as
-              "id", "connection_id", "connection_ids").
+              "id", "connection_ids").
     """
     url = f"{constants.PRODUCTION_BASE_URL}/v1/connector-sdk/packages"
     headers = _auth_headers(api_key)
@@ -2026,14 +2041,8 @@ def list_packages(api_key: str, limit: Optional[int] = None) -> list:
 
 
 def _package_connection_count(package: dict) -> int:
-    """Returns the number of connections linked to a package.
-
-    Prefers the connection_ids field, falls back to the connection_id field for connection count.
-    """
-    connection_ids = package.get("connection_ids")
-    if connection_ids is not None:
-        return len(connection_ids)
-    return 1 if package.get("connection_id") else 0
+    """Returns the number of connections linked to a package, based on its connection_ids field."""
+    return len(package.get("connection_ids") or [])
 
 
 def _format_package_table(packages: list) -> str:

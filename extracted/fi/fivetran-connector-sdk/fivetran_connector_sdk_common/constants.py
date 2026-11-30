@@ -123,7 +123,7 @@ JAVA_LONG_MIN_VALUE = -9223372036854775808
 JAVA_INT_MAX_VALUE = 2147483647
 JAVA_INT_MIN_VALUE = -2147483648
 MAX_CONFIG_FIELDS = 100
-SUPPORTED_PYTHON_VERSIONS = ["3.15", "3.14", "3.13", "3.12", "3.11", "3.10"]
+SUPPORTED_PYTHON_VERSIONS = ["3.15", "3.14", "3.13", "3.12", "3.11"]
 DEFAULT_PYTHON_VERSION = "3.14"
 FIVETRAN_HD_AGENT_ID = "FIVETRAN_HD_AGENT_ID"
 FIVETRAN_PYTHON_VERSION_ENV = "FIVETRAN_PYTHON_VERSION"
@@ -151,15 +151,18 @@ CONNECTORS_TEMPLATE_PREFIX = "connectors/"
 EXAMPLES_TEMPLATE_PREFIX = "examples/"
 TOOLS_GITHUB_REPO = "fivetran/connector_sdk_tools"
 TOOLS_GITHUB_REPO_URL = f"https://github.com/{TOOLS_GITHUB_REPO}"
+TOOLS_LATEST_VERSION_URL = f"https://raw.githubusercontent.com/{TOOLS_GITHUB_REPO}/main/version.json"  # shared by all plugins
 AI_TOOLS_INSTALLATION_DOCS_URL = (
     "https://fivetran.com/docs/connector-sdk/building-connectors/ai-tools#installingtheplugin"
 )
 TOOLS_PLUGIN_ID = "fivetran-connector-sdk-ai"
-TOOLS_PLUGIN_NAME = f"fivetran-connector-sdk@{TOOLS_PLUGIN_ID}"
+TOOLS_PLUGIN_SHORT_NAME = "fivetran-connector-sdk"
+TOOLS_PLUGIN_NAME = f"{TOOLS_PLUGIN_SHORT_NAME}@{TOOLS_PLUGIN_ID}"
 AGENT_PLUGINS = {
     "claude": {
         "display_name": "Claude Code",
         "cli_command": "claude",
+        "list_command": ["claude", "plugin", "list", "--json"],
         "install_commands": [
             ["claude", "plugin", "marketplace", "add", TOOLS_GITHUB_REPO],
             ["claude", "plugin", "install", TOOLS_PLUGIN_NAME],
@@ -171,6 +174,7 @@ AGENT_PLUGINS = {
     "codex": {
         "display_name": "Codex CLI",
         "cli_command": "codex",
+        "list_command": ["codex", "plugin", "list", "--json"],
         "min_supported_version": (0, 131, 0),
         "install_commands": [
             ["codex", "plugin", "marketplace", "add", TOOLS_GITHUB_REPO],
@@ -183,13 +187,18 @@ AGENT_PLUGINS = {
     "gemini": {
         "display_name": "Gemini CLI",
         "cli_command": "gemini",
+        "list_command": ["gemini", "extensions", "list"],
         "install_commands": [
             ["gemini", "extensions", "install", TOOLS_GITHUB_REPO_URL, "--consent", "--skip-settings", "--auto-update"],
+        ],
+        "update_commands": [
+            ["gemini", "extensions", "update", TOOLS_PLUGIN_SHORT_NAME],
         ],
     },
     "copilot": {
         "display_name": "GitHub Copilot CLI",
         "cli_command": "copilot",
+        "list_command": ["copilot", "plugin", "list", "--json"],
         "install_commands": [
             ["copilot", "plugin", "marketplace", "add", TOOLS_GITHUB_REPO],
             ["copilot", "plugin", "install", TOOLS_PLUGIN_NAME],

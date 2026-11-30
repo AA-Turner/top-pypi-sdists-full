@@ -21,29 +21,30 @@ Examples:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
-import numpy as np
+from flexcompute.core.validation import raise_first_error
 from pydantic import Field, FiniteFloat, field_validator
 
 from tidy3d.components.base import Tidy3dBaseModel
 from tidy3d.components.types import ArrayFloat1D
-from tidy3d.constants import AMP, VOLT, inf
+from tidy3d.constants import AMP, VOLT
 from tidy3d.log import log
-
-if TYPE_CHECKING:
-    from numpy.typing import NDArray
 
 
 class DCVoltageSource(Tidy3dBaseModel):
     """
-    DC voltage source in volts.
+    DC voltage source for a :class:`.VoltageBC`.
 
     Notes
     -----
-
-        This voltage refers to potential above the equivalent simulation ground. Currently, electrical ports
-        are not defined.
+    In a charge simulation an array of voltages sweeps the contact, and results are
+    reported at each voltage. The accelerated solver solves 0 V first, then the positive
+    voltages in increasing order, each from the previous solution. It then starts again from
+    the 0 V solution and solves the negative voltages by increasing magnitude. It solves and
+    reports an exactly repeated voltage once, and a voltage within 1e-7 V of zero as 0 V.
+    Repeated voltages draw a warning. Only one terminal may sweep. A conduction simulation
+    takes a single voltage.
 
     Examples
     --------
@@ -53,7 +54,7 @@ class DCVoltageSource(Tidy3dBaseModel):
     """
 
     name: str | None = Field(
-        None,
+        default=None,
         title="Name",
         description="Unique name for the DC voltage source",
         min_length=1,
@@ -61,7 +62,7 @@ class DCVoltageSource(Tidy3dBaseModel):
 
     voltage: ArrayFloat1D = Field(
         title="Voltage",
-        description="DC voltage usually used as source in :class:`VoltageBC` boundary conditions.",
+        description="Contact voltage. In a charge simulation an array sweeps the contact.",
         json_schema_extra={"units": VOLT},
     )
 
@@ -69,30 +70,18 @@ class DCVoltageSource(Tidy3dBaseModel):
     # standalone field. Keeping for compatibility, remove in 3.0.
     units: Literal[VOLT] = VOLT
 
+    # Stays a field adapter, so a voltage error reports together with other field errors.
     @field_validator("voltage")
     @classmethod
     def check_voltage(cls, val: ArrayFloat1D) -> ArrayFloat1D:
-        for v in val:
-            if v == inf:
-                raise ValueError(f"Voltages must be finite. Currently  voltage={val}.")
+        from flexcompute.spice.schema.sources import (
+            DCVoltageSource as DCVoltageSourceSchema,
+        )
+        from flexcompute.spice.validation import validate_dc_voltage
+
+        source = DCVoltageSourceSchema.model_construct(voltage=val)
+        raise_first_error(validate_dc_voltage(source), ValueError)
         return val
-
-    @staticmethod
-    def _count_unique_with_tolerance(arr: NDArray, rtol: float = 1e-9, atol: float = 1e-12) -> int:
-        """Count unique values treating values within tolerance as duplicates.
-
-        Uses sorted comparison to group values that are practically equal
-        due to floating-point representation differences (e.g., single vs double precision).
-        """
-        if len(arr) == 0:
-            return 0
-        sorted_arr = np.sort(arr)
-        # Count values that are "different enough" from their predecessor
-        unique_count = 1
-        for i in range(1, len(sorted_arr)):
-            if not np.isclose(sorted_arr[i], sorted_arr[i - 1], rtol=rtol, atol=atol):
-                unique_count += 1
-        return unique_count
 
     @field_validator("voltage")
     @classmethod
@@ -102,33 +91,27 @@ class DCVoltageSource(Tidy3dBaseModel):
         Uses tolerance-based comparison to handle floating-point representation
         differences (e.g., values from single vs double precision sources).
         """
-        # Normalize all zero values (both 0.0 and -0.0) to 0.0 so they are treated as duplicates
-        normalized = np.where(np.isclose(val, 0, atol=1e-10), 0.0, val)
-        unique_count = cls._count_unique_with_tolerance(normalized)
-        if unique_count < len(val):
-            log.warning(
-                "Duplicate voltage values detected in 'voltage' array. "
-                f"Found {len(val)} values but only {unique_count} are unique. "
-                "Note: values within floating-point tolerance are considered duplicates."
-            )
+        from flexcompute.spice.schema.sources import (
+            DCVoltageSource as DCVoltageSourceSchema,
+        )
+        from flexcompute.spice.validation import validate_repeated_dc_voltage
+
+        source = DCVoltageSourceSchema.model_construct(voltage=val)
+        for diagnostic in validate_repeated_dc_voltage(source):
+            log.warning(diagnostic.message)
         return val
 
 
 class GroundVoltage(Tidy3dBaseModel):
     """
-    Ground voltage source (0V reference).
-
+    Ground voltage source, which holds its contact at 0 V.
 
     Notes
     -----
-    This source explicitly sets the ground reference (0V) for the simulation.
-    It is equivalent to :class:`DCVoltageSource(voltage=0)` but more explicit about
-    establishing the ground reference.
-
-    If no :class:`GroundVoltage` is specified, the smallest voltage among all
-    sources will be considered as the ground reference. Note that the boundary
-    conditions defined using a voltage array will be ignored during this
-    process and cannot be used as a default ground.
+    The accelerated solver applies every source voltage as given, so ``GroundVoltage()`` is
+    equivalent to ``DCVoltageSource(voltage=0)``. Without a :class:`GroundVoltage`, the legacy
+    solver shifts all voltages so that the smallest single-valued source voltage becomes 0 V.
+    Voltage arrays do not take part in this choice.
 
     Example
     -------
@@ -140,26 +123,49 @@ class GroundVoltage(Tidy3dBaseModel):
 
 class DCCurrentSource(Tidy3dBaseModel):
     """
-    DC current source in amperes.
+    DC current source for a :class:`.CurrentBC`.
+
+    Notes
+    -----
+    The current is positive into the device and, in 2D, per micron of device depth. An
+    array of currents sweeps the terminal, in the order described on
+    :class:`.CurrentBC`, and an exactly repeated current is solved and reported once.
+    Current sources are supported only in charge simulations on the accelerated solver.
 
     Example
     -------
     >>> import tidy3d as td
     >>> current_source = td.DCCurrentSource(current=0.4)
+    >>> current_sweep = td.DCCurrentSource(current=[1e-6, 1e-5, 1e-4])
     """
 
     name: str | None = Field(
-        None,
+        default=None,
         title="Name",
         description="Unique name for the DC current source",
         min_length=1,
     )
 
-    current: FiniteFloat = Field(
+    current: FiniteFloat | ArrayFloat1D = Field(
         title="Current",
-        description="DC current usually used as source in :class:`CurrentBC` boundary conditions.",
+        description="Terminal current, in A/um in 2D. An array sweeps the current.",
         json_schema_extra={"units": AMP},
     )
+
+    # Stays a field adapter, as the voltage adapters above do, so a current error reports together
+    # with other field errors: the construction path runs only after every field is valid.
+    @field_validator("current")
+    @classmethod
+    def check_current(cls, val: float | ArrayFloat1D) -> float | ArrayFloat1D:
+        """Reject non-finite and empty current arrays; a scalar is finite by type."""
+        from flexcompute.spice.schema.sources import (
+            DCCurrentSource as DCCurrentSourceSchema,
+        )
+        from flexcompute.spice.validation import validate_dc_current
+
+        source = DCCurrentSourceSchema.model_construct(current=val)
+        raise_first_error(validate_dc_current(source), ValueError)
+        return val
 
     # TODO: This should have always been in the field above but was introduced wrongly as a
     # standalone field. Keeping for compatibility, remove in 3.0.

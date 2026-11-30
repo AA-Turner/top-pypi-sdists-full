@@ -716,7 +716,18 @@ INDEX_VERSION = 17
 #   Rust `use a::b as c`, Gleam `import m.{f as g}`), so the call graph can
 #   match a call written under the local name. `files.imports` changes on
 #   UNCHANGED content (the generation-25 shape).
-PARSER_GENERATION = 33
+# 34 (L-362): a Rust file records one import edge per `use` path, keyed on
+#   the whole path rather than its first segment, and the specifier drops
+#   ` as c` and a trailing `::*`. `files.imports` changes on UNCHANGED
+#   content (the generation-25 shape). The resolver half (`crate::`,
+#   `self::`, `super::` to a file) needs no re-parse.
+# 35 (L-366): a path inside a Rust `use` brace group (`use crate::{a::b}`,
+#   nested groups included) is an edge of its own, where the whole tree
+#   recorded the specifier before the first brace. `files.imports` changes
+#   on UNCHANGED content (the generation-25 shape). The resolver half
+#   (a nested crate's `tests/`, a crate with lib.rs and main.rs) needs
+#   none. Sibling workspace crates are NOT resolved (L-367).
+PARSER_GENERATION = 35
 
 
 @dataclass(frozen=True)
@@ -945,6 +956,16 @@ class CodeIndex:
             except Exception:
                 self.go_module_dirs = ()
                 logger.debug("go module edges unavailable", exc_info=True)
+        # (L-367) A Rust `use` of a sibling workspace crate
+        # (`use grep_searcher::Searcher`) gains an edge to the file it names,
+        # read through the members' `Cargo.toml` files, the same ADDED-edge
+        # shape.
+        if self.imports and self.source_root and "rust" in langs:
+            try:
+                from ..parser.imports import augment_rust_workspace_edges
+                augment_rust_workspace_edges(self.imports, self.source_root, self._source_file_set)
+            except Exception:
+                logger.debug("rust workspace edges unavailable", exc_info=True)
 
     def get_callers_by_name(self) -> dict[tuple[str, str], list[str]]:
         """Lazy reverse lookup: (caller_file, called_name) -> [symbol IDs].

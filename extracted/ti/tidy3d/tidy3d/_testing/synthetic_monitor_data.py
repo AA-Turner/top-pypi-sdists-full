@@ -108,27 +108,45 @@ class SyntheticMonitorDataFactory:
 
         for source in self.simulation.sources:
             source_time = source.source_time
-            source_scale = source_time.amplitude * np.exp(1j * source_time.phase)
+            source_scale_base = source_time.amplitude * np.exp(1j * source_time.phase)
+            source_time_norm = source_time.updated_copy(amplitude=1.0, phase=0.0)
             if isinstance(source, td.CustomCurrentSource) and source.current_dataset is not None:
-                components = list(source.current_dataset.field_components.values())
-                if components:
-                    dataset_scale = np.sum([np.mean(comp.values) for comp in components])
-                    if dataset_scale != 0:
-                        source_scale *= dataset_scale
+                for component_name, component in sorted(
+                    source.current_dataset.field_components.items()
+                ):
+                    component_values = np.asarray(component.values)
+                    if np.all(component_values == 0):
+                        continue
+                    component_scale = np.mean(component_values)
+                    if component_scale == 0:
+                        component_scale = 1.0
+                    source_scale = source_scale_base * component_scale
+                    if not is_complex:
+                        source_scale = abs(source_scale)
+
+                    component_signature = (
+                        component_name,
+                        tuple(component.dims),
+                        tuple(component.shape),
+                    )
+                    src_hash = (
+                        f"{type(source).__name__}:{source.center}:{source.size}:"
+                        f"{component_signature}:{source_time_norm._hash_self()}"
+                    )
+                    seed = int(hashlib.md5(src_hash.encode("utf-8")).hexdigest()[:8], 16)
+                    np.random.seed(seed)
+                    contrib = self.data_gen_fn(data_shape)
+                    contrib = (1 + 0.5j) * contrib if is_complex else contrib
+                    contrib = gaussian_filter(contrib, sigma=1.0)
+                    data += contrib * source_scale
+                continue
+
+            source_scale = source_scale_base
             if not is_complex:
                 source_scale = abs(source_scale)
 
-            source_time_norm = source_time.updated_copy(amplitude=1.0, phase=0.0)
-            if isinstance(source, td.CustomCurrentSource) and source.current_dataset is not None:
-                src_hash = (
-                    f"{type(source).__name__}:{source.center}:{source.size}:"
-                    f"{source_time_norm._hash_self()}"
-                )
-                seed = int(hashlib.md5(src_hash.encode("utf-8")).hexdigest()[:8], 16)
-            else:
-                source_norm = source.updated_copy(source_time=source_time_norm)
-                seed = int(source_norm._hash_self()[:8], 16)
-
+            source_norm = source.updated_copy(source_time=source_time_norm)
+            seed = int(source_norm._hash_self()[:8], 16)
             np.random.seed(seed)
             contrib = self.data_gen_fn(data_shape)
             contrib = (1 + 0.5j) * contrib if is_complex else contrib
@@ -167,14 +185,34 @@ class SyntheticMonitorDataFactory:
             **field_cmps,
         )
 
+    @staticmethod
+    def _point_position_modulation(
+        monitor: td.PointCloudFieldMonitor | td.PointCloudPermittivityMonitor,
+    ) -> np.ndarray:
+        """Smooth position-dependent modulation for point-cloud values, shape (N, 1).
+
+        Synthetic volumetric data varies with its grid coordinates; point-cloud data
+        must vary with its point positions the same way, so that spatially offset
+        monitors (e.g. inside- vs outside-snapped permittivity query points) yield
+        different values. Without this, permittivity contrasts vanish and emulated
+        shape gradients are identically zero.
+        """
+        points = np.asarray(monitor.points.values, dtype=float)
+        phase = points @ np.array([1.0, 2.0, 3.0])
+        return (1.0 + 0.1 * np.sin(phase) + 0.05 * phase)[:, None]
+
     def make_point_cloud_field_data(
         self, monitor: td.PointCloudFieldMonitor
     ) -> td.PointCloudFieldData:
         field_cmps = {}
         coords = {"index": np.asarray(monitor.points.coords["index"]), "f": list(monitor.freqs)}
+        modulation = self._point_position_modulation(monitor)
         for field_name in monitor.fields:
-            field_cmps[field_name] = self._make_data(
+            values = self._make_data(
                 coords=coords, data_array_type=td.IndexedFreqDataArray, is_complex=True
+            )
+            field_cmps[field_name] = td.IndexedFreqDataArray(
+                values.values * modulation, coords=coords
             )
 
         return td.PointCloudFieldData(monitor=monitor, points=monitor.points, **field_cmps)
@@ -191,7 +229,7 @@ class SyntheticMonitorDataFactory:
                 is_complex=True,
             )
             field_cmps[component_name] = td.IndexedFreqDataArray(
-                1.5**2 + np.abs(values.values),
+                1.5**2 + np.abs(values.values * self._point_position_modulation(monitor)),
                 coords=coords,
             )
 
@@ -246,6 +284,37 @@ class SyntheticMonitorDataFactory:
             **field_cmps,
         )
 
+    def _make_transmission_line_data(
+        self, monitor: td.MicrowaveModeMonitor | td.MicrowaveModeSolverMonitor
+    ) -> TransmissionLineDataset | None:
+        """Generate transmission-line data aligned with every monitor mode."""
+        impedance_specs: tuple = monitor.mode_spec._impedance_specs_as_tuple
+        if len(impedance_specs) == 1:
+            impedance_specs = impedance_specs * monitor.mode_spec.num_modes
+        used_mode_inds = [
+            mode_index for mode_index, spec in enumerate(impedance_specs) if spec is not None
+        ]
+
+        if not used_mode_inds:
+            return None
+        index_coords = {"f": list(monitor.freqs), "mode_index": np.array(used_mode_inds)}
+        index_shape = (len(index_coords["f"]), len(index_coords["mode_index"]))
+        z0_data = ImpedanceFreqModeDataArray(
+            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
+        )
+        v_data = VoltageFreqModeDataArray(
+            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
+        )
+        i_data = CurrentFreqModeDataArray(
+            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
+        )
+        mode_indices = np.arange(monitor.mode_spec.num_modes)
+        return TransmissionLineDataset(
+            Z0=z0_data.reindex(mode_index=mode_indices),
+            voltage_coeffs=v_data.reindex(mode_index=mode_indices),
+            current_coeffs=i_data.reindex(mode_index=mode_indices),
+        )
+
     def make_microwave_mode_solver_data(
         self, monitor: td.MicrowaveModeSolverMonitor
     ) -> td.MicrowaveModeSolverData:
@@ -268,25 +337,7 @@ class SyntheticMonitorDataFactory:
                 coords=coords, data_array_type=td.ScalarModeFieldDataArray, is_complex=True
             )
 
-        impedance_specs: tuple = monitor.mode_spec._impedance_specs_as_tuple
-        if len(impedance_specs) == 1:
-            impedance_specs = impedance_specs * monitor.mode_spec.num_modes
-        used_mode_inds = [
-            mode_index for mode_index, spec in enumerate(impedance_specs) if spec is not None
-        ]
-
-        index_coords = {"f": list(monitor.freqs), "mode_index": np.array(used_mode_inds)}
-        index_shape = (len(index_coords["f"]), len(index_coords["mode_index"]))
-        z0_data = ImpedanceFreqModeDataArray(
-            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
-        )
-        v_data = VoltageFreqModeDataArray(
-            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
-        )
-        i_data = CurrentFreqModeDataArray(
-            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
-        )
-        tl_data = TransmissionLineDataset(Z0=z0_data, voltage_coeffs=v_data, current_coeffs=i_data)
+        tl_data = self._make_transmission_line_data(monitor)
 
         return td.MicrowaveModeSolverData(
             monitor=monitor,
@@ -337,6 +388,75 @@ class SyntheticMonitorDataFactory:
             mu_yy=field_data.Hy,
             mu_zz=field_data.Hz,
             grid_expanded=self.simulation.discretize_monitor(monitor),
+        )
+
+    def make_field_structure_data(self, monitor: td.FieldStructureMonitor) -> td.FieldStructureData:
+        components = {}
+        for field_name, eps_name, index_name in zip(
+            ("Ex", "Ey", "Ez"),
+            ("eps_xx", "eps_yy", "eps_zz"),
+            ("structure_index_x", "structure_index_y", "structure_index_z"),
+        ):
+            coords = get_spatial_coords_dict(self.simulation, monitor, field_name)
+            coords["f"] = list(monitor.freqs)
+            components[field_name] = self._make_data(
+                coords=coords, data_array_type=td.ScalarFieldDataArray, is_complex=True
+            )
+            # matched Yee grid; positive real part with a small loss so absorbed power is nonzero
+            eps_seed = self._make_data(
+                coords=coords, data_array_type=td.ScalarFieldDataArray, is_complex=True
+            )
+            components[eps_name] = td.ScalarFieldDataArray(
+                (1.5**2 + 0.02j) + np.abs(eps_seed.values), coords=coords
+            )
+            spatial_coords = {dim: coords[dim] for dim in "xyz"}
+            shape = tuple(len(spatial_coords[dim]) for dim in "xyz")
+            components[index_name] = td.SpatialDataArray(
+                np.zeros(shape, dtype=np.int32), coords=spatial_coords
+            )
+
+        return td.FieldStructureData(
+            monitor=monitor,
+            symmetry=(0, 0, 0),
+            symmetry_center=self.simulation.center,
+            grid_expanded=self.simulation.discretize_monitor(monitor),
+            **components,
+        )
+
+    def make_field_structure_time_data(
+        self, monitor: td.FieldStructureTimeMonitor
+    ) -> td.FieldStructureTimeData:
+        components = {}
+        tmesh = self.simulation.tmesh
+        idx_begin, idx_end = monitor.time_inds(tmesh)
+        for field_name, eps_name, sigma_name, index_name in zip(
+            ("Ex", "Ey", "Ez"),
+            ("eps_xx", "eps_yy", "eps_zz"),
+            ("sigma_xx", "sigma_yy", "sigma_zz"),
+            ("structure_index_x", "structure_index_y", "structure_index_z"),
+        ):
+            coords = get_spatial_coords_dict(self.simulation, monitor, field_name)
+            coords["t"] = tmesh[idx_begin:idx_end]
+            components[field_name] = self._make_data(
+                coords=coords, data_array_type=td.ScalarFieldTimeDataArray, is_complex=False
+            )
+            spatial_coords = {dim: coords[dim] for dim in "xyz"}
+            shape = tuple(len(spatial_coords[dim]) for dim in "xyz")
+            components[eps_name] = td.SpatialDataArray(np.full(shape, 2.0), coords=spatial_coords)
+            # a small positive conductivity so the loss power is nonzero
+            components[sigma_name] = td.SpatialDataArray(
+                np.full(shape, 1e-3), coords=spatial_coords
+            )
+            components[index_name] = td.SpatialDataArray(
+                np.zeros(shape, dtype=np.int32), coords=spatial_coords
+            )
+
+        return td.FieldStructureTimeData(
+            monitor=monitor,
+            symmetry=(0, 0, 0),
+            symmetry_center=self.simulation.center,
+            grid_expanded=self.simulation.discretize_monitor(monitor),
+            **components,
         )
 
     def make_diff_data(self, monitor: td.DiffractionMonitor) -> td.DiffractionData:
@@ -417,25 +537,7 @@ class SyntheticMonitorDataFactory:
                     coords=coords, data_array_type=td.ScalarModeFieldDataArray, is_complex=True
                 )
 
-        impedance_specs: tuple = monitor.mode_spec._impedance_specs_as_tuple
-        if len(impedance_specs) == 1:
-            impedance_specs = impedance_specs * monitor.mode_spec.num_modes
-        used_mode_inds = [
-            mode_index for mode_index, spec in enumerate(impedance_specs) if spec is not None
-        ]
-
-        index_coords = {"f": list(monitor.freqs), "mode_index": np.array(used_mode_inds)}
-        index_shape = (len(index_coords["f"]), len(index_coords["mode_index"]))
-        z0_data = ImpedanceFreqModeDataArray(
-            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
-        )
-        v_data = VoltageFreqModeDataArray(
-            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
-        )
-        i_data = CurrentFreqModeDataArray(
-            (1000 + 1j) * self.data_gen_fn(index_shape), coords=index_coords
-        )
-        tl_data = TransmissionLineDataset(Z0=z0_data, voltage_coeffs=v_data, current_coeffs=i_data)
+        tl_data = self._make_transmission_line_data(monitor)
 
         return td.MicrowaveModeData(
             monitor=monitor,
@@ -612,6 +714,8 @@ class SyntheticMonitorDataFactory:
             td.MicrowaveModeMonitor: self.make_microwave_mode_data,
             td.PermittivityMonitor: self.make_eps_data,
             td.MediumMonitor: self.make_medium_data,
+            td.FieldStructureMonitor: self.make_field_structure_data,
+            td.FieldStructureTimeMonitor: self.make_field_structure_time_data,
             td.DiffractionMonitor: self.make_diff_data,
             td.FluxMonitor: self.make_flux_data,
             td.DirectivityMonitor: self.make_directivity_data,

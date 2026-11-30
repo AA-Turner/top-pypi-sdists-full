@@ -16,18 +16,32 @@ from rich.progress import Progress
 from tidy3d.components.data.monitor_data import ModeSolverData
 from tidy3d.components.eme.simulation import EMESimulation
 from tidy3d.components.medium import AbstractCustomMedium
+from tidy3d.components.medium.protected import assert_no_protected_media
+from tidy3d.components.mode.mode_solver import warn_mode_solver_deprecated
 from tidy3d.components.simulation import Simulation
 from tidy3d.config import config
-from tidy3d.exceptions import SetupError, WebError, format_chained_exception_message
+from tidy3d.exceptions import (
+    FlexCreditLimitExceededError,
+    SetupError,
+    WebError,
+    format_chained_exception_message,
+)
 from tidy3d.log import get_logging_console, log
 from tidy3d.plugins.mode.mode_solver import MODE_MONITOR_NAME, ModeSolver
 from tidy3d.version import __version__
+from tidy3d.web.api import task_api
 from tidy3d.web.api.run_options import log_deprecated_run_args, resolve_pay_type
+from tidy3d.web.api.states import ERROR_STATES, SUCCESS_STATES
 from tidy3d.web.core.core_config import get_logger_console
 from tidy3d.web.core.http_util import http
 from tidy3d.web.core.s3utils import download_file, download_gz_file, upload_file
 from tidy3d.web.core.task_core import Folder
-from tidy3d.web.core.types import ResourceLifecycle, Submittable
+from tidy3d.web.core.types import PayType, ResourceLifecycle, Submittable
+from tidy3d.web.execution_cost_limit import (
+    execution_flexcredit_cost_reserved,
+    execution_flexcredit_limit_enabled,
+    reserve_execution_flexcredit_costs,
+)
 
 if TYPE_CHECKING:
     import pathlib
@@ -38,7 +52,6 @@ if TYPE_CHECKING:
     import requests
     from rich.progress import TaskID
 
-    from tidy3d.web.core.types import PayType
 
 SIMULATION_JSON = "simulation.json"
 SIM_FILE_HDF5_GZ = "simulation.hdf5.gz"
@@ -54,6 +67,93 @@ MODESOLVER_RESULT_GZ = "output/mode_solver_data.hdf5.gz"
 DEFAULT_NUM_WORKERS = 10
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_RETRY_DELAY = 10  # in seconds
+
+
+def _create_and_upload_mode_solver_task(
+    mode_solver: ModeSolver,
+    task_name: str,
+    mode_solver_name: str,
+    folder_name: str,
+    verbose: bool,
+    progress_callback_upload: Callable[[float], None] | None,
+    reduce_simulation: Literal["auto", True, False] = "auto",
+) -> ModeSolverTask:
+    """Create and upload a legacy remote mode task without starting it."""
+    warn_mode_solver_deprecated()
+    if reduce_simulation == "auto":
+        sim_mediums = mode_solver.simulation.scene.mediums
+        contains_custom = any(isinstance(med, AbstractCustomMedium) for med in sim_mediums)
+        reduce_simulation = contains_custom
+
+        if reduce_simulation:
+            log.warning(
+                "The associated 'Simulation' object contains custom mediums. It will be "
+                "automatically restricted to the mode solver plane to reduce data for uploading. "
+                "To force uploading the original 'Simulation' object use 'reduce_simulation=False'."
+                " Setting 'reduce_simulation=True' will force simulation reduction in all cases and"
+                " silence this warning."
+            )
+
+    if reduce_simulation:
+        mode_solver = mode_solver.reduced_simulation_copy
+
+    task = ModeSolverTask.create(mode_solver, task_name, mode_solver_name, folder_name)
+    if task.solver_id is None:
+        raise WebError("Mode solver task did not return a solver id.")
+
+    if verbose:
+        get_logging_console().log(
+            f"Mode solver created with task_id='{task.task_id}', solver_id='{task.solver_id}'."
+        )
+    task.upload(verbose=verbose, progress_callback=progress_callback_upload)
+    return task
+
+
+def _start_and_monitor_mode_solver_task(
+    task: ModeSolverTask,
+    results_file: PathLike,
+    verbose: bool,
+    progress_callback_download: Callable[[float], None] | None,
+    pay_type: PayType | str | None = None,
+    *,
+    verbose_cache: bool | None = None,
+) -> ModeSolverData:
+    """Start, monitor, and download an already-uploaded legacy mode task."""
+    verbose_cache = verbose if verbose_cache is None else verbose_cache
+    log_level = "DEBUG" if verbose else "INFO"
+    if verbose:
+        console = get_logging_console()
+
+    solver_id = task.solver_id
+    if solver_id is None:
+        raise WebError("Mode solver task did not return a solver id.")
+
+    task.submit(pay_type=pay_type)
+    if verbose_cache:
+        task_api._log_remote_cache_hit(solver_id)
+
+    # The legacy endpoint returns the companion FDTD task as ``refId``/``task_id`` and
+    # the actual MODE_SOLVER task as ``id``/``solver_id``. Generic task detail and
+    # progress routes therefore require ``solver_id``; the parent has no solver progress.
+    from tidy3d.web.api.webapi import monitor
+
+    monitor(solver_id, verbose=verbose)
+    status = task_api._get_task_info(solver_id, verbose=False).status
+
+    if status in ERROR_STATES:
+        raise WebError("Error running mode solver.")
+
+    log.log(log_level, f"Mode solver status: {status}")
+    if verbose:
+        console.log(f"Mode solver status: {status}")
+
+    if status not in SUCCESS_STATES:
+        # Our cache discards None, so the user is able to re-run
+        return None
+
+    return task.get_result(
+        to_file=results_file, verbose=verbose, progress_callback=progress_callback_download
+    )
 
 
 def run(
@@ -101,61 +201,23 @@ def run(
         Mode solver data with the calculated results.
     """
     log_deprecated_run_args(pay_type=pay_type)
+    assert_no_protected_media(mode_solver, "direct ModeSolver web execution")
 
-    log_level = "DEBUG" if verbose else "INFO"
-    if verbose:
-        console = get_logging_console()
-
-    if reduce_simulation == "auto":
-        sim_mediums = mode_solver.simulation.scene.mediums
-        contains_custom = any(isinstance(med, AbstractCustomMedium) for med in sim_mediums)
-        reduce_simulation = contains_custom
-
-        if reduce_simulation:
-            log.warning(
-                "The associated 'Simulation' object contains custom mediums. It will be "
-                "automatically restricted to the mode solver plane to reduce data for uploading. "
-                "To force uploading the original 'Simulation' object use 'reduce_simulation=False'."
-                " Setting 'reduce_simulation=True' will force simulation reduction in all cases and"
-                " silence this warning."
-            )
-
-    if reduce_simulation:
-        mode_solver = mode_solver.reduced_simulation_copy
-
-    task = ModeSolverTask.create(mode_solver, task_name, mode_solver_name, folder_name)
-    if verbose:
-        console.log(
-            f"Mode solver created with task_id='{task.task_id}', solver_id='{task.solver_id}'."
-        )
-    task.upload(verbose=verbose, progress_callback=progress_callback_upload)
-    task.submit(pay_type=pay_type)
-
-    # Wait for task to finish
-    prev_status = "draft"
-    status = task.status
-    while status not in ("success", "error", "diverged", "deleted"):
-        if status != prev_status:
-            log.log(log_level, f"Mode solver status: {status}")
-            if verbose:
-                console.log(f"Mode solver status: {status}")
-            prev_status = status
-        time.sleep(0.5)
-        status = task.get_info().status
-
-    if status == "error":
-        raise WebError("Error running mode solver.")
-
-    log.log(log_level, f"Mode solver status: {status}")
-    if verbose:
-        console.log(f"Mode solver status: {status}")
-
-    if status != "success":
-        # Our cache discards None, so the user is able to re-run
-        return None
-
-    return task.get_result(
-        to_file=results_file, verbose=verbose, progress_callback=progress_callback_download
+    task = _create_and_upload_mode_solver_task(
+        mode_solver=mode_solver,
+        task_name=task_name,
+        mode_solver_name=mode_solver_name,
+        folder_name=folder_name,
+        verbose=verbose,
+        progress_callback_upload=progress_callback_upload,
+        reduce_simulation=reduce_simulation,
+    )
+    return _start_and_monitor_mode_solver_task(
+        task=task,
+        results_file=results_file,
+        verbose=verbose,
+        progress_callback_download=progress_callback_download,
+        pay_type=pay_type,
     )
 
 
@@ -216,23 +278,62 @@ def run_batch(
     if results_files is None:
         results_files = [f"mode_solver_batch_results_{i}.hdf5" for i in range(num_mode_solvers)]
 
-    def handle_mode_solver(index: int, progress: Progress, pbar: TaskID | None) -> Parallel | None:
+    if verbose:
+        console.log(f"[cyan]Running a batch of [deep_pink4]{num_mode_solvers} mode solvers.\n")
+
+        # Create the common folder before running the parallel computation
+        _ = Folder.create(folder_name=folder_name)
+
+    prepared_tasks: list[ModeSolverTask] | None = None
+    if execution_flexcredit_limit_enabled() and resolve_pay_type(None) != PayType.VGPU:
+        prepared_tasks = Parallel(n_jobs=max_workers, backend="threading")(
+            delayed(_create_and_upload_mode_solver_task)(
+                mode_solver=mode_solvers[i],
+                task_name=f"{task_name}_{i}",
+                mode_solver_name=f"mode_solver_batch_{i}",
+                folder_name=folder_name,
+                verbose=False,
+                progress_callback_upload=progress_callback_upload,
+            )
+            for i in range(num_mode_solvers)
+        )
+        reservations: dict[str, float] = {}
+        for task in prepared_tasks:
+            solver_id = task._execution_flexcredit_task_id()
+            reservations[solver_id] = task._estimate_cost_info(verbose=False).maximum
+        reserve_execution_flexcredit_costs(reservations)
+
+    def handle_mode_solver(
+        index: int, progress: Progress | None, pbar: TaskID | None
+    ) -> ModeSolverData | None:
+        prepared_task = None if prepared_tasks is None else prepared_tasks[index]
         retries = 0
         while retries <= max_retries:
             try:
-                result = run(
-                    mode_solver=mode_solvers[index],
-                    task_name=f"{task_name}_{index}",
-                    mode_solver_name=f"mode_solver_batch_{index}",
-                    folder_name=folder_name,
+                if prepared_task is None:
+                    task = _create_and_upload_mode_solver_task(
+                        mode_solver=mode_solvers[index],
+                        task_name=f"{task_name}_{index}",
+                        mode_solver_name=f"mode_solver_batch_{index}",
+                        folder_name=folder_name,
+                        verbose=False,
+                        progress_callback_upload=progress_callback_upload,
+                    )
+                else:
+                    task = prepared_task
+                    prepared_task = None
+                result = _start_and_monitor_mode_solver_task(
+                    task=task,
                     results_file=results_files[index],
                     verbose=False,
-                    progress_callback_upload=progress_callback_upload,
                     progress_callback_download=progress_callback_download,
+                    verbose_cache=verbose,
                 )
                 if verbose:
                     progress.update(pbar, advance=1)
                 return result
+            except FlexCreditLimitExceededError:
+                raise
             except Exception as e:
                 console.log(f"Error in mode solver {index}: {e!s}")
                 if retries < max_retries:
@@ -246,11 +347,6 @@ def run_batch(
         return None
 
     if verbose:
-        console.log(f"[cyan]Running a batch of [deep_pink4]{num_mode_solvers} mode solvers.\n")
-
-        # Create the common folder before running the parallel computation
-        _ = Folder.create(folder_name=folder_name)
-
         with Progress(console=console) as progress:
             pbar = progress.add_task("Status:", total=num_mode_solvers)
             results = Parallel(n_jobs=max_workers, backend="threading")(
@@ -271,21 +367,21 @@ class ModeSolverTask(ResourceLifecycle, Submittable, extra="allow"):
     """Interface for managing the running of a :class:`.ModeSolver` task on server."""
 
     task_id: str | None = Field(
-        None,
+        default=None,
         title="task_id",
         description="Task ID number, set when the task is created, leave as None.",
         alias="refId",
     )
 
     solver_id: str | None = Field(
-        None,
+        default=None,
         title="solver",
         description="Solver ID number, set when the task is created, leave as None.",
         alias="id",
     )
 
     real_flex_unit: float | None = Field(
-        None, title="real FlexCredits", description="Billed FlexCredits.", alias="charge"
+        default=None, title="real FlexCredits", description="Billed FlexCredits.", alias="charge"
     )
 
     created_at: datetime | None = Field(
@@ -293,20 +389,20 @@ class ModeSolverTask(ResourceLifecycle, Submittable, extra="allow"):
     )
 
     status: str | None = Field(
-        None,
+        default=None,
         title="status",
         description="Mode solver task status.",
     )
 
     file_type: str | None = Field(
-        None,
+        default=None,
         title="file_type",
         description="File type used to upload the mode solver.",
         alias="fileType",
     )
 
     mode_solver: ModeSolver | None = Field(
-        None,
+        default=None,
         title="mode_solver",
         description="Mode solver being run by this task.",
     )
@@ -337,6 +433,10 @@ class ModeSolverTask(ResourceLifecycle, Submittable, extra="allow"):
         :class:`ModeSolverTask`
             :class:`ModeSolverTask` object containing information about the created task.
         """
+        assert_no_protected_media(
+            mode_solver,
+            "direct ModeSolver web execution",
+        )
         folder = Folder.get(folder_name, create=True)
 
         mode_solver.validate_pre_upload()
@@ -443,6 +543,10 @@ class ModeSolverTask(ResourceLifecycle, Submittable, extra="allow"):
         progress_callback : Callable[[float], None] = None
             Optional callback function called while uploading the data.
         """
+        assert_no_protected_media(
+            self.mode_solver,
+            "direct ModeSolver web execution",
+        )
         mode_solver = self.mode_solver.copy()
 
         sim = mode_solver.simulation
@@ -486,12 +590,34 @@ class ModeSolverTask(ResourceLifecycle, Submittable, extra="allow"):
         The mode solver must be uploaded to the server with the :meth:`ModeSolverTask.upload` method
         before this step.
         """
+        assert_no_protected_media(self.mode_solver, "direct ModeSolver web execution")
+
+        resolved_pay_type = resolve_pay_type(pay_type)
+        if execution_flexcredit_limit_enabled() and resolved_pay_type != PayType.VGPU:
+            solver_id = self._execution_flexcredit_task_id()
+            if not execution_flexcredit_cost_reserved(solver_id):
+                estimate = self._estimate_cost_info(verbose=False)
+                reserve_execution_flexcredit_costs({solver_id: estimate.maximum})
         http.post(
             f"{MODESOLVER_API}/{self.task_id}/{self.solver_id}/run",
             {
                 "enableCaching": config.web.enable_caching,
-                "payType": resolve_pay_type(pay_type).value,
+                "payType": resolved_pay_type.value,
             },
+        )
+
+    def _execution_flexcredit_task_id(self) -> str:
+        """Return the billable mode task id used by estimation and reservation."""
+        if self.solver_id is None:
+            raise WebError("Cannot enforce the execution FlexCredit limit without a solver id.")
+        return self.solver_id
+
+    def _estimate_cost_info(self, verbose: bool = True) -> task_api.FlexCreditEstimate:
+        """Estimate the maximum cost of the billable mode task before it starts."""
+        return task_api.estimate_cost_info(
+            self._execution_flexcredit_task_id(),
+            verbose=verbose,
+            is_final_billed_cost=True,
         )
 
     def delete(self) -> None:
@@ -614,6 +740,10 @@ class ModeSolverTask(ResourceLifecycle, Submittable, extra="allow"):
         :class:`.ModeSolverData`
             Mode solver data with the calculated results.
         """
+        assert_no_protected_media(
+            self.mode_solver,
+            "direct ModeSolver web execution",
+        )
 
         file = None
         try:
@@ -652,11 +782,8 @@ class ModeSolverTask(ResourceLifecycle, Submittable, extra="allow"):
             update={"monitor": self.mode_solver.to_mode_solver_monitor(name=MODE_MONITOR_NAME)}
         )
 
-        self.mode_solver._cached_properties["data_raw"] = data
-
-        # Perform symmetry expansion
-        self.mode_solver._cached_properties.pop("data", None)
-        return self.mode_solver.data
+        self.mode_solver._patch_data(data)
+        return self.mode_solver._data
 
     def get_log(
         self,

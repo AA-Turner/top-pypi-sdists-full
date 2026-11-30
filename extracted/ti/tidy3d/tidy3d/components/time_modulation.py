@@ -7,14 +7,14 @@ from math import isclose
 from typing import TYPE_CHECKING
 
 import numpy as np
-from pydantic import Field, PositiveFloat, field_validator, model_validator
+from flexcompute.core.validation import raise_first_error
+from pydantic import Field, PositiveFloat, field_validator
 
 from tidy3d.constants import HERTZ, RADIAN
 from tidy3d.exceptions import ValidationError
 
 from .base import Tidy3dBaseModel, cached_property
 from .data.data_array import SpatialDataArray
-from .data.validators import validate_no_nans
 from .time import AbstractTimeDependence
 from .types import InterpMethod
 
@@ -138,26 +138,41 @@ class SpaceModulation(AbstractSpaceModulation):
     """
 
     amplitude: float | SpatialDataArray = Field(
-        1,
+        default=1,
         title="Amplitude of modulation in space",
         description="Amplitude of modulation that can vary spatially. "
         "It takes the unit of whatever is being modulated.",
     )
 
     phase: float | SpatialDataArray = Field(
-        0,
+        default=0,
         title="Phase of modulation in space",
         description="Phase of modulation that can vary spatially.",
         json_schema_extra={"units": RADIAN},
     )
 
     interp_method: InterpMethod = Field(
-        "nearest",
+        default="nearest",
         title="Interpolation method",
         description="Method of interpolation to use to obtain values at spatial locations on the Yee grids.",
     )
 
-    _no_nans = validate_no_nans("amplitude", "phase")
+    # These two field adapters stay in the client while the other time-modulation rules run
+    # through the shared construction path: the docstring generator builds a default
+    # SpaceModulation() at import, and translating it there would load the mirror modules
+    # at `import tidy3d` (plan P5). The rules themselves live once, in core.
+    @field_validator("amplitude", "phase")
+    @classmethod
+    def _no_nans(
+        cls, val: float | SpatialDataArray, info: FieldValidationInfo
+    ) -> float | SpatialDataArray:
+        """Reject NaN in the amplitude or phase."""
+        from flexcompute.em.material.time_modulation.validation import (
+            validate_no_nan_field,
+        )
+
+        raise_first_error(validate_no_nan_field(val, info.field_name), ValidationError)
+        return val
 
     @field_validator("amplitude", "phase")
     @classmethod
@@ -165,8 +180,11 @@ class SpaceModulation(AbstractSpaceModulation):
         cls, val: float | SpatialDataArray, info: FieldValidationInfo
     ) -> float | SpatialDataArray:
         """Assert that the amplitude is real."""
-        if np.iscomplexobj(val):
-            raise ValidationError(f"'{info.field_name}' must be real.")
+        from flexcompute.em.material.time_modulation.validation import (
+            validate_real_field,
+        )
+
+        raise_first_error(validate_real_field(val, info.field_name), ValidationError)
         return val
 
     @cached_property
@@ -221,13 +239,13 @@ class SpaceTimeModulation(Tidy3dBaseModel):
         \\delta \\epsilon(r, t) = \\Re[amp\\_time(t) \\cdot amp\\_space(r)]
     """
 
-    space_modulation: SpaceModulationType = Field(
+    space_modulation: SpaceModulation = Field(
         default_factory=SpaceModulation,
         title="Space modulation",
         description="Space modulation part from the separable SpaceTimeModulation.",
     )
 
-    time_modulation: TimeModulationType = Field(
+    time_modulation: ContinuousWaveTimeModulation = Field(
         title="Time modulation",
         description="Time modulation part from the separable SpaceTimeModulation.",
     )
@@ -270,31 +288,18 @@ class ModulationSpec(Tidy3dBaseModel):
     """
 
     permittivity: SpaceTimeModulation | None = Field(
-        None,
+        default=None,
         title="Space-time modulation of relative permittivity",
         description="Space-time modulation of relative permittivity at infinite frequency "
         "applied on top of the base permittivity at infinite frequency.",
     )
 
     conductivity: SpaceTimeModulation | None = Field(
-        None,
+        default=None,
         title="Space-time modulation of conductivity",
         description="Space-time modulation of electric conductivity "
         "applied on top of the base conductivity.",
     )
-
-    @model_validator(mode="after")
-    def _check_same_modulation_frequency(self) -> Self:
-        """Assert same time-modulation applied to permittivity and conductivity."""
-        if self.conductivity is not None and self.permittivity is not None:
-            if self.conductivity.time_modulation != self.permittivity.time_modulation:
-                self._raise_validation_error_at_loc(
-                    ValidationError(
-                        "'permittivity' and 'conductivity' should have the same time modulation."
-                    ),
-                    "conductivity",
-                )
-        return self
 
     @cached_property
     def applied_modulation(self) -> bool:

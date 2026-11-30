@@ -258,7 +258,7 @@ void CascadeBuilder::BuildCascades(Schedule *refSchedule, Schedule *fallbackSche
             }
 
             // Get the size of the FeatureMap buffers between current and neighbouring Ops
-            auto currentOfm = currentOp->SubOps().empty() ? currentOp->OFM() : currentOp->SubOps().back()->OFM();
+            auto currentOfm = currentOp->GroupOFM();
             int opFullIfmSize = currentIfm->tensor->AllocationSizeBytes();
             int opFullOfmSize = currentOfm->tensor->AllocationSizeBytes();
 
@@ -444,7 +444,7 @@ bool CascadeBuilder::CanReuseCascadeRollingBuffer(const SchedulerOperation *op, 
     }
 
     const auto *ifmConn = op->IFM(op->PrimaryIfmIndex());
-    const auto *ofmConn = op->SubOps().empty() ? op->OFM() : op->SubOps().back()->OFM();
+    const auto *ofmConn = op->GroupOFM();
     if ( !LiveRangeGraph::CanReuseIFMTensors(ifmConn->tensor.get(), ofmConn->tensor.get()) )
     {
         return false;

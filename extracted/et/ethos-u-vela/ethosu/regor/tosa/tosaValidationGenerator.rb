@@ -88,6 +88,8 @@ REGOR_OP_NAMES = {
   'COND_IF':  'OpType::If',
   'WHILE_LOOP': 'OpType::While',
   'CUSTOM': 'OpType::Custom',
+  'VARIABLE_READ': 'OpType::VariableRead',
+  'VARIABLE_WRITE': 'OpType::VariableWrite',
     #'FFT2D',      'OpType::CurrentlyUnsupported',
     #'RFFT2D',     'OpType::CurrentlyUnsupported',
     #'ERF',        'OpType::CurrentlyUnsupported',

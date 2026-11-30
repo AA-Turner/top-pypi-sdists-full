@@ -172,7 +172,7 @@ def process_regor(
         show_cpu_operations,
     )
     if enable_debug_db:
-        stats_writer.write_regor_db(compiled_model.opt_database, output_basename)
+        stats_writer.write_regor_db(compiled_model.opt_database, output_basename, input_format=fmt.lower())
 
 
 def find_subgraph_with_command_stream_order(nng, idx):
@@ -270,7 +270,7 @@ def generate_supported_ops():
             "",
             "| Operator | TOSA Constraints |",
             "| --- | --- |",
-            "| ABS | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints) |",
+            "| ABS | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-abs-constraints) |",
             "| ADD | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints) |",
             "| ARGMAX | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-argmax-constraints) |",
             "| ARITHMETIC_RIGHT_SHIFT | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-arithmetic_right_shift-constraints) |",
@@ -285,9 +285,9 @@ def generate_supported_ops():
             "| IDENTITY | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-identity-constraints) |",
             "| LOGICAL_LEFT_SHIFT | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-logical_left_shift-constraints) |",
             "| MATMUL | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-matmul-constraints) |",
-            "| MAXIMUM | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints) |",
+            "| MAXIMUM | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-maximum-constraints) |",
             "| MAX_POOL2D | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-max_pool2d-constraints) |",
-            "| MINIMUM | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints) |",
+            "| MINIMUM | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-minimum-constraints) |",
             "| MUL | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints) |",
             "| NEGATE | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints) |",
             "| PAD | [Generic](#ethos-u55-and-ethos-u65-tosa-generic-constraints), [Specific](#ethos-u55-and-ethos-u65-tosa-pad-constraints) |",
@@ -321,6 +321,13 @@ def generate_supported_ops():
             "- For TOSA operators, CPU fallback is not supported.",
             "",
             "## Ethos-U55 and Ethos-U65 TOSA Specific Operator Constraints",
+            "",
+            "### Ethos-U55 and Ethos-U65 TOSA ABS Constraints",
+            "",
+            "This is a list of constraints that the ABS operator must satisfy in order to be scheduled on the NPU.",
+            "",
+            "- Datatypes: uint8, int8 and int16 only",
+            "- Int32 intermediate TOSA tensors are supported only if RESCALE fusion produces an NPU operation with uint8, int8 or int16 inputs and output",
             "",
             "### Ethos-U55 and Ethos-U65 TOSA ARITHMETIC_RIGHT_SHIFT Constraints",
             "",
@@ -358,6 +365,20 @@ def generate_supported_ops():
             "- Tensor axis: N any, HWC in range 1..65536",
             "- Kernel size: 1 <= kernel_x*kernel_y <= 65536 and 1 <= kernel_y <= 256",
             "- Kernel stride: 1 <= stride <= 3",
+            "",
+            "### Ethos-U55 and Ethos-U65 TOSA MINIMUM Constraints",
+            "",
+            "This is a list of constraints that the MINIMUM operator must satisfy in order to be scheduled on the NPU.",
+            "",
+            "- Datatypes: uint8, int8 and int16 only",
+            "- Int32 intermediate TOSA tensors are supported only if RESCALE fusion produces an NPU operation with uint8, int8 or int16 inputs and output",
+            "",
+            "### Ethos-U55 and Ethos-U65 TOSA MAXIMUM Constraints",
+            "",
+            "This is a list of constraints that the MAXIMUM operator must satisfy in order to be scheduled on the NPU.",
+            "",
+            "- Datatypes: uint8, int8 and int16 only",
+            "- Int32 intermediate TOSA tensors are supported only if RESCALE fusion produces an NPU operation with uint8, int8 or int16 inputs and output",
             "",
             "### Ethos-U55 and Ethos-U65 TOSA ARGMAX Constraints",
             "",
@@ -783,6 +804,7 @@ def get_compiler_config(
     disable_ifm_reuse: bool,
     cop_format: str,
     separate_io_regions: bool,
+    separate_persistent_region: bool,
     cpu_tensor_alignment: int,
     tensor_allocator: str,
     softmax_int16_neg_exp_range: float,
@@ -823,6 +845,8 @@ def get_compiler_config(
     config = config.rstrip("|") + "\n"
     if separate_io_regions:
         config += "separate_io_regions=true\n"
+    if separate_persistent_region:
+        config += "separate_persistent_region=true\n"
     config += f"cpu_tensor_alignment={cpu_tensor_alignment}\n"
     config += f"tensor_allocator={tensor_allocator}\n"
 
@@ -1127,6 +1151,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Use separate regions for input and output tensors (implies COP2 driver actions format)",
     )
+    parser.add_argument(
+        "--separate-persistent-region",
+        action="store_true",
+        help="Allocate persistent (variable) tensors in a separate region (requires raw output format)",
+    )
 
     # experimental options
     parser.add_argument(
@@ -1170,6 +1199,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.cop_format == "COP1" and args.separate_io_regions:
         parser.error("Driver actions format 'COP2' is required for --separate-io-regions")
+
+    if args.separate_persistent_region and args.output_format != "raw":
+        parser.error("Output format 'raw' is required for --separate-persistent-region")
 
     if not (0 < args.experimental_softmax_int16_neg_exp_range < 65535):
         parser.error(
@@ -1308,6 +1340,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             args.disable_ifm_reuse,
             args.cop_format,
             args.separate_io_regions,
+            args.separate_persistent_region,
             args.cpu_tensor_alignment,
             args.tensor_allocator,
             args.experimental_softmax_int16_neg_exp_range,

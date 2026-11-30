@@ -7,6 +7,7 @@ ctypes because the C winapi only supports basic notifications with a title and m
 This backend therefore requires interaction with the Windows Runtime and uses the winrt
 package with compiled components.
 """
+
 from __future__ import annotations
 
 import logging
@@ -14,8 +15,7 @@ import sys
 import winreg
 import asyncio
 from collections.abc import Callable
-from typing import TypeVar
-from typing_extensions import ParamSpec
+from typing import ParamSpec, TypeVar
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from winrt.system import Object as WinRTObject
@@ -96,7 +96,7 @@ class WinRTDesktopNotifier(DesktopNotifierBackend):
             self.app_id = app_name
             register_hkey(app_id=app_name, app_name=app_name, app_icon=app_icon)
 
-        notifier = self.manager.create_toast_notifier_with_id(self.app_id)
+        notifier = self.manager.create_toast_notifier(self.app_id)
 
         if not notifier:
             raise RuntimeError(f"Could not get ToastNotifier for app_id: {self.app_id}")
@@ -237,8 +237,6 @@ class WinRTDesktopNotifier(DesktopNotifierBackend):
         if not sender:
             return
 
-        notification = self._clear_notification_from_cache(sender.tag)
-
         if not boxed_activated_args:
             return
 
@@ -246,16 +244,14 @@ class WinRTDesktopNotifier(DesktopNotifierBackend):
         action_id = activated_args.arguments
 
         if action_id == DEFAULT_ACTION:
-            self.handle_clicked(sender.tag, notification)
-
+            self.handle_clicked(sender.tag)
         elif action_id == REPLY_ACTION and activated_args.user_input:
             boxed_reply = activated_args.user_input[REPLY_TEXTBOX_NAME]
             reply = unbox_string(boxed_reply)
-            self.handle_replied(sender.tag, reply, notification)
-
+            self.handle_replied(sender.tag, reply)
         elif action_id.startswith(BUTTON_ACTION_PREFIX):
             button_id = action_id.replace(BUTTON_ACTION_PREFIX, "")
-            self.handle_button(sender.tag, button_id, notification)
+            self.handle_button(sender.tag, button_id)
 
     def _on_dismissed(
         self,
@@ -265,13 +261,11 @@ class WinRTDesktopNotifier(DesktopNotifierBackend):
         if not sender:
             return
 
-        notification = self._clear_notification_from_cache(sender.tag)
-
         if (
             dismissed_args
             and dismissed_args.reason == ToastDismissalReason.USER_CANCELED
         ):
-            self.handle_dismissed(sender.tag, notification)
+            self.handle_dismissed(sender.tag)
 
     def _on_failed(
         self, sender: ToastNotification | None, failed_args: ToastFailedEventArgs | None
@@ -294,20 +288,18 @@ class WinRTDesktopNotifier(DesktopNotifierBackend):
         Asynchronously removes a notification from the notification center.
         """
         if self.manager.history:
-            self.manager.history.remove_grouped_tag_with_id(
-                identifier, DEFAULT_GROUP, self.app_id
-            )
+            self.manager.history.remove(identifier, DEFAULT_GROUP, self.app_id)
 
     async def _clear_all(self) -> None:
         """
         Asynchronously clears all notifications from notification center.
         """
         if self.manager.history:
-            self.manager.history.clear_with_id(self.app_id)
+            self.manager.history.clear(self.app_id)
 
     async def get_current_notifications(self) -> list[str]:
         if self.manager.history:
-            notifications = self.manager.history.get_history_with_id(self.app_id)
+            notifications = self.manager.history.get_history(self.app_id)
             return [n.tag for n in notifications]
         return await super().get_current_notifications()
 
@@ -328,7 +320,7 @@ class WinRTDesktopNotifier(DesktopNotifierBackend):
         }
         # Custom audio is support only starting with the Windows 10 Anniversary update.
         # See https://learn.microsoft.com/en-us/windows/apps/design/shell/tiles-and-notifications/custom-audio-on-toasts#add-the-custom-audio.
-        if sys.getwindowsversion().build >= 1607:  # type:ignore[attr-defined]
+        if sys.getwindowsversion().build >= 1607:  # type: ignore[attr-defined]
             capabilities.add(Capability.SOUND_FILE)
 
         return frozenset(capabilities)

@@ -28,6 +28,7 @@ from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
     ListNamespacesPaginator,
+    ListStorageLensConfigurationsPaginator,
     ListTableBucketsPaginator,
     ListTableMigrationsPaginator,
     ListTablesPaginator,
@@ -41,6 +42,7 @@ from .type_defs import (
     CreateTableRequestTypeDef,
     CreateTableResponseTypeDef,
     DeleteNamespaceRequestTypeDef,
+    DeleteStorageLensConfigurationRequestTypeDef,
     DeleteTableBucketEncryptionRequestTypeDef,
     DeleteTableBucketMetricsConfigurationRequestTypeDef,
     DeleteTableBucketPolicyRequestTypeDef,
@@ -51,8 +53,12 @@ from .type_defs import (
     DeleteTableRequestTypeDef,
     DisassociateTableReplicationRequestTypeDef,
     EmptyResponseMetadataTypeDef,
+    GetChannelRequestTypeDef,
+    GetChannelResponseTypeDef,
     GetNamespaceRequestTypeDef,
     GetNamespaceResponseTypeDef,
+    GetStorageLensConfigurationRequestTypeDef,
+    GetStorageLensConfigurationResponseTypeDef,
     GetTableBucketEncryptionRequestTypeDef,
     GetTableBucketEncryptionResponseTypeDef,
     GetTableBucketLoggingRequestTypeDef,
@@ -95,6 +101,8 @@ from .type_defs import (
     GetTableStorageClassResponseTypeDef,
     ListNamespacesRequestTypeDef,
     ListNamespacesResponseTypeDef,
+    ListStorageLensConfigurationsRequestTypeDef,
+    ListStorageLensConfigurationsResponseTypeDef,
     ListTableBucketsRequestTypeDef,
     ListTableBucketsResponseTypeDef,
     ListTableMigrationsRequestTypeDef,
@@ -103,6 +111,10 @@ from .type_defs import (
     ListTablesResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
+    PutRowsRequestTypeDef,
+    PutRowsResponseTypeDef,
+    PutStorageLensConfigurationRequestTypeDef,
+    PutStorageLensConfigurationResponseTypeDef,
     PutTableBucketEncryptionRequestTypeDef,
     PutTableBucketLoggingRequestTypeDef,
     PutTableBucketMaintenanceConfigurationRequestTypeDef,
@@ -145,6 +157,7 @@ class Exceptions(BaseClientExceptions):
     InternalServerErrorException: type[BotocoreClientError]
     MethodNotAllowedException: type[BotocoreClientError]
     NotFoundException: type[BotocoreClientError]
+    ServiceUnavailableException: type[BotocoreClientError]
     TooManyRequestsException: type[BotocoreClientError]
 
 class S3TablesClient(BaseClient):
@@ -230,6 +243,16 @@ class S3TablesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/delete_namespace.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#delete_namespace)
+        """
+
+    def delete_storage_lens_configuration(
+        self, **kwargs: Unpack[DeleteStorageLensConfigurationRequestTypeDef]
+    ) -> EmptyResponseMetadataTypeDef:
+        """
+        Deletes an Amazon S3 Storage Lens for Tables configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/delete_storage_lens_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#delete_storage_lens_configuration)
         """
 
     def delete_table(
@@ -323,6 +346,14 @@ class S3TablesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#disassociate_table_replication)
         """
 
+    def get_channel(self, **kwargs: Unpack[GetChannelRequestTypeDef]) -> GetChannelResponseTypeDef:
+        """
+        Gets the current state of a table's channel in Amazon S3 Tables.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_channel.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#get_channel)
+        """
+
     def get_namespace(
         self, **kwargs: Unpack[GetNamespaceRequestTypeDef]
     ) -> GetNamespaceResponseTypeDef:
@@ -331,6 +362,16 @@ class S3TablesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_namespace.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#get_namespace)
+        """
+
+    def get_storage_lens_configuration(
+        self, **kwargs: Unpack[GetStorageLensConfigurationRequestTypeDef]
+    ) -> GetStorageLensConfigurationResponseTypeDef:
+        """
+        Gets an Amazon S3 Storage Lens for Tables configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_storage_lens_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#get_storage_lens_configuration)
         """
 
     def get_table(self, **kwargs: Unpack[GetTableRequestTypeDef]) -> GetTableResponseTypeDef:
@@ -547,6 +588,17 @@ class S3TablesClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#list_namespaces)
         """
 
+    def list_storage_lens_configurations(
+        self, **kwargs: Unpack[ListStorageLensConfigurationsRequestTypeDef]
+    ) -> ListStorageLensConfigurationsResponseTypeDef:
+        """
+        Lists the Amazon S3 Storage Lens for Tables configurations in your account
+        whose home Region is the Region that you send the request to.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/list_storage_lens_configurations.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#list_storage_lens_configurations)
+        """
+
     def list_table_buckets(
         self, **kwargs: Unpack[ListTableBucketsRequestTypeDef]
     ) -> ListTableBucketsResponseTypeDef:
@@ -584,6 +636,26 @@ class S3TablesClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/list_tags_for_resource.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#list_tags_for_resource)
+        """
+
+    def put_rows(self, **kwargs: Unpack[PutRowsRequestTypeDef]) -> PutRowsResponseTypeDef:
+        """
+        The <code>PutRows</code> operation writes rows to a channel of a table in
+        Amazon S3 Tables, so that you can stream data into the table.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/put_rows.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#put_rows)
+        """
+
+    def put_storage_lens_configuration(
+        self, **kwargs: Unpack[PutStorageLensConfigurationRequestTypeDef]
+    ) -> PutStorageLensConfigurationResponseTypeDef:
+        """
+        Creates a new Amazon S3 Storage Lens for Tables configuration, or replaces an
+        existing configuration that has the same ID.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/put_storage_lens_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#put_storage_lens_configuration)
         """
 
     def put_table_bucket_encryption(
@@ -774,6 +846,17 @@ class S3TablesClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_namespaces"]
     ) -> ListNamespacesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3tables/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3tables/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_storage_lens_configurations"]
+    ) -> ListStorageLensConfigurationsPaginator:
         """
         Create a paginator for an operation.
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 import numpy as np
+from flexcompute.em.material.medium import limits as _limits
 
 # fundamental constants (https://physics.nist.gov)
 C_0 = 2.99792458e14
@@ -79,7 +80,7 @@ dp_eps = np.finfo(np.float64).eps
 Double floating point precision.
 """
 
-fp_eps = np.float64(np.finfo(np.float32).eps)
+fp_eps = np.float64(_limits.FP_EPS)
 """
 Floating point precision.
 """
@@ -313,7 +314,7 @@ LARGE_NUMBER = 1e10
 Large number used for comparing infinity.
 """
 
-LARGEST_FP_NUMBER = 1e38
+LARGEST_FP_NUMBER = _limits.LARGEST_FP_NUMBER
 """
 Largest number used for single precision floating point number.
 """
@@ -328,6 +329,12 @@ GLANCING_CUTOFF = 0.1
 """
 If ``angle_theta`` is within ``GLANCING_CUTOFF`` of an odd multiple of ``np.pi/2`` in an
 angled source or in mode spec, raise warning.
+"""
+
+DERIVED_STRUCTURE_INDEX = -2
+"""
+Structure-ownership index recorded for what the solver adds without an entry in
+``Simulation.structures``: lumped elements and automatic PEC frames. ``-1`` is the background.
 """
 
 UnitScaling = MappingProxyType(

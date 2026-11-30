@@ -7,6 +7,7 @@ from typing import Any
 from ...foundation.request_identity.surface import Surface
 from ...foundation.safe_warn import safe_warn as _diagnostics
 from .journal.journal import Journal
+from .ops.ignored_points import warn_recorded_ignored
 from .status_fields import StatusField
 
 # Eager, not lazy (review of #2056): first importing a module during
@@ -222,6 +223,8 @@ class DeliveryNoticesMixin:
                         f"{pending} write(s) are queued and the oldest has waited "
                         f"{int(waited // 60)} min: the server is not taking them",
                     )
+            # Points the drain recorded as ignored (steps already written with other values), once per key.
+            warn_recorded_ignored(self.journal.dir, self._my_runs)
             if not force and now - self._reported_at >= self.DELIVERY_REPORT_SECONDS:
                 self._report_delivery()
         except Exception:  # noqa: BLE001 -- a notice may never break a write

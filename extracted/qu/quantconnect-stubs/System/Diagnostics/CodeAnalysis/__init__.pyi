@@ -39,6 +39,13 @@ class ConstantExpectedAttribute(System.Attribute):
         ...
 
 
+class RequireNamedArgumentsAttribute(System.Attribute):
+    """This class has no documentation."""
+
+    def __init__(self) -> None:
+        ...
+
+
 class SuppressMessageAttribute(System.Attribute):
     """This class has no documentation."""
 

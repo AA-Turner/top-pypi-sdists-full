@@ -145,6 +145,7 @@ bool ReverseMask(const Operation *op)
     auto view = params->tensor->View();
     Shape axes = Shape(view.Buffer()->Data<int32_t>(), view.ViewShape().Elements());
     auto mask = ToReverseMask(axes, ofmConn->shape.Size());
+    mask.Unset(ReverseType::H, ReverseType::W);
     if ( mask != ReverseType::None )
     {
         Failure(op, fmt::format("Unsupported reverse mask."));

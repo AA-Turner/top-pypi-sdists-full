@@ -55,7 +55,11 @@ class AsyncISOTCPConnection:
     COTP_CR = 0xE0  # Connection Request
     COTP_CC = 0xD0  # Connection Confirm
     COTP_DR = 0x80  # Disconnect Request
+    COTP_DC = 0xC0  # Disconnect Confirm
     COTP_DT = 0xF0  # Data Transfer
+
+    # See ISOTCPConnection.DISCONNECT_CLOSE_TIMEOUT (#972).
+    DISCONNECT_CLOSE_TIMEOUT = 1.0
 
     # COTP parameter codes (ISO 8073)
     COTP_PARAM_PDU_SIZE = 0xC0
@@ -91,6 +95,10 @@ class AsyncISOTCPConnection:
         self._routing: bool = False
         self._subnet_id: int = 0
         self._routing_tsap: int = 0
+
+    def set_receive_timeout(self, timeout: float) -> None:
+        """Set how long a receive waits for data, in seconds, from now on."""
+        self.timeout = timeout
 
     def set_routing(self, subnet_id: int, dest_rack: int, dest_slot: int) -> None:
         """Configure S7 routing parameters for multi-subnet access (experimental)."""
@@ -128,17 +136,14 @@ class AsyncISOTCPConnection:
         if self._writer:
             try:
                 if self.connected:
-                    dr_pdu = struct.pack(
-                        ">BBHHBB",
-                        6,
-                        self.COTP_DR,
-                        self.dst_ref,
-                        self.src_ref,
-                        0x00,
-                        0x00,
-                    )
-                    self._writer.write(self._build_tpkt(dr_pdu))
-                    await self._writer.drain()
+                    # No COTP disconnect request: see ISOTCPConnection.disconnect() (#972).
+                    # Close our sending side and let the peer close its own first.
+                    if self._writer.can_write_eof():
+                        self._writer.write_eof()
+                    await self._await_peer_close()
+            except Exception:
+                pass
+            try:
                 self._writer.close()
                 await self._writer.wait_closed()
             except Exception:
@@ -148,6 +153,22 @@ class AsyncISOTCPConnection:
                 self._writer = None
                 self.connected = False
                 logger.info(f"Disconnected from {self.host}:{self.port}")
+
+    async def _await_peer_close(self) -> None:
+        """Wait, briefly, for the peer to close the connection after our FIN."""
+        if self._reader is None:
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + min(self.timeout, self.DISCONNECT_CLOSE_TIMEOUT)
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return
+            try:
+                if not await asyncio.wait_for(self._reader.read(1024), timeout=remaining):
+                    return  # the peer closed the connection
+            except (asyncio.TimeoutError, OSError):
+                return
 
     async def send_data(self, data: bytes) -> None:
         """Send data over ISO connection."""
@@ -372,7 +393,7 @@ class AsyncClient(ClientMixin):
         self._params = {
             Parameter.RemotePort: 102,
             Parameter.SendTimeout: 10,
-            Parameter.RecvTimeout: 3000,
+            Parameter.RecvTimeout: 5000,
             Parameter.SrcRef: 256,
             Parameter.DstRef: 0,
             Parameter.SrcTSap: 256,
@@ -460,6 +481,7 @@ class AsyncClient(ClientMixin):
             )
 
             await self.connection.connect()
+            self.connection.set_receive_timeout(self._receive_timeout())
 
             await self._setup_communication()
 
@@ -1420,7 +1442,7 @@ class AsyncClient(ClientMixin):
         """Get communication processor info (SZL 0x0131)."""
         if not self.get_connected():
             raise S7ConnectionError("Not connected to PLC")
-        return parse_cp_info_szl(await self.read_szl(0x0131, 0))
+        return parse_cp_info_szl(await self.read_szl(0x0131, 0x0001))
 
     async def get_order_code(self) -> S7OrderCode:
         """Get module order code and firmware version (SZL 0x0011)."""
@@ -1432,7 +1454,7 @@ class AsyncClient(ClientMixin):
         """Get protection settings (SZL 0x0232)."""
         if not self.get_connected():
             raise S7ConnectionError("Not connected to PLC")
-        return parse_protection_szl(await self.read_szl(0x0232, 0))
+        return parse_protection_szl(await self.read_szl(0x0232, 0x0004))
 
     # ---------------------------------------------------------------
     # Force I/O

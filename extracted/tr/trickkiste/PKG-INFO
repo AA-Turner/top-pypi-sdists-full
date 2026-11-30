@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: trickkiste
-Version: 0.3.10
+Version: 0.3.12
 Summary: Random useful stuff
 Project-URL: Repository, https://github.com/frans-fuerst/trickkiste
 Author-email: Frans Fürst <frans.fuerst+om-office@protonmail.com>
@@ -84,7 +84,9 @@ description (some even have a doctest!):
 * `tool_frame`, `FramedApp`: a tool's frame - a `Header` with the clock and a
   feedback button at its right end, the `StatusBar`; the app places the
   button, opens `FeedbackScreen` with its `FEEDBACK_WAYS` and copies a
-  right-clicked link (`HEADER_CSS`, `FEEDBACK_CSS`)
+  right-clicked link (`HEADER_CSS`, `FEEDBACK_CSS`);
+  Ctrl-Z suspends it, also under `uv run` / `uvx` (the whole process group
+  gets SIGSTOP after the terminal is restored, `fg` resumes it)
 * `package_version`: `v<version>` when installed, else `local checkout`
 
 ### std_suppress

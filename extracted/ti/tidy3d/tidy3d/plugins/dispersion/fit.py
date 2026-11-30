@@ -12,7 +12,6 @@ import scipy.optimize as opt
 from pydantic import Field, field_validator, model_validator
 from rich.progress import Progress
 
-from tidy3d._runtime import always_validate
 from tidy3d.components.base import Tidy3dBaseModel, cached_property
 from tidy3d.components.medium import AbstractMedium, PoleResidue
 from tidy3d.components.types import ArrayFloat1D
@@ -52,14 +51,15 @@ class DispersionFitter(Tidy3dBaseModel):
         description="Real part of the complex index of refraction.",
     )
 
-    k_data: ArrayFloat1D | None = Field(
-        None,
+    k_data: ArrayFloat1D = Field(
+        default_factory=lambda data: np.zeros_like(data["wvl_um"]),
         title="Extinction coefficient data",
-        description="Imaginary part of the complex index of refraction.",
+        description="Imaginary part of the complex index of refraction. If not provided, it is "
+        "zero at every wavelength.",
     )
 
     wvl_range: tuple[float | None, float | None] = Field(
-        (None, None),
+        default=(None, None),
         title="Wavelength range [wvl_min,wvl_max] for fitting",
         description="Truncate the wavelength, n and k data to the wavelength range '[wvl_min, "
         "wvl_max]' for fitting.",
@@ -82,11 +82,8 @@ class DispersionFitter(Tidy3dBaseModel):
         return self
 
     @model_validator(mode="after")
-    @always_validate
-    def _kdata_setup_and_length_match(self) -> Self:
-        """Validate the length of k_data, or setup k if it's None."""
-        if self.k_data is None:
-            object.__setattr__(self, "k_data", np.zeros_like(self.wvl_um))
+    def _kdata_length_match_wvl(self) -> Self:
+        """Validate k_data"""
         if self.k_data.shape != self.wvl_um.shape:
             raise ValidationError("The length of 'k_data' doesn't match 'wvl_um'.")
         return self
@@ -768,9 +765,8 @@ class DispersionFitter(Tidy3dBaseModel):
             raise ValueError("data must have either 2 or 3 rows (if k data)")
         if data.shape[-1] == 2:
             wvl_um, n_data = data.T
-            k_data = None
-        else:
-            wvl_um, n_data, k_data = data.T
+            return cls(wvl_um=wvl_um, n_data=n_data)
+        wvl_um, n_data, k_data = data.T
         return cls(wvl_um=wvl_um, n_data=n_data, k_data=k_data)
 
     @classmethod
@@ -799,9 +795,7 @@ class DispersionFitter(Tidy3dBaseModel):
         :class:`DispersionFitter`
             A :class:`DispersionFitter` instance.
         """
-        if eps_imag is None:
-            n, _ = AbstractMedium.eps_complex_to_nk(eps_real + 0j)
-            return cls(wvl_um=wvl_um, n_data=n, wvl_range=wvl_range)
+        eps_imag = 0.0 if eps_imag is None else eps_imag
         n, k = AbstractMedium.eps_complex_to_nk(eps_real + eps_imag * 1j)
         return cls(wvl_um=wvl_um, n_data=n, k_data=k, wvl_range=wvl_range)
 

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+from dreamscale_core.deploy_errors import wrong_wire
 from dreamscale_core.hy_vla_deploy import (
     ACTION_DIM,
     ACTION_HORIZON,
@@ -44,6 +45,12 @@ from dreamscale_core.hy_vla_deploy import (
     clean_instruction,
 )
 from dreamscale_transport.images import WireImage
+
+from dreamscale.deploy_bases.session import (
+    build_runtime_contract,
+    check_rtc,
+    parse_deployment_core,
+)
 
 # The model's 224x224 canvas, letterboxed as the checkpoint was trained (ImageOps.pad of
 # 1280x720 frames).
@@ -90,26 +97,20 @@ class HyVlaSessionDeployment:
     @classmethod
     def from_json(cls, data: Any) -> HyVlaSessionDeployment:
         """Strict on what it reads, tolerant of fields it doesn't (as ABC-VLA's)."""
-        if not isinstance(data, dict) or data.get("base_model") != HY_VLA_BASE_MODEL:
-            raise ValueError("the server returned no Hy-VLA deployment contract")
-        try:
-            result = cls(
-                **{key: data[key] for key in (
-                    "id", "preset", "state_dim", "action_dim", "action_horizon",
-                    "executed_actions", "action_hz", "action_space", "trained_rtc_max_delay",
-                    "rtc_method",
-                )},
-                cameras=tuple(HyVlaCamera.model_validate(camera) for camera in data["cameras"]),
-                arms=tuple(data["arms"]),
-                label_arm_pairs=tuple(
+        result = cls(**parse_deployment_core(
+            data, base_model=HY_VLA_BASE_MODEL, label="Hy-VLA",
+            keys=("preset", "action_horizon", "trained_rtc_max_delay", "rtc_method"),
+            camera=HyVlaCamera.model_validate,
+            extra=lambda data: {
+                "arms": tuple(data["arms"]),
+                "label_arm_pairs": tuple(
                     (label, arm) for label, arm in (data.get("label_arms") or ())
                 ),
-                history_offsets=tuple(data["history_offsets"]),
-                rtc_max_delay=data.get("rtc_max_delay"),
-                step=data.get("step"),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("incomplete Hy-VLA deployment contract") from error
+                "history_offsets": tuple(data["history_offsets"]),
+                "rtc_max_delay": data.get("rtc_max_delay"),
+                "step": data.get("step"),
+            },
+        ))
         trained = result.trained_rtc_max_delay
         labels = [label for label, _ in result.label_arm_pairs]
         if (
@@ -139,35 +140,24 @@ class HyVlaSessionDeployment:
             or not 1 <= len(result.cameras) <= MAX_CAMERAS
             or len({camera.feature for camera in result.cameras}) != len(result.cameras)
             or len(set(result.camera_keys)) != len(result.cameras)
-            or len(result.arms) != 2 or len(set(result.arms)) != 2
+            or len(result.arms) != 2
             or not all(isinstance(arm, str) and arm for arm in result.arms)
+            or len(set(result.arms)) != 2
             or len(result.label_arm_pairs) > MAX_LABELS
-            or labels != sorted(set(labels))
             or any(
                 not isinstance(label, str) or not label or label != clean_instruction(label)
                 or len(label) > MAX_INSTRUCTION_CHARS or arm not in result.arms
                 for label, arm in result.label_arm_pairs
             )
+            or labels != sorted(set(labels))
         ):
             raise ValueError("invalid Hy-VLA deployment shape or action contract")
         if result.preset == XARM7_PRESET and (
             tuple((camera.key, camera.feature) for camera in result.cameras) != XARM7_CAMERAS
             or result.arms != XARM7_ARMS
         ):
-            raise ValueError(
-                "the server's bimanual xArm 7 Hy-VLA deployment isn't the xArm 7 wire"
-            )
-        if result.rtc_method == "off":
-            if result.rtc_max_delay is not None:
-                raise ValueError("a Hy-VLA deployment with RTC off has no prefix cap")
-        elif result.rtc_method != "trained" or (
-            type(result.rtc_max_delay) is not int
-            or not 1 <= result.rtc_max_delay <= trained
-        ):
-            raise ValueError(
-                f"the server returned an unknown RTC setting {result.rtc_method!r} for this "
-                "Hy-VLA deployment"
-            )
+            raise wrong_wire("Hy-VLA", "Bimanual xArm 7")
+        check_rtc("Hy-VLA", result.rtc_method, result.rtc_max_delay, {"trained": trained})
         return result
 
     def express_committed(
@@ -214,33 +204,13 @@ def _encode(transforms: np.ndarray, gripper: np.ndarray) -> np.ndarray:
 
 
 def runtime_contract(resolved, deployment):
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, HyVlaSessionDeployment):
         deployment = HyVlaSessionDeployment.from_json(deployment)
-    trained = deployment.rtc_method == "trained"
-    # Pose rows: the robot waits for each chunk rather than holding a joint position.
-    hold = "wait"
-    expected = {
-        "backend": "pytorch",
-        "rtc": "on" if trained else "off",
-        "rtc_contract": TRAINED_RTC_CONTRACT if trained else None,
-        "action_hz": deployment.action_hz,
-        "chunk_size": deployment.executed_actions,
-        "action_dim": deployment.action_dim,
-        "action_space": deployment.action_space,
-        "hold_behavior": hold,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError("Hy-VLA runtime differs from the deployment's sealed contract")
-    return RuntimeContract(
-        action_hz=float(deployment.action_hz),
-        chunk_size=deployment.executed_actions,
-        action_dim=deployment.action_dim,
-        action_space=deployment.action_space,
-        hold_behavior=hold,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
+    return build_runtime_contract(
+        resolved, deployment, label="Hy-VLA",
+        rtc_contract=TRAINED_RTC_CONTRACT if deployment.rtc_method == "trained" else None,
+        # Pose rows: the robot waits for each chunk rather than holding a joint position.
+        hold_behavior="wait",
         wire_image=WIRE_IMAGE,
         history_ticks=deployment.history_offsets,
     )

@@ -24,6 +24,7 @@
 #include "architecture/architecture.hpp"
 #include "compiler/shape_util.hpp"
 #include "ethos_u85.hpp"
+#include "ethos_u85_interface.hpp"
 
 namespace regor
 {
@@ -172,9 +173,9 @@ int64_t EstimateMemoryTransfer(bool isRead, const ArchitectureMemory *memory, Te
     }
 
     int64_t bytesToTransfer = (elementsToTransfer * elementBits) / 8;
-    int burstLenBytes = std::min(memory->MaxBurstLength(), burstLen / 8);
+    int burstLenBytes = std::min(memory->MaxBurstLengthBytes(), burstLen / 8);
     assert(burstLenBytes > 0 && "Burst length cannot be zero");
-    return (bytesToTransfer * memory->MaxBurstLength()) / burstLenBytes;
+    return (bytesToTransfer * memory->MaxBurstLengthBytes()) / burstLenBytes;
 }
 
 int64_t MinimumIfmCycles(const PerformanceQuery &query)
@@ -644,17 +645,17 @@ ElementAccess EthosU85Performance::MeasureElementAccess(const PerformanceQuery &
                 int ifmIdx = GetUsageIndex(fmRecord.usage);
                 assert(size_t(ifmIdx) < std::size(fmRecord.access->ifmRead));
                 // If the feature map is a scalar it will be enocded and won't require any external read
-                if ( fmRecord.shape.Elements64() > 1 )
+                if ( fmRecord.fm.shape.Elements64() > 1 )
                 {
-                    Shape extIfmRounding = _arch->GetStorageRounding(fmRecord.format);
-                    fmRecord.access->ifmRead[ifmIdx] = Shape::RoundAway(fmRecord.shape, extIfmRounding).Elements64();
+                    Shape extIfmRounding = _arch->GetStorageRounding(fmRecord.fm.format);
+                    fmRecord.access->ifmRead[ifmIdx] = Shape::RoundAway(fmRecord.fm.shape, extIfmRounding).Elements64();
                 }
             }
             else
             {
                 assert(IsOFM(fmRecord.usage) && "Unexpected usage for external FM");
-                Shape extOfmRounding = _arch->GetStorageRounding(fmRecord.format);
-                fmRecord.access->ofmWrite = Shape::RoundAway(fmRecord.shape, extOfmRounding).Elements64();
+                Shape extOfmRounding = _arch->GetStorageRounding(fmRecord.fm.format);
+                fmRecord.access->ofmWrite = Shape::RoundAway(fmRecord.fm.shape, extOfmRounding).Elements64();
             }
         }
     }
@@ -715,14 +716,14 @@ ElementAccess EthosU85Performance::ElementTransferToBytes(const PerformanceQuery
             {
                 int ifmIdx = GetUsageIndex(fmRecord.usage);
                 assert(size_t(ifmIdx) < std::size(extAccess.ifmRead) && size_t(ifmIdx) < std::size(opInfo.ifm));
-                extAccess.ifmRead[ifmIdx] = EstimateMemoryTransfer(true, fmRecord.memory, fmRecord.format,
-                    DataTypeSizeBits(opInfo.ifm[ifmIdx].type), ifmBlock, fmRecord.shape, extAccess.ifmRead[ifmIdx]);
+                extAccess.ifmRead[ifmIdx] = EstimateMemoryTransfer(true, fmRecord.fm.memory, fmRecord.fm.format,
+                    DataTypeSizeBits(opInfo.ifm[ifmIdx].type), ifmBlock, fmRecord.fm.shape, extAccess.ifmRead[ifmIdx]);
             }
             else
             {
                 assert(IsOFM(fmRecord.usage) && "Unexpected usage for external FM");
-                extAccess.ofmWrite = EstimateMemoryTransfer(false, fmRecord.memory, fmRecord.format,
-                    DataTypeSizeBits(opInfo.ofm.type), ofmBlock, fmRecord.shape, extAccess.ofmWrite);
+                extAccess.ofmWrite = EstimateMemoryTransfer(false, fmRecord.fm.memory, fmRecord.fm.format,
+                    DataTypeSizeBits(opInfo.ofm.type), ofmBlock, fmRecord.fm.shape, extAccess.ofmWrite);
             }
         }
     }
@@ -762,38 +763,11 @@ int64_t EthosU85Performance::WeightDecodeCycles(
 
 float EthosU85Performance::ChannelBW(const ArchitectureMemory *mem, const MemChannel channel)
 {
-    assert(mem->PortsUsed() && mem->MaxBurstLength() && mem->Bandwidth() > 0 && mem->MaxReads() > 0);
-
-    int burstLenWords = std::max(mem->MaxBurstLength() / 16, 1);
-
-    float read_rb_lim;
-    int maxOutstanding;
-    int latency;
-    if ( channel == MemChannel::None )
-    {
-        latency = mem->ReadLatency();
-        maxOutstanding = mem->MaxReads();
-        read_rb_lim = std::numeric_limits<float>::max();
-    }
-    else if ( channel == MemChannel::Write )
-    {
-        maxOutstanding = mem->MaxWrites();
-        latency = mem->WriteLatency();
-        read_rb_lim = std::numeric_limits<float>::max();
-    }
-    else
-    {
-        maxOutstanding = mem->MaxReads();
-        latency = mem->ReadLatency();
-        auto channelIdx = std::max(static_cast<int>(channel) - 1, 0);
-        int channelRB = _arch->_channelRBs->at(channelIdx);
-        read_rb_lim = static_cast<float>(channelRB) / burstLenWords;
-    }
-
-    float transactionUtil = std::min(read_rb_lim, static_cast<float>(maxOutstanding * mem->PortsUsed() * 0.8));
-    float channelBW = std::min(mem->Bandwidth(), static_cast<float>(mem->MaxBurstLength() * transactionUtil / latency * 0.8));
-
-    return channelBW;
+    assert(mem);
+    const int WORD_SIZE_BYTES = 16;
+    unsigned bufferIndex = unsigned(channel) - 1u;
+    int bufferSize = bufferIndex < _arch->_channelRBs->size() ? (_arch->_channelRBs->at(bufferIndex) * WORD_SIZE_BYTES) : 0;
+    return _arch->EffectiveBandwidth(mem, (channel == MemChannel::Write), bufferSize);
 }
 
 void EthosU85Performance::InitDatabase(Database *optDB)
@@ -801,6 +775,7 @@ void EthosU85Performance::InitDatabase(Database *optDB)
     _db = optDB;
     _mainTable = _db->AddTable("perf_debug_main");
     _wdTable = _db->AddTable("perf_debug_wd");
+    int hwOpNamesTable = _db->AddTable("hw_op_names");
 
     std::vector<std::string> columns = {
         "mac_cycles",
@@ -820,6 +795,12 @@ void EthosU85Performance::InitDatabase(Database *optDB)
     }
     _db->AddColumns(_mainTable, std::move(columns));
     _db->AddColumns(_wdTable, {"wd_cycles"});
+    _db->AddColumns(hwOpNamesTable, {"name"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_CONV), {"NPU_OP_CONV"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_DEPTHWISE), {"NPU_OP_DEPTHWISE"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_POOL), {"NPU_OP_POOL"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_ELEMENTWISE), {"NPU_OP_ELEMENTWISE"});
+    _db->AddRow(hwOpNamesTable, int(npu::cmd0_opcode::NPU_OP_RESIZE), {"NPU_OP_RESIZE"});
 }
 
 void EthosU85Performance::RecordToDB(int opId)
@@ -928,12 +909,13 @@ EthosU85Performance::MeasureAccessCycles(const PerformanceQuery &query, const El
                 int ifmIdx = GetUsageIndex(fmRecord.usage);
                 assert(size_t(ifmIdx) < std::size(fmRecord.access->ifmRead));
                 channel = LookupChannel(opInfo.type, MakeTensorUsage(TensorUsage::IFM, ifmIdx), false);
-                channelTransferBytes[fmRecord.memory][channel][TransferGroup::FeatureMaps] += fmRecord.access->ifmRead[ifmIdx];
+                channelTransferBytes[fmRecord.fm.memory][channel][TransferGroup::FeatureMaps] += fmRecord.access->ifmRead[ifmIdx];
             }
             else
             {
                 assert(IsOFM(fmRecord.usage) && "Unexpected usage for external FM");
-                channelTransferBytes[fmRecord.memory][MemChannel::Write][TransferGroup::FeatureMaps] += fmRecord.access->ofmWrite;
+                channelTransferBytes[fmRecord.fm.memory][MemChannel::Write][TransferGroup::FeatureMaps] +=
+                    fmRecord.access->ofmWrite;
             }
         }
     }

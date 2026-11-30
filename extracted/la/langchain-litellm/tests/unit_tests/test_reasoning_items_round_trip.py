@@ -25,6 +25,7 @@ from langchain_litellm.chat_models.litellm import (
     _rejoin_split_reply,
 )
 from tests.utils import (
+    KEEPS_EVERY_UNSTREAMED_REASONING_ITEM,
     chat_completion_reply,
     function_call_item,
     message_item,
@@ -109,6 +110,15 @@ def _router(*deployments: dict[str, Any], **router: Any) -> ChatLiteLLMRouter:
 
 def _model(kind: str) -> ChatLiteLLM:
     return _base() if kind == "base" else _router()
+
+
+def _chained_model(kind: str) -> Any:
+    if kind == "base":
+        return _base(use_previous_response_id=True)
+    base = _router()
+    return ChatLiteLLMRouter(
+        router=base.router, model_name="gpt", use_previous_response_id=True
+    )
 
 
 def _run(llm: Any, mode: str, messages: list[Any]) -> Any:
@@ -198,6 +208,56 @@ def test_a_tool_loop_sends_the_reasoning_item_back(
     assert _sent_reasoning(requests[-1]) == [("rs_1", ENCRYPTED)]
     types = [item.get("type") for item in json.loads(requests[-1].content)["input"]]
     assert types.index("reasoning") < types.index("function_call")
+
+
+@pytest.mark.parametrize("kind", ["base", "router"])
+def test_a_chained_reply_keeps_its_encrypted_reasoning_item(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A chained reply's encrypted item remains available in the returned message."""
+    requests = serve_http(monkeypatch, REPLY)
+    llm = _chained_model(kind)
+    first = _first_turn(llm)
+    second = _run(
+        llm,
+        "invoke",
+        [
+            HumanMessage("weather?"),
+            first,
+            ToolMessage("Sunny", tool_call_id="call_Qx7wP2"),
+        ],
+    )
+
+    assert json.loads(requests[-1].content)["previous_response_id"] == "resp_1"
+    assert _sent_reasoning(requests[-1]) == []
+    kept = second.additional_kwargs["reasoning_items"]
+    assert [(item["id"], item["encrypted_content"]) for item in kept] == [
+        ("rs_1", ENCRYPTED)
+    ]
+
+
+@pytest.mark.parametrize("kind", ["base", "router"])
+def test_an_explicit_response_id_does_not_replay_full_history_reasoning(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """An explicit id leaves full history intact without replaying reasoning items."""
+    requests = serve_http(monkeypatch, REPLY)
+    first = _first_turn(_model(kind))
+    llm = _chained_model(kind)
+    history = [
+        HumanMessage("weather?"),
+        first,
+        ToolMessage("Sunny", tool_call_id="call_Qx7wP2"),
+    ]
+
+    llm.invoke(history, previous_response_id="resp_explicit")
+
+    request = requests[-1]
+    payload = json.loads(request.content)
+    assert payload["previous_response_id"] == "resp_explicit"
+    assert _sent_reasoning(request) == []
+    assert payload["input"][0]["content"][0]["text"] == "weather?"
+    assert any(item.get("type") == "function_call" for item in payload["input"])
 
 
 @pytest.mark.parametrize(
@@ -449,7 +509,15 @@ def test_an_item_from_elsewhere_stays_behind(
 @pytest.mark.parametrize(
     ("mode", "kept", "sent"),
     [
-        pytest.param("invoke", ["rs_2"], [("rs_2", "gAAAAB-2")], id="invoke"),
+        pytest.param(
+            "invoke",
+            *(
+                (["rs_1", "rs_2"], [])
+                if KEEPS_EVERY_UNSTREAMED_REASONING_ITEM
+                else (["rs_2"], [("rs_2", "gAAAAB-2")])
+            ),
+            id="invoke",
+        ),
         pytest.param("stream", ["rs_1", "rs_2"], [], id="stream"),
     ],
 )
@@ -457,7 +525,8 @@ def test_a_turn_with_several_items_goes_back_without_them(
     monkeypatch: pytest.MonkeyPatch, mode: str, kept: list[str], sent: list[Any]
 ) -> None:
     """litellm puts a turn's items ahead of its text and tool calls, which moves all
-    but a lone item. Unstreamed, litellm itself keeps only the last one."""
+    but a lone item. Unstreamed, litellm before 1.109 keeps only the last one, which
+    then goes back alone."""
     first_item = reasoning_item("rs_1", "Search first.", "gAAAAB-1")
     second_item = reasoning_item("rs_2", "Now the weather.", "gAAAAB-2")
     reply = responses_api_reply(first_item, second_item, message_item("On it."), CALL)
@@ -488,8 +557,14 @@ def test_a_turn_with_several_items_goes_back_without_them(
 def test_a_call_with_fallbacks_keeps_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     """A fallback may answer from another model, whose items no issuer accepts."""
     serve_http(monkeypatch, REPLY)
+    # use_responses_api refuses fallbacks, so the model names the Responses API.
+    llm = _base(
+        model=DEPLOYMENT,
+        use_responses_api=None,
+        model_kwargs={"fallbacks": ["openai/responses/gpt-5"]},
+    )
 
-    message = _first_turn(_base(model_kwargs={"fallbacks": ["openai/gpt-5"]}))
+    message = _first_turn(llm)
 
     assert "reasoning_items" not in message.additional_kwargs
 
@@ -531,6 +606,28 @@ def test_a_router_that_may_answer_elsewhere_keeps_nothing(
     message = _first_turn(llm())
 
     assert "reasoning_items" not in message.additional_kwargs
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    ("call", "kept"),
+    [({"reasoning_effort": "high"}, True), ({}, False)],
+    ids=["call-effort", "no-call-effort"],
+)
+def test_a_router_keeps_items_when_the_call_effort_replaces_a_deployment_effort(
+    monkeypatch: pytest.MonkeyPatch, mode: str, call: dict[str, Any], kept: bool
+) -> None:
+    """A deployment's own ``reasoning`` setting is one replay cannot place, unless
+    the call's reasoning_effort replaces it, as litellm's Router does."""
+    serve_http(monkeypatch, REPLY, EVENTS)
+    deployment = {"model": DEPLOYMENT, "api_key": KEY, "reasoning": {"effort": "low"}}
+    llm = ChatLiteLLMRouter(
+        router=_router(deployment).router, model_name="gpt", model_kwargs=call
+    )
+
+    message = _first_turn(llm, mode)
+
+    assert ("reasoning_items" in message.additional_kwargs) is kept
 
 
 def test_an_unmarked_item_never_reaches_a_request_without_an_issuer(

@@ -320,11 +320,28 @@ struct internal_while_attr_t
     END_FIELD_TABLE()
 };
 
+struct internal_scatter_attr_t
+{
+    // Only set when values_out retains values that must survive the indexed updates.
+    bool skip_values_copy = false;
+    BEGIN_FIELD_TABLE(internal_scatter_attr_t)
+        ATTR_FIELD(skip_values_copy, 0)
+    END_FIELD_TABLE()
+};
+
 struct double_round_shift_attr_t
 {
     int shift;
     BEGIN_FIELD_TABLE(double_round_shift_attr_t)
         ATTR_FIELD(shift, 0)
+    END_FIELD_TABLE()
+};
+
+struct variable_attr_t
+{
+    std::string name;
+    BEGIN_FIELD_TABLE(variable_attr_t)
+        ATTR_FIELD(name, 0)
     END_FIELD_TABLE()
 };
 

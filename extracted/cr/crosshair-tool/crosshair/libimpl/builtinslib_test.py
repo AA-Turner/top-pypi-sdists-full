@@ -41,7 +41,7 @@ from typing import (
 from unittest.mock import patch
 
 import pytest
-import z3  # type: ignore
+import typing_extensions
 
 from crosshair import smt, type_repo
 from crosshair.behavior_compare import compare_returns, summarize_execution
@@ -63,6 +63,7 @@ from crosshair.libimpl.builtinslib import (
     RealBasedSymbolicFloat,
     SymbolicArrayBasedUniformTuple,
     SymbolicBool,
+    SymbolicBoundedInt,
     SymbolicBoundedIntTuple,
     SymbolicByteArray,
     SymbolicBytes,
@@ -75,6 +76,7 @@ from crosshair.libimpl.builtinslib import (
     smt_not,
 )
 from crosshair.options import AnalysisOptionSet
+from crosshair.simplestructs import dict_items, dict_keys, dict_values
 from crosshair.statespace import (
     CANNOT_CONFIRM,
     CONFIRMED,
@@ -392,16 +394,16 @@ def test_int___pow___nonpositive_exponent():
         with NoTracing():
             base = SymbolicInt("base")
             exp = SymbolicInt("exp")
-            space.add(base.var == 3)
-            space.add(exp.var == -2)
+        space.add(base == 3)
+        space.add(exp == -2)
         assert deep_realize(base**exp) == 3**-2  # a float, not 0
         assert deep_realize(base**-2) == 3**-2  # concrete exponent
     with standalone_statespace as space:
         with NoTracing():
             base = SymbolicInt("base")
             exp = SymbolicInt("exp")
-            space.add(base.var == 0)
-            space.add(exp.var == 0)
+        space.add(base == 0)
+        space.add(exp == 0)
         assert deep_realize(base**exp) == 1  # 0**0 == 1, not 0
 
 
@@ -412,9 +414,9 @@ def test_int___pow___zero_exponent_keeps_base_symbolic():
         result = base**0
         with NoTracing():
             assert result == 1
-            # x ** 0 is 1 for every x, so the base need not be realized.
-            assert space.is_possible(base.var == 5)
-            assert space.is_possible(base.var == 7)
+        # x ** 0 is 1 for every x, so the base need not be realized.
+        assert space.is_possible(base == 5)
+        assert space.is_possible(base == 7)
 
 
 def test_int___pow___large_exponent_realizes():
@@ -424,8 +426,8 @@ def test_int___pow___large_exponent_realizes():
         with NoTracing():
             base = SymbolicInt("base")
             exp = SymbolicInt("exp")
-            space.add(base.var == 392)
-            space.add(exp.var == 215)
+        space.add(base == 392)
+        space.add(exp == 215)
         assert deep_realize(base**exp) == 392**215
 
 
@@ -434,8 +436,8 @@ def test_int___pow___astronomical_exponent_is_unsupported():
         with NoTracing():
             base = SymbolicInt("base")
             exp = SymbolicInt("exp")
-            space.add(base.var == 2)
-            space.add(exp.var == 5_000_000)
+        space.add(base == 2)
+        space.add(exp == 5_000_000)
         with pytest.raises(CrosshairUnsupported):
             deep_realize(base**exp)
 
@@ -444,8 +446,7 @@ def test_int_eq_ieee_negative_zero():
     # Regression for the unsound `sampled_from([0, 0.0])` uniqueness bug: when an
     # int is compared against a PreciseIeeeSymbolicFloat, the comparison must use
     # IEEE equality. z3's structural fp equality treats +0.0 and -0.0 as distinct,
-    # which made CrossHair believe 0 and -0.0 were unequal. The int==float path
-    # promotes the int to a float and dispatches through numeric_binop/apply_smt.
+    # which made CrossHair believe 0 and -0.0 were unequal.
     with standalone_statespace as space:
         with NoTracing():
             space.extra(ModelingDirector).global_representations[float] = (
@@ -478,8 +479,8 @@ def test_ieee_int_to_float_overflow_boundary(space, value, overflows):
         PreciseIeeeSymbolicFloat
     )
     x = SymbolicInt("x")
-    space.add(x.var == value)
     with ResumedTracing():
+        space.add(x == value)
         if overflows:
             with pytest.raises(OverflowError, match="int too large to convert"):
                 x + 0.0
@@ -505,10 +506,10 @@ def test_ieee_int_float_comparisons_are_exact(space, int_value, float_value, op)
     )
     symbolic_int = SymbolicInt("symbolic_int")
     symbolic_float = PreciseIeeeSymbolicFloat(
-        z3.FPVal(float_value, PreciseIeeeSymbolicFloat._ch_smt_sort())
+        smt.fp_val(float_value, PreciseIeeeSymbolicFloat._ch_smt_sort())
     )
-    space.add(symbolic_int.var == int_value)
     with ResumedTracing():
+        space.add(symbolic_int == int_value)
         assert bool(op(symbolic_int, symbolic_float)) is op(int_value, float_value)
         assert bool(op(symbolic_int, float_value)) is op(int_value, float_value)
         assert bool(op(symbolic_float, symbolic_int)) is op(float_value, int_value)
@@ -521,7 +522,8 @@ def test_ieee_huge_int_pow_raises_overflow(space):
         PreciseIeeeSymbolicFloat
     )
     exponent = SymbolicInt("exponent")
-    space.add(exponent.var == 1 << 1100)
+    with ResumedTracing():
+        space.add(exponent == 1 << 1100)
     with (
         ResumedTracing(),
         pytest.raises(OverflowError, match="int too large to convert"),
@@ -533,6 +535,10 @@ def test_ieee_huge_int_pow_raises_overflow(space):
     "numerator, denominator",
     [
         (1 << 1100, 3),
+        (_INT_TO_FLOAT_OVERFLOW_BOUNDARY * 3, 3),
+        (_INT_TO_FLOAT_OVERFLOW_BOUNDARY * 3 - 1, 3),
+        (_INT_TO_FLOAT_OVERFLOW_BOUNDARY * 3, -3),
+        (-_INT_TO_FLOAT_OVERFLOW_BOUNDARY * 3 + 1, -3),
         (3, 1 << 1100),
         (-3, 1 << 1100),
         (1 << 1100, 0),
@@ -555,39 +561,51 @@ def test_ieee_int_truediv_converts_result(space, numerator, denominator):
     assert actual == _outcome(lambda: numerator / denominator)
 
 
-def test_apply_smt_ieee_equality():
-    # apply_smt must implement IEEE (not z3's structural) equality on floats:
-    # +0.0 == -0.0 and nan != nan. eq/ne need a special-case because z3 leaves
-    # FPRef.__eq__/__ne__ as structural equality; the ordering operators are
-    # already overloaded to the IEEE fp predicates, so they need no special-case.
-    from crosshair.libimpl.builtinslib import apply_smt
-
+def test_ieee_smt_comparisons():
     def is_true(expr):
-        return z3.is_true(z3.simplify(expr))
+        return not smt.Solver().is_sat(smt.not_(expr))
 
     def is_false(expr):
-        return z3.is_false(z3.simplify(expr))
+        return not smt.Solver().is_sat(expr)
 
+    smt_ops = PreciseIeeeSymbolicFloat._smt_binops
     sort = PreciseIeeeSymbolicFloat._ch_smt_sort()
     pos_zero = smt.fp_val(0.0, sort)
     neg_zero = smt.fp_val(-0.0, sort)
     nan = smt.fp_nan(sort)
     one = smt.fp_val(1.0, sort)
-    with standalone_statespace as space:
-        with NoTracing():
-            # equality treats +0.0 and -0.0 as equal, and nan as unequal to itself:
-            assert is_true(apply_smt(operator.eq, pos_zero, neg_zero))
-            assert is_false(apply_smt(operator.ne, pos_zero, neg_zero))
-            assert is_false(apply_smt(operator.eq, nan, nan))
-            assert is_true(apply_smt(operator.ne, nan, nan))
-            # ordered comparisons: +0.0 and -0.0 compare equal, nan is unordered:
-            assert is_true(apply_smt(operator.le, pos_zero, neg_zero))
-            assert is_true(apply_smt(operator.ge, pos_zero, neg_zero))
-            assert is_false(apply_smt(operator.lt, pos_zero, neg_zero))
-            assert is_false(apply_smt(operator.gt, pos_zero, neg_zero))
-            for op in (operator.le, operator.ge, operator.lt, operator.gt):
-                assert is_false(apply_smt(op, nan, nan))
-                assert is_false(apply_smt(op, nan, one))
+    assert is_true(smt_ops[operator.eq](pos_zero, neg_zero))
+    assert is_false(smt_ops[operator.ne](pos_zero, neg_zero))
+    assert is_false(smt_ops[operator.eq](nan, nan))
+    assert is_true(smt_ops[operator.ne](nan, nan))
+    assert is_true(smt_ops[operator.le](pos_zero, neg_zero))
+    assert is_true(smt_ops[operator.ge](pos_zero, neg_zero))
+    assert is_false(smt_ops[operator.lt](pos_zero, neg_zero))
+    assert is_false(smt_ops[operator.gt](pos_zero, neg_zero))
+    for op in (operator.le, operator.ge, operator.lt, operator.gt):
+        assert is_false(smt_ops[op](nan, nan))
+        assert is_false(smt_ops[op](nan, one))
+
+
+def test_ieee_abs_is_never_negative(space):
+    with NoTracing():
+        x = PreciseIeeeSymbolicFloat("x")
+    with ResumedTracing():
+        magnitude = abs(x)
+    assert not space.is_possible(smt.fp_is_negative(magnitude.var))
+
+
+@pytest.mark.parametrize(
+    "low,high,abs_low,abs_high",
+    [(None, 5, 0, None), (-7, 3, 0, 7), (-9, -2, 2, 9), (1, None, 1, None)],
+)
+def test_bounded_int_abs_bounds(space, low, high, abs_low, abs_high):
+    with NoTracing():
+        x = SymbolicBoundedInt("x", int, low, high)
+    with ResumedTracing():
+        magnitude = abs(x)
+    assert magnitude._ch_minimum == abs_low
+    assert magnitude._ch_maximum == abs_high
 
 
 @pytest.mark.demo
@@ -1130,8 +1148,9 @@ def test_float___pow___integral_exponent_stays_symbolic(space):
     with ResumedTracing():
         result = x**2.0
     assert isinstance(result, RealBasedSymbolicFloat)
-    assert space.is_possible(result.var == 9)
-    assert space.is_possible(result.var == 16)
+    with ResumedTracing():
+        assert space.is_possible(result == 9)
+        assert space.is_possible(result == 16)
 
 
 @pytest.mark.parametrize(
@@ -1168,12 +1187,12 @@ def test_float_floordiv_and_divmod_return_float(space, float_type):
 def _pin_symbolic_to(space, name, val):
     if isinstance(val, bool):
         symbolic = SymbolicBool(name)
-        space.add(symbolic.var == val)
+        space.add(smt.eq(symbolic.var, smt.bool_val(val)))
         return symbolic
     symbolic_type = SymbolicInt if isinstance(val, int) else PreciseIeeeSymbolicFloat
     symbolic = symbolic_type(name)
-    # z3's `==` is structural on floats, so this pins the sign of zero and NaN.
-    space.add(symbolic.var == symbolic_type._smt_promote_literal(val))
+    # SMT `=` is structural on floats, so this pins the sign of zero and NaN.
+    space.add(smt.eq(symbolic.var, symbolic_type._smt_promote_literal(val)))
     return symbolic
 
 
@@ -1234,14 +1253,14 @@ def test_class_format():
     with standalone_statespace as space:
         with NoTracing():
             t = SymbolicType("t", Type[int])
-            space.add(t.var == SymbolicType._coerce_to_smt_sort(int))
+            space.add(smt.eq(t.var, SymbolicType._coerce_to_smt_sort(int)))
         assert "a{}b".format(t) == "a<class 'int'>b"
 
 
 def test_smt_for_unification(space):
     sym = LazyIntSymbolicStr("sym")
     with ResumedTracing():
-        space.add(len(sym).var == 2)
+        space.add(len(sym) == 2)
         space.add(ord(sym[0]) == ord("a"))
         space.add(ord(sym[1]) == ord("b"))
     assert space.is_possible(SymbolicBool(sym._smt_for_unification("ab")))
@@ -1615,6 +1634,67 @@ def test_bytes_transforms_match_cpython(space):
             assert realize(sym.lstrip()) == raw.lstrip()
             assert realize(sym.rstrip()) == raw.rstrip()
             assert realize(sym.strip(b"ab")) == raw.strip(b"ab")
+
+
+def test_symbolic_bytearray_methods_return_bytearray(space):
+    raw = bytearray(b"Ab\tCd\nEf")
+    ba = proxy_for_type(bytearray, "ba")
+    with ResumedTracing():
+        space.add(len(ba) == len(raw))
+        for i, byte in enumerate(raw):
+            space.add(ba[i] == byte)
+        for result, expected in (
+            (ba.capitalize(), raw.capitalize()),
+            (ba.center(12), raw.center(12)),
+            (ba.expandtabs(), raw.expandtabs()),
+            (ba.join([b"a", b"b"]), raw.join([b"a", b"b"])),
+            (ba.ljust(12), raw.ljust(12)),
+            (ba.rjust(12), raw.rjust(12)),
+            (ba.title(), raw.title()),
+            (ba.zfill(12), raw.zfill(12)),
+            (ba.strip(b"Ab"), raw.strip(b"Ab")),
+            (ba.lstrip(b"Ab"), raw.lstrip(b"Ab")),
+            (ba.rstrip(b"Ef"), raw.rstrip(b"Ef")),
+            (ba.replace(b"C", b"c"), raw.replace(b"C", b"c")),
+        ):
+            assert type(result) is bytearray
+            assert realize(result) == expected
+        for result, expected in (
+            (ba.split(), raw.split()),
+            (ba.rsplit(), raw.rsplit()),
+            (ba.splitlines(), raw.splitlines()),
+        ):
+            assert all(type(part) is bytearray for part in result)
+            assert realize(result) == expected
+        for result, expected in (
+            (ba.partition(b"C"), raw.partition(b"C")),
+            (ba.rpartition(b"C"), raw.rpartition(b"C")),
+        ):
+            assert all(type(part) is bytearray for part in result)
+            assert realize(result) == expected
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 15), reason="bytearray.take_bytes requires 3.15+"
+)
+@pytest.mark.parametrize("n", [None, 0, 2, 4, -1, -4, 5, -5, True, 1.5, "a"])
+def test_symbolic_bytearray_take_bytes(space, n):
+    raw = bytearray(b"abcd")
+    ba = proxy_for_type(bytearray, "ba")
+    with ResumedTracing():
+        space.add(len(ba) == len(raw))
+        for i, byte in enumerate(raw):
+            space.add(ba[i] == byte)
+        try:
+            taken = ba.take_bytes(n)
+        except (IndexError, TypeError) as exc:
+            with pytest.raises(type(exc)):
+                raw.take_bytes(n)
+            assert realize(ba) == b"abcd"
+        else:
+            assert type(taken) is bytes
+            assert realize(taken) == raw.take_bytes(n)
+            assert realize(ba) == raw
 
 
 def test_bytes_strip_rejects_int_chars(space):
@@ -2251,10 +2331,12 @@ def test_object_deep_realize():
 
 
 def test_seq_string_deep_realize():
-    with standalone_statespace as space, NoTracing():
-        tupl = SymbolicArrayBasedUniformTuple("s", List[str])
-        space.add(tupl._len() == 2)
-        realized = deep_realize(tupl)
+    with standalone_statespace as space:
+        with NoTracing():
+            tupl = SymbolicArrayBasedUniformTuple("s", List[str])
+        space.add(len(tupl) == 2)
+        with NoTracing():
+            realized = deep_realize(tupl)
     assert list(map(type, realized)) == [str, str]
 
 
@@ -3396,6 +3478,29 @@ def test_dict_items_ok(space: StateSpace) -> None:
         assert realize(items.__contains__((10, "ten")))
 
 
+def test_symbolic_dict_views_return_dict_view_types(space: StateSpace) -> None:
+    a = proxy_for_type(Dict[int, str], "a")
+    with ResumedTracing():
+        space.add(len(a) == 1)
+        a[10] = "ten"
+        keys, items, values = a.keys(), a.items(), a.values()
+        assert type(keys) is dict_keys
+        assert type(items) is dict_items
+        assert type(values) is dict_values
+        assert realize(list(keys)) == [10]
+        assert realize(list(items)) == [(10, "ten")]
+        assert realize(list(values)) == ["ten"]
+        assert realize(keys & {10, 11}) == {10}
+        assert realize(keys.isdisjoint({11}))
+        assert realize(items == {(10, "ten")})
+        assert realize(list(reversed(keys))) == [10]
+        assert realize(10 in keys)
+        assert len(items) == 1
+        assert type(deep_realize(keys)) is type({}.keys())
+        assert type(deep_realize(items)) is type({}.items())
+        assert type(deep_realize(values)) is type({}.values())
+
+
 def test_dict_setdefault_float_int_comparison(space: StateSpace) -> None:
     a = proxy_for_type(Dict[int, int], "a")
     with ResumedTracing():
@@ -3638,6 +3743,18 @@ def test_dict_untyped_access():
 def test_TypedDict_fail() -> None:
     def f(td: Movie):
         '''post: _['year'] != 2020 or _['name'] != "hi"'''
+        return td
+
+    check_states(f, POST_FAIL)
+
+
+def test_typing_extensions_TypedDict_with_NotRequired_fail() -> None:
+    class Rating(typing_extensions.TypedDict):
+        name: str
+        stars: typing_extensions.NotRequired[int]
+
+    def f(td: Rating):
+        """post: _.get("stars") != 5"""
         return td
 
     check_states(f, POST_FAIL)
@@ -4772,7 +4889,7 @@ def test_float_is_integer_nonfinite(space, val):
         PreciseIeeeSymbolicFloat
     )
     x = PreciseIeeeSymbolicFloat("x")
-    space.add(x.var == smt.fp_val(val, x.var.sort()))
+    space.add(smt.eq(x.var, smt.fp_val(val, smt.sort_of(x.var))))
     with ResumedTracing():
         assert not x.is_integer()
 

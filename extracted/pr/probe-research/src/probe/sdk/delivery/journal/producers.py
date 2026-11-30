@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from probe.foundation.durable import removal
-from probe.foundation.durable.durable import SYNC_FULL, file_lock, now_iso, write_text_atomic
+from probe.foundation.durable.durable import SYNC_FULL, AppendLockBusy, file_lock, now_iso, write_text_atomic
 
 #: How many capture-gap records a producer file keeps; `gap_count` keeps the total. The list
 #: grew by one per dropped write and the file is rewritten on every drop: 6,000 drops made a
@@ -103,7 +103,8 @@ class ProducersMixin:
         hole, not silence (Miles' capture_gaps)."""
         if self._producer_id is None or removal.was_removed():
             return  # removed: Probe was uninstalled under this process, nothing is written again
-        with file_lock(self.append_lock):
+        # Bounded like a `log()` append: a drop is recorded from the training loop.
+        with self._lock_append_bounded():
             record = self._read_producer_locked(self._producer_id)
             sequence = int(record.get("last_sequence") or 0) + 1
             self._update_producer_locked(
@@ -130,11 +131,16 @@ class ProducersMixin:
         crashed writer: the report shows exactly that."""
         if self._producer_id is None or not self.producers_dir.exists():
             return
-        with file_lock(self.append_lock):
-            record = self._read_producer_locked(self._producer_id)
-            self._update_producer_locked(
-                self._producer_id, record, role=self._producer_role, state="closed"
-            )
+        try:
+            # Bounded: `Client.close` runs it after the drain, and a wedged lock must not keep the
+            # process from exiting. Skipped, the producer reads as a crashed writer.
+            with self._lock_append_bounded():
+                record = self._read_producer_locked(self._producer_id)
+                self._update_producer_locked(
+                    self._producer_id, record, role=self._producer_role, state="closed"
+                )
+        except AppendLockBusy:
+            pass
 
     def producer_report(self) -> list[dict]:
         """Every producer this journal knows: sequence high-water, ``delivered`` tally, capture

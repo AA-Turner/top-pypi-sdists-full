@@ -55,17 +55,17 @@ def _records(client: Any, integration: str) -> bool:
     return integration not in getattr(client, "_disabled_integrations", ())
 
 
-def _warn_recording_off_by_default(integration: str) -> None:
-    newest = next(iter(_alive_clients()), None)
-    if integration not in getattr(newest, "_integrations_off_by_default", ()):
+def _warn_replayed_while_off_by_default(client: Any, integration: str) -> None:
+    if integration not in getattr(client, "_integrations_off_by_default", ()):
         return
     warn_once(
         f"integration-off-by-default:{integration}",
-        f"a {integration} call ran inside a trace and was not recorded, because "
-        f"Bitfab records {integration} calls only once you turn them on (they "
-        f"carry your users' data). Without them, replays of this trace start "
-        f"the {integration} sandbox with nothing the original run read. Turn "
-        f'recording on with Bitfab(integrations={{"{integration}": True}}) or '
+        f"a {integration} call ran during a replay while {integration} recording "
+        f"is off, its default here. Bitfab records {integration} calls only once "
+        f"you turn them on (they carry your users' data), so if the run being "
+        f"replayed had it off too, the {integration} sandbox starts with nothing "
+        f"that run read. Turn recording on where the original runs with "
+        f'Bitfab(integrations={{"{integration}": True}}) or '
         f"BITFAB_ENABLED_INTEGRATIONS={integration}; turn it off by name "
         f'(integrations={{"{integration}": False}}) to stop this warning.',
     )
@@ -116,8 +116,6 @@ def recording_client(integration: str) -> Any:
     client = next((c for c in _alive_clients() if _records(c, integration)), None)
     if client is not None and _inside_trace():
         return client
-    if client is None and _inside_trace():
-        _warn_recording_off_by_default(integration)
     return None
 
 
@@ -166,6 +164,7 @@ def run(call: ServiceCall) -> Any:
             raise ServiceCallHeldBackError(
                 f"{call.method} was held back during replay: no Bitfab client is set up."
             )
+        _warn_replayed_while_off_by_default(client, call.integration)
     elif replay_item_is_running():
         raise ServiceCallHeldBackError(
             f"{call.method} was held back: a replay is running in this process and "

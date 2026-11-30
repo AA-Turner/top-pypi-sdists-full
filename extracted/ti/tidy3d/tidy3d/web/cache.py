@@ -8,24 +8,27 @@ import os
 import shutil
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 
 from tidy3d import config
+from tidy3d.components.simulation import Simulation
 from tidy3d.log import log
-from tidy3d.web.api.tidy3d_stub import Tidy3dStub
+from tidy3d.web.api.tidy3d_stub import Tidy3dStub, Tidy3dStubData
+from tidy3d.web.core.client_identity import get_client_identity, resolve_protocol_version
 from tidy3d.web.core.http_util import get_version as _get_protocol_version
 from tidy3d.web.core.types import TaskType
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator
 
     from tidy3d.components.mode.mode_solver import ModeSolver
     from tidy3d.components.types.workflow import WorkflowDataType, WorkflowOperationType
@@ -37,6 +40,37 @@ CACHE_STATS_NAME = "stats.json"
 
 TMP_PREFIX = "tidy3d-cache-"
 TMP_BATCH_PREFIX = "tmp_batch"
+
+
+def _cache_version() -> str | dict[str, str | None]:
+    """Return a cache namespace isolated by active product, solver identity and server.
+
+    Without a product identity the namespace is the Tidy3D protocol version alone.
+    """
+
+    protocol_version = resolve_protocol_version()
+    if protocol_version is None:
+        return _get_protocol_version()
+    identity = get_client_identity()
+    return {
+        "protocol_version": protocol_version,
+        "solver_version": (
+            identity.solver_version
+            if identity is not None and identity.solver_version is not None
+            else config.run.solver_version
+        ),
+        # A product can reach several servers (cloud, Nexus) from one cache directory.
+        "api_endpoint": _normalized_endpoint(config.web.api_endpoint),
+    }
+
+
+def _normalized_endpoint(endpoint: object) -> str:
+    """Return ``endpoint`` with a lowercase scheme and host and no trailing slash."""
+    parts = urlsplit(str(endpoint).strip())
+    return urlunsplit(
+        (parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query, "")
+    )
+
 
 _CACHE: LocalCache | None = None
 
@@ -379,7 +413,11 @@ class LocalCache:
         return count
 
     def _store(
-        self, key: str, source_path: Path, metadata: CacheEntryMetadata
+        self,
+        key: str,
+        source_path: Path,
+        metadata: CacheEntryMetadata,
+        verify: Callable[[Path], bool] | None = None,
     ) -> CacheEntry | None:
         """Store a new cache entry from ``source_path``.
 
@@ -391,11 +429,13 @@ class LocalCache:
             Location of the artifact to cache.
         metadata : CacheEntryMetadata
             Metadata describing the cache entry to be persisted.
+        verify : Optional[Callable[[Path], bool]]
+            Check of the copied artifact; nothing is stored when it fails or raises.
 
         Returns
         -------
-        CacheEntry
-            Representation of the stored cache entry.
+        Optional[CacheEntry]
+            Representation of the stored cache entry, or ``None`` when ``verify`` rejected it.
         """
         source_path = Path(source_path)
         if not source_path.exists():
@@ -416,6 +456,13 @@ class LocalCache:
         _write_metadata(tmp_meta, metadata)
         entry: CacheEntry | None = None
         try:
+            try:
+                verified = verify is None or verify(tmp_artifact)
+            except Exception:  # unreadable, e.g. copied while another run was writing it
+                verified = False
+            if not verified:
+                log.debug("Skipped storing cache entry '%s': artifact failed verification.", key)
+                return None
             with self._with_cache_state_lock():
                 self._root.mkdir(parents=True, exist_ok=True)
                 existing_entry = self._load_entry(key)
@@ -640,10 +687,11 @@ class LocalCache:
         workflow_type: str,
         verbose: bool = False,
         artifact_type: str | None = None,
+        version: Any | None = None,
     ) -> CacheEntry | None:
         """Fetch a cached artifact by explicit workflow hash and namespace."""
         try:
-            versions = _get_protocol_version()
+            versions = _cache_version() if version is None else version
             cache_key = build_cache_key(
                 simulation_hash=simulation_hash,
                 version=versions,
@@ -672,6 +720,7 @@ class LocalCache:
         path: str,
         workflow_type: str,
         simulation: WorkflowOperationType | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> bool:
         """
         Stores completed workflow results in the local cache using a canonical cache key.
@@ -726,12 +775,26 @@ class LocalCache:
             if not simulation_hash:
                 log.debug("Failed storing local cache entry: Could not hash simulation.")
                 return False
+            verify = None
+            # the file at ``path`` can hold another simulation's results (a shared output path
+            # written by a concurrent run, or left by an earlier one), so check the copied
+            # bytes. An uploaded autograd forward returns the user's simulation instead.
+            if (
+                isinstance(simulation_obj, Simulation)
+                and simulation_obj.simulation_type != "autograd_fwd"
+            ):
+
+                def verify(artifact: Path) -> bool:
+                    stored = Tidy3dStubData.postprocess(artifact, lazy=True).simulation
+                    return stored._hash_self() == simulation_hash
 
             return self.store_result_with_hash(
                 task_id=task_id,
                 path=path,
                 workflow_type=workflow_name,
                 simulation_hash=simulation_hash,
+                extra_metadata=extra_metadata,
+                verify=verify,
             )
         except Exception as e:
             log.error(f"Could not store cache entry: {e}")
@@ -744,10 +807,13 @@ class LocalCache:
         workflow_type: str,
         simulation_hash: str,
         artifact_type: str | None = None,
+        version: Any | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+        verify: Callable[[Path], bool] | None = None,
     ) -> bool:
         """Store a completed workflow result using a validated explicit origin hash."""
         try:
-            version = _get_protocol_version()
+            version = _cache_version() if version is None else version
 
             cache_key = build_cache_key(
                 simulation_hash=simulation_hash,
@@ -763,13 +829,14 @@ class LocalCache:
                 version=version,
                 path=Path(path),
                 artifact_type=artifact_type,
+                extra_metadata=extra_metadata,
             )
 
-            self._store(
-                key=cache_key,
-                source_path=Path(path),
-                metadata=metadata,
+            entry = self._store(
+                key=cache_key, source_path=Path(path), metadata=metadata, verify=verify
             )
+            if entry is None:
+                return False
             log.debug("Stored local cache entry for workflow type '%s'.", workflow_type)
         except Exception as e:
             log.error(f"Could not store cache entry: {e}")
@@ -918,8 +985,14 @@ def build_entry_metadata(
     version: str,
     path: Path,
     artifact_type: str | None = None,
+    extra_metadata: dict[str, Any] | None = None,
 ) -> CacheEntryMetadata:
-    """Create metadata object for a cache entry."""
+    """Create metadata object for a cache entry.
+
+    ``extra_metadata`` entries are persisted alongside the schema fields (the model
+    allows extra keys) so workflow-specific consumers can record capability flags,
+    e.g. whether an autograd forward upload included its sample-set sidecar.
+    """
 
     now = datetime.now(timezone.utc)
     return CacheEntryMetadata(
@@ -934,6 +1007,7 @@ def build_entry_metadata(
         task_id=task_id,
         path=str(path),
         artifact_type=artifact_type,
+        **(extra_metadata or {}),
     )
 
 
@@ -948,6 +1022,7 @@ def resolve_local_cache(use_cache: bool | None = None) -> LocalCache | None:
     if use_cache is False or (use_cache is not True and not config.local_cache.enabled):
         return None
 
+    merged = False
     if _CACHE is not None and _CACHE._root != Path(config.local_cache.directory):
         old_root = _CACHE._root
         new_root = Path(config.local_cache.directory)
@@ -955,16 +1030,30 @@ def resolve_local_cache(use_cache: bool | None = None) -> LocalCache | None:
         try:
             new_root.parent.mkdir(parents=True, exist_ok=True)
             if old_root.exists():
-                shutil.move(old_root, new_root)
+                # the config validator creates the new directory, so drop it if empty and rename
+                with suppress(OSError):
+                    new_root.rmdir()
+                if new_root.exists():
+                    merged = True
+                    shutil.copytree(old_root, new_root, dirs_exist_ok=True)
+                    shutil.rmtree(old_root)
+                else:
+                    shutil.move(old_root, new_root)
         except Exception as e:
-            log.warning(f"Failed to move cache directory: {e}. Delete old cache.")
-            _remove_cache_dir(old_root, recreate=False)
+            log.warning(
+                f"Failed to move cache directory: {e}. Keeping the old cache at {old_root}."
+            )
 
     _CACHE = LocalCache(
         directory=config.local_cache.directory,
         max_entries=config.local_cache.max_entries,
         max_size_gb=config.local_cache.max_size_gb,
     )
+    if merged:
+        try:
+            _CACHE.sync_stats()  # the copied stats file does not count entries already in the new root
+        except Exception as e:
+            log.warning(f"Failed to rebuild cache stats: {e}")
 
     try:
         return _CACHE

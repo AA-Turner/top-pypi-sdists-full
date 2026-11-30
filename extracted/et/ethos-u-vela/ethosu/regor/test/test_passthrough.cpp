@@ -35,6 +35,112 @@
 
 using namespace regor;
 
+TEST_CASE("passthrough blockwise quantization dependencies")
+{
+    const bool explicitZeroPoints = GENERATE(false, true);
+    const bool quantizedOutput = GENERATE(false, true);
+    const bool scalesAsBias = GENERATE(false, true);
+    flatbuffers::FlatBufferBuilder fbb;
+    const std::vector<uint8_t> weightData{0x81};
+    const std::vector<uint8_t> scaleData{0, 0, 128, 63};
+    const std::vector<uint8_t> zeroPointData{0, 0, 0, 0};
+    const std::vector<flatbuffers::Offset<tflite::Buffer>> buffers{
+        tflite::CreateBuffer(fbb),
+        tflite::CreateBufferDirect(fbb, &weightData),
+        tflite::CreateBufferDirect(fbb, &scaleData),
+        tflite::CreateBufferDirect(fbb, &zeroPointData),
+    };
+    const auto details = tflite::CreateBlockwiseQuantization(fbb, 3, explicitZeroPoints ? 4 : -1, 2);
+    const auto quantization = tflite::CreateQuantizationParameters(
+        fbb, 0, 0, 0, 0, tflite::QuantizationDetails::BlockwiseQuantization, details.Union());
+    const std::vector<int> inputShape{1, 2};
+    const std::vector<int> outputShape{1, 1};
+    const std::vector<flatbuffers::Offset<tflite::Tensor>> tensors{
+        tflite::CreateTensorDirect(fbb, &inputShape, tflite::TensorType::FLOAT32, 0, "input"),
+        tflite::CreateTensorDirect(fbb, &inputShape, tflite::TensorType::INT4, 1, "weights", quantization),
+        tflite::CreateTensorDirect(fbb, &outputShape, tflite::TensorType::FLOAT32, 0, "output0",
+            quantizedOutput ? quantization : flatbuffers::Offset<tflite::QuantizationParameters>()),
+        tflite::CreateTensorDirect(fbb, &outputShape, tflite::TensorType::FLOAT32, 2, "scales"),
+        tflite::CreateTensorDirect(fbb, &outputShape, tflite::TensorType::INT32, 3, "zero_points"),
+        tflite::CreateTensorDirect(fbb, &outputShape, tflite::TensorType::FLOAT32, 0, "output1"),
+    };
+    std::vector<int> inputs{0, 1};
+    if ( scalesAsBias ) inputs.push_back(3);
+    const std::vector<int> outputs0{2}, outputs1{5};
+    const auto options = tflite::CreateFullyConnectedOptions(fbb);
+    const std::vector<flatbuffers::Offset<tflite::Operator>> operators{
+        tflite::CreateOperatorDirect(fbb, 0, &inputs, &outputs0, tflite::BuiltinOptions::FullyConnectedOptions, options.Union()),
+        tflite::CreateOperatorDirect(fbb, 0, &inputs, &outputs1, tflite::BuiltinOptions::FullyConnectedOptions, options.Union()),
+    };
+    const std::vector<int> graphInputs{0}, graphOutputs{2, 5};
+    const std::vector<flatbuffers::Offset<tflite::SubGraph>> subgraphs{
+        tflite::CreateSubGraphDirect(fbb, &tensors, &graphInputs, &graphOutputs, &operators),
+    };
+    const std::vector<flatbuffers::Offset<tflite::OperatorCode>> codes{
+        tflite::CreateOperatorCodeDirect(fbb, 0, nullptr, 6, tflite::BuiltinOperator::FULLY_CONNECTED),
+    };
+    tflite::FinishModelBuffer(fbb, tflite::CreateModelDirect(fbb, 3, &codes, &subgraphs, nullptr, &buffers));
+
+    std::vector<std::unique_ptr<Graph>> graphs;
+    TfLiteReader::LoadGraphs(fbb.GetBufferPointer(), fbb.GetSize(), graphs, nullptr, true);
+    REQUIRE(graphs.size() == 1);
+    std::vector<Operation *> ops;
+    graphs[0]->GetAllOperations(ops);
+    REQUIRE(ops.size() == 2);
+    for ( const auto op : ops )
+    {
+        REQUIRE(op->Type() == OpType::Passthrough);
+        REQUIRE(op->CountInputs(TensorUsage::Passthrough) == (explicitZeroPoints ? 2 : 1));
+        const auto scales = op->Input(MakeTensorUsage(TensorUsage::Passthrough, 3));
+        REQUIRE(scales);
+        REQUIRE(scales->tensor->Name() == "scales");
+        REQUIRE(bool(op->Input(MakeTensorUsage(TensorUsage::Passthrough, 4))) == explicitZeroPoints);
+    }
+    REQUIRE(ops[0]->Input(MakeTensorUsage(TensorUsage::Passthrough, 3))->tensor ==
+            ops[1]->Input(MakeTensorUsage(TensorUsage::Passthrough, 3))->tensor);
+    graphs[0]->SetScheduledOrder(std::move(ops));
+
+    int64_t offset = 0;
+    size_t size = 0;
+    TfLiteWriter writer(1U << 31, true);
+    const auto actual = writer.Serialise(graphs, std::vector<TensorAddressMap>(1), offset, size);
+    flatbuffers::Verifier verifier(actual.get() + offset, size);
+    REQUIRE(tflite::VerifyModelBuffer(verifier));
+    const auto model = tflite::GetModel(actual.get() + offset);
+    const auto subgraph = model->subgraphs()->Get(0);
+    REQUIRE(subgraph->tensors()->size() == (explicitZeroPoints ? 6 : 5));
+    for ( const auto op : *subgraph->operators() )
+    {
+        // Only the original arguments are retained, even when a metadata tensor is also an argument.
+        REQUIRE(op->inputs()->size() == (scalesAsBias ? 3 : 2));
+        REQUIRE(subgraph->tensors()->Get(op->inputs()->Get(0))->name()->str() == "input");
+        REQUIRE(subgraph->tensors()->Get(op->inputs()->Get(1))->name()->str() == "weights");
+        if ( scalesAsBias ) REQUIRE(subgraph->tensors()->Get(op->inputs()->Get(2))->name()->str() == "scales");
+    }
+    for ( const auto tensor : *subgraph->tensors() )
+    {
+        if ( !tensor->quantization() ) continue;
+        const auto blockwise = tensor->quantization()->details_as_BlockwiseQuantization();
+        REQUIRE(blockwise);
+        REQUIRE(blockwise->block_size() == 2);
+        const auto scales = subgraph->tensors()->Get(blockwise->scales());
+        REQUIRE(scales->name()->str() == "scales");
+        const auto data = model->buffers()->Get(scales->buffer())->data();
+        REQUIRE_THAT(std::vector<uint8_t>(data->begin(), data->end()), Catch::Matchers::Equals(scaleData));
+        if ( explicitZeroPoints )
+        {
+            const auto zeroPoints = subgraph->tensors()->Get(blockwise->zero_points());
+            REQUIRE(zeroPoints->name()->str() == "zero_points");
+            const auto zeroData = model->buffers()->Get(zeroPoints->buffer())->data();
+            REQUIRE_THAT(std::vector<uint8_t>(zeroData->begin(), zeroData->end()), Catch::Matchers::Equals(zeroPointData));
+        }
+        else
+        {
+            REQUIRE(blockwise->zero_points() == -1);
+        }
+    }
+}
+
 namespace
 {
 // Generate random scalar integer in the range [1, 127]

@@ -13,6 +13,8 @@ from tidy3d.components.monitor import (
     FieldProjectionAngleMonitor,
     FieldProjectionCartesianMonitor,
     FieldProjectionKSpaceMonitor,
+    FieldStructureMonitor,
+    FieldStructureTimeMonitor,
     FieldTimeMonitor,
     FluxMonitor,
     FluxTimeMonitor,
@@ -25,6 +27,7 @@ from tidy3d.components.monitor import (
     PointCloudFieldMonitor,
     PointCloudPermittivityMonitor,
     SurfaceFieldMonitor,
+    SurfaceFieldStructureMonitor,
     SurfaceFieldTimeMonitor,
     ThinLensOverlapMonitor,
 )
@@ -32,6 +35,8 @@ from tidy3d.components.monitor import (
 # types of monitors that are accepted by simulation
 MonitorType = (
     FieldMonitor
+    | FieldStructureMonitor
+    | FieldStructureTimeMonitor
     | FieldTimeMonitor
     | AuxFieldTimeMonitor
     | MediumMonitor
@@ -55,8 +60,9 @@ MonitorType = (
     | PointCloudFieldMonitor
     | PointCloudPermittivityMonitor
     | SurfaceFieldMonitor
+    | SurfaceFieldStructureMonitor
     | SurfaceFieldTimeMonitor
 )
 
 
-SurfaceMonitorType = SurfaceFieldMonitor | SurfaceFieldTimeMonitor
+SurfaceMonitorType = SurfaceFieldMonitor | SurfaceFieldStructureMonitor | SurfaceFieldTimeMonitor

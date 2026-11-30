@@ -59,7 +59,9 @@ DynamicRef CreateAttribute(uint32_t reducedHash)
         CASE_MAKE_ATTR_INSTANCE(unidirectional_sequence_lstm_attr_t);
         CASE_MAKE_ATTR_INSTANCE(internal_if_attr_t);
         CASE_MAKE_ATTR_INSTANCE(internal_while_attr_t);
+        CASE_MAKE_ATTR_INSTANCE(internal_scatter_attr_t);
         CASE_MAKE_ATTR_INSTANCE(double_round_shift_attr_t);
+        CASE_MAKE_ATTR_INSTANCE(variable_attr_t);
         default:
             assert(false && "No attribute has this reduced hash");
             // Add a new XXX_attr_t struct to the header then

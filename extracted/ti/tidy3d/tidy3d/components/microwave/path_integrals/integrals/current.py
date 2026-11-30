@@ -98,6 +98,14 @@ class Custom2DCurrentIntegral(Custom2DPathIntegral, Custom2DCurrentIntegralSpec)
     To compute the current flowing in the positive ``axis`` direction, the vertices should be
     ordered in a counterclockwise direction.
 
+    Notes
+    -----
+
+    :meth:`compute_current` evaluates the path on recorded field data, such as that of a
+    :class:`.FieldMonitor` (giving the current over frequency) or a :class:`.FieldTimeMonitor` (over
+    time). The data must hold the two magnetic-field components in the path's plane; for a 3D
+    monitor the recorded plane nearest to ``position`` is used.
+
     Example
     -------
     >>> import numpy as np
@@ -107,6 +115,8 @@ class Custom2DCurrentIntegral(Custom2DPathIntegral, Custom2DCurrentIntegralSpec)
     ...     position=0.0,
     ...     vertices=vertices,
     ... )
+    >>> current_f = current.compute_current(sim_data["field"])  # doctest: +SKIP
+    >>> current_t = current.compute_current(sim_data["field_time"])  # doctest: +SKIP
     """
 
     def compute_current(self, em_field: IntegrableMonitorDataType) -> CurrentIntegralResultType:
@@ -168,7 +178,7 @@ class CompositeCurrentIntegral(CompositeCurrentIntegralSpec):
         return current_integrals
 
     def compute_current(self, em_field: IntegrableMonitorDataType) -> IntegralResultType:
-        """Compute current flowing in loop defined by the outer edge of a rectangle."""
+        """Combine currents through the component paths according to ``sum_spec``."""
         if isinstance(em_field, FieldTimeData) and self.sum_spec == "split":
             raise DataError(
                 "Only frequency domain field data is supported when using the 'split' sum_spec. "
@@ -177,11 +187,14 @@ class CompositeCurrentIntegral(CompositeCurrentIntegralSpec):
 
         current_integrals = self.current_integrals
 
-        # Calculate currents from each path integral and store in dataarray with path index dimension
+        # Calculate currents from each path integral.
         path_currents = []
         for path in current_integrals:
             term = path.compute_current(em_field)
             path_currents.append(term)
+
+        if self.sum_spec == "sum":
+            return _make_current_data_array(sum(path_currents))
 
         # Stack all path currents along a new 'path_index' dimension
         path_currents_array = xr.concat(path_currents, dim="path_index")
@@ -229,21 +242,13 @@ class CompositeCurrentIntegral(CompositeCurrentIntegralSpec):
             current_in_phase += xr.where(is_in_phase, term, 0)
             current_out_phase += xr.where(~is_in_phase, term, 0)
 
-        current_in_phase = _make_current_data_array(current_in_phase)
-        current_out_phase = _make_current_data_array(current_out_phase)
-
-        if self.sum_spec == "sum":
-            current = current_in_phase + current_out_phase
-        else:
-            # For split mode, return the larger magnitude current
-            current = xr.where(
-                abs(current_in_phase) >= abs(current_out_phase), current_in_phase, current_out_phase
-            )
-            # Choose sign for current when using the split method.
-            # We prefer both V and I to be positive
-            current = xr.where(current.real >= 0.0, current, -current)
-            current = _make_current_data_array(current)
-
+        # Return the larger magnitude current.
+        current = xr.where(
+            abs(current_in_phase) >= abs(current_out_phase), current_in_phase, current_out_phase
+        )
+        # Prefer positive real current, consistent with the voltage convention.
+        current = xr.where(current.real >= 0.0, current, -current)
+        current = _make_current_data_array(current)
         return current
 
     def _check_phase_sign_consistency(

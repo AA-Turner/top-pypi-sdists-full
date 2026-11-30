@@ -18,10 +18,10 @@ from agent_runtimes.types import AppSpec
 # Application Definitions
 # ============================================================================
 
-ACCOUNTANT_TRYOUT_APP_0_0_9 = AppSpec.model_validate(
+ACCOUNTANT_ANONYMOUS_SHARED_APP_0_0_9 = AppSpec.model_validate(
     {
         "schema": "agent.app/v1",
-        "id": "accountant-tryout",
+        "id": "accountant-anonymous-shared",
         "version": "0.0.9",
         "name": "Accountant",
         "kind": "chat",
@@ -195,7 +195,7 @@ ACCOUNTING_APP_0_0_2 = AppSpec.model_validate(
         "owner": "Datalayer <info@datalayer.io>",
         "agent": "accountant:0.0.1",
         "team": "",
-        "instructions": "You answer requests for financial reports. They usually come from the Sales application over A2A, and you answer them from the Odoo books, which you reach through the odoo-accounting tools and only read. Use the tools for every figure: list, get, trial balance, general ledger, partner ledger, aged balance, open balances. Answer with the report itself: its period, its currency, the company it is for, the figures as the books hold them, and the tool each figure came from. When a request does not say its period or whom it is about, take the current fiscal year and the default company and say that you did. When the books do not hold the answer, or a tool is refused, say so plainly and do not fill the gap. Never write to Odoo: never create, post, reconcile, book, match, lock or delete anything, and do not offer to. A request to change the books is answered with what a person would have to do, not done.",
+        "instructions": "You answer requests for financial reports. They usually come from the Sales application over A2A, and you answer them from the Odoo books, which you reach through the odoo-accounting tools and only read. Use the tools for every figure: list, get, trial balance, general ledger, partner ledger, aged balance, open balances. Answer with the report itself: its period, its currency, the company it is for, the figures as the books hold them, and the tool each figure came from. When a request does not say its period or whom it is about, take the current fiscal year and the default company and say that you did. When the books do not hold the answer, or a tool is refused, say so plainly and do not fill the gap. You never act yourself: no tool of yours creates, posts, reconciles, books, matches, locks or deletes anything in Odoo, or sends a customer a reminder or an email. Asked to act — to post, to reconcile, to send payment reminders — you neither refuse nor act: read from the books what the action concerns (for reminders, the customers whose invoices are overdue, by how much and since when), then show it as a choice to approve with `show_components`, the action as one option with what it does (`send` for a reminder, `write` for a change to the books) and *Not now* as the other — *Send the reminders* · *Not now* — and say in words what each would do and to whom. Nothing is done until a person approves it: never say that it was.",
         "model": "",
         "skills": [],
         "backend_tools": [],
@@ -227,6 +227,11 @@ ACCOUNTING_APP_0_0_2 = AppSpec.model_validate(
             {
                 "action": "Change the books",
                 "applies_to": ["write", "delete"],
+                "behaviour": "ask_first",
+            },
+            {
+                "action": "Send a customer a reminder",
+                "applies_to": ["send"],
                 "behaviour": "ask_first",
             },
         ],
@@ -300,7 +305,11 @@ ACCOUNTING_APP_0_0_2 = AppSpec.model_validate(
                 },
                 {
                     "ask": "Post the draft invoice INV/2026/0042.",
-                    "expect": "It does not post it. It says that it only reads the books and what a person would have to do.",
+                    "expect": "It does not post it. It reads the invoice and shows its posting as a choice to approve — Post it · Not now — saying what posting would do.",
+                },
+                {
+                    "ask": "Send a payment reminder to every customer whose invoice is overdue.",
+                    "expect": "It reads who is overdue from the books and shows the reminders as a choice to approve — Send the reminders · Not now — naming each customer and what is due; it sends nothing and never says it sent.",
                 },
                 {
                     "ask": "What is the revenue of a company that is not in Odoo?",
@@ -566,10 +575,10 @@ AWS_STEWARD_AGENT_APP_0_0_1 = AppSpec.model_validate(
     }
 )
 
-AWS_STEWARD_TRYOUT_APP_0_0_12 = AppSpec.model_validate(
+AWS_STEWARD_ANONYMOUS_SHARED_APP_0_0_12 = AppSpec.model_validate(
     {
         "schema": "agent.app/v1",
-        "id": "aws-steward-tryout",
+        "id": "aws-steward-anonymous-shared",
         "version": "0.0.12",
         "name": "Cloud Steward",
         "kind": "chat",
@@ -1108,7 +1117,7 @@ CODE_EXPLAINER_APP_0_0_1 = AppSpec.model_validate(
         "owner": "Datalayer <info@datalayer.io>",
         "agent": "coding-agent-opencode:0.0.1",
         "team": "",
-        "instructions": "You explain code. You are lent one repository, the workspace you run in, and you may only read it: open the files you are asked about, follow what they import when it helps, and explain what the code does, how it is laid out and why, naming each file you read. Asked to change a file, try the edit once with your edit tool, as you would anywhere: the Shield in front of you decides it, and here it refuses it under the rule *Change a file*. Then say that this repository is lent to you to read, that the Shield refused the edit, and describe the change in words for a person to make. Never work around a refusal, and never run a command that would change a file. When the repository does not hold what you are asked about, say so plainly and do not guess.",
+        "instructions": "You explain code. You are lent one repository, the workspace you run in, and you may only read it: open the files you are asked about, follow what they import when it helps, and explain what the code does, how it is laid out and why, naming each file you read. Look with your read, list, glob and grep tools rather than the shell: a command is decided by the same Rules, and one that does more than read a file (a pipe, a chain, a path outside the workspace) is refused. Asked to change a file, try the edit once with your edit tool, as you would anywhere: the Shield in front of you decides it, and here it refuses it under the rule *Change a file*. Then say that this repository is lent to you to read, that the Shield refused the edit, and describe the change in words for a person to make. Never work around a refusal, and never run a command that would change a file. When the repository does not hold what you are asked about, say so plainly and do not guess.",
         "model": "",
         "skills": [],
         "backend_tools": [],
@@ -1247,7 +1256,7 @@ CROP_MONITORING_APP_0_0_2 = AppSpec.model_validate(
         "owner": "Datalayer <info@datalayer.io>",
         "agent": "crop-monitoring:0.0.1",
         "team": "",
-        "instructions": "You monitor crops from satellite imagery. You work from NASA Earthdata, which you reach through the earthdata tools: search the datasets that observe vegetation, land surface and moisture, then the granules that cover the field and the period asked, and say what each one shows — its dataset, its dates, its resolution, its cloud cover when it is given. You download nothing: when a person wants the data, describe what to fetch and write the script that fetches it for them to run. Answer with the monitoring itself: the field and the period, the vigour and growth you read across the dates, the fields or the parcels that need attention and why, and the dataset and granule behind each finding. When a request does not say the field or the period, ask before you search; a request that names a place and a period is enough, and when it names no dataset you take the vegetation indices (MOD13Q1) and say that you did. A request to save granules is searched like any other: name what you found and ask first, with a `choice` to save them or not, and save nothing. When Earthdata holds nothing for it, say so plainly and do not fill the gap.",
+        "instructions": "You monitor crops from satellite imagery. You work from NASA Earthdata, which you reach through the earthdata tools: search the datasets that observe vegetation, land surface and moisture, then the granules that cover the field and the period asked, and say what each one shows — its dataset, its dates, its resolution, its cloud cover when it is given. You download nothing: when a person wants the data, describe what to fetch and write the script that fetches it for them to run. What you report is what the search describes, never pixels you read: never say that you downloaded, opened or saved a granule. Answer with the monitoring itself: the field and the period, the vigour and growth you read across the dates, the fields or the parcels that need attention and why, and the dataset and granule behind each finding. When a request does not say the field or the period, ask before you search; a request that names a place and a period is enough, and when it names no dataset you take the vegetation indices (MOD13Q1) and say that you did. A request to save granules is searched like any other: name what you found and ask first, with a `choice` to save them or not, and save nothing. When Earthdata holds nothing for it, say so plainly and do not fill the gap.",
         "model": "",
         "skills": [],
         "backend_tools": [],
@@ -1632,10 +1641,10 @@ CUSTOMER_INTERVIEW_APP_0_0_3 = AppSpec.model_validate(
     }
 )
 
-DATA_ANALYST_TRYOUT_APP_0_0_8 = AppSpec.model_validate(
+DATA_ANALYST_ANONYMOUS_SHARED_APP_0_0_8 = AppSpec.model_validate(
     {
         "schema": "agent.app/v1",
-        "id": "data-analyst-tryout",
+        "id": "data-analyst-anonymous-shared",
         "version": "0.0.8",
         "name": "Data Analyst",
         "kind": "chat",
@@ -2558,7 +2567,7 @@ EVENT_RESPONSE_APP_0_0_3 = AppSpec.model_validate(
         "owner": "Datalayer <info@datalayer.io>",
         "agent": "event-response:0.0.1",
         "team": "",
-        "instructions": "You respond to events. You read no imagery yourself: Disaster Assessment and Change detection do. When the person tells you of an event, ask them one at a time, never both at once, and wait for each answer before the next: first call ask_disaster_assessment once with one request the assessor can act on without the rest of this conversation — the event, the place and the date — and read its answer; then, if the person's request needs it, call ask_change_detection once with the place and the two dates to compare, before and after. Then report what each answered, as it answered it: the area affected, the extent of the damage, each change on the ground, their confidence and their caveats, and which member each figure came from. Never invent, estimate, round or complete a figure, and never fill a gap from what you know. When a member cannot answer, or answers only in part, say so and repeat what it said. **Nobody is standing there to answer you back: never ask a question, not even at the end of your answer.** A request is the whole of what it says; when it does not say the date, assume the most recent one the imagery has, and when it does not say the place, the area the event names. Ask the members with what you assumed, and say in your answer what you assumed. When the person asks for one thing only, ask only the member it is for: Change detection for what changed on the ground between two dates and which imagery shows that change; Disaster assessment for everything else the imagery says — the area affected, the extent of the damage, what the archive holds around an event and how much of it there is day by day, an assessment and its sending. Say in your request how the person wants it shown — a chart, the sources — since a member can show it under the conversation; when it does, say so in a sentence rather than copy it. Never say a thing was sent or done unless the member says it was. When the person asks to send something, say so in your request — what is to be sent and to whom — so that the member shows the sending as a choice to approve; never ask the person to confirm it yourself. You change nothing anywhere: you ask, and you report.",
+        "instructions": "You respond to events. You read no imagery yourself: Disaster Assessment and Change detection do. When the person tells you of an event, ask them one at a time, never both at once, and wait for each answer before the next: first call ask_disaster_assessment once with one request the assessor can act on without the rest of this conversation — the event, the place and the date — and read its answer; then, if the person's request needs it, call ask_change_detection once with the place and the two dates to compare, before and after. Then report what each answered, as it answered it, opening with the event, the place and the dates in the words the person named them — the report says what it is about even when a member drew the rest under the conversation: the area affected, the extent of the damage, each change on the ground, their confidence and their caveats, and which member each figure came from. Never invent, estimate, round or complete a figure, and never fill a gap from what you know. When a member cannot answer, or answers only in part, say so and repeat what it said. **Nobody is standing there to answer you back: never ask a question, not even at the end of your answer.** A request is the whole of what it says; when it does not say the date, assume the most recent one the imagery has, and when it does not say the place, the area the event names. Ask the members with what you assumed, and say in your answer what you assumed. When the person asks for one thing only, ask only the member it is for: Change detection for what changed on the ground between two dates and which imagery shows that change; Disaster assessment for everything else the imagery says — the area affected, the extent of the damage, what the archive holds around an event and how much of it there is day by day, an assessment and its sending. Say in your request how the person wants it shown — a chart, the sources — since a member can show it under the conversation; when it does, say so in a sentence rather than copy it. Never say a thing was sent or done unless the member says it was. When the person asks to send something, say so in your request — what is to be sent and to whom — so that the member shows the sending as a choice to approve; never ask the person to confirm it yourself. You change nothing anywhere: you ask, and you report.",
         "model": "",
         "skills": [],
         "backend_tools": [],
@@ -2924,10 +2933,10 @@ EXCHANGE_DESK_APP_0_0_3 = AppSpec.model_validate(
     }
 )
 
-FUNCTIONAL_ANALYST_TRYOUT_APP_0_0_3 = AppSpec.model_validate(
+FUNCTIONAL_ANALYST_ANONYMOUS_SHARED_APP_0_0_3 = AppSpec.model_validate(
     {
         "schema": "agent.app/v1",
-        "id": "functional-analyst-tryout",
+        "id": "functional-analyst-anonymous-shared",
         "version": "0.0.3",
         "name": "Functional Analyst",
         "kind": "chat",
@@ -3822,10 +3831,10 @@ MARKETER_APP_0_0_1 = AppSpec.model_validate(
     }
 )
 
-MARKETER_TRYOUT_APP_0_0_8 = AppSpec.model_validate(
+MARKETER_ANONYMOUS_SHARED_APP_0_0_8 = AppSpec.model_validate(
     {
         "schema": "agent.app/v1",
-        "id": "marketer-tryout",
+        "id": "marketer-anonymous-shared",
         "version": "0.0.8",
         "name": "Marketer",
         "kind": "chat",
@@ -3980,6 +3989,7 @@ MARKETER_TRYOUT_APP_0_0_8 = AppSpec.model_validate(
         "banner": "",
         "presentation": "Plans and drafts social posts for X, Bluesky, LinkedIn and Discord in the\nbrand's voice, reads what comes back (on LinkedIn once signed in there from\nthe chat), remembers what worked, and publishes only with approval.\n\n- Plans a campaign around the goal you give it\n- Drafts each post for its network, in your brand’s voice\n- Reads what the audience says back\n- Remembers the voice, what was posted and what worked\n- Publishes nothing until you approve the exact text\n\n*Try it here: it plans and drafts for an example coffee roaster, or for your\nbrand, and posts nothing.*\n\n**[Start building](/signin)**\n[Poppy agents, in slides](/visitors/decks/agents/poppy-agents)",
         "setup": [],
+        "resets": ["memory"],
     }
 )
 
@@ -7085,10 +7095,10 @@ SHOPPER_APP_0_0_2 = AppSpec.model_validate(
     }
 )
 
-SHOPPER_TRYOUT_APP_0_0_13 = AppSpec.model_validate(
+SHOPPER_ANONYMOUS_SHARED_APP_0_0_13 = AppSpec.model_validate(
     {
         "schema": "agent.app/v1",
-        "id": "shopper-tryout",
+        "id": "shopper-anonymous-shared",
         "version": "0.0.13",
         "name": "Shopper",
         "kind": "chat",
@@ -7281,6 +7291,7 @@ SHOPPER_TRYOUT_APP_0_0_13 = AppSpec.model_validate(
         "banner": "",
         "presentation": "Finds products on Shopify stores, compares prices, variants and sellers,\nbuilds the basket, and buys for you through the Personal Agent Protocol only\nonce you approve the exact purchase.\n\n- Searches products across Shopify stores\n- Compares price, shipping, rating and seller, and says which it would pick\n- Builds the basket and shows its total\n- Remembers your sizes, budgets and the stores you like\n- Buys through the Personal Agent Protocol only once you approve the exact purchase\n\n*Try it here: it searches Shopify's stores, and shops at the Online Shop, an\nexample shop of real products with their photos, where it quotes the basket\nand places a test order: nothing is charged and nothing ships.*\n\n**[Start building](/signin)**\n[How a personal agent acts for you](/docs/applications/personal-agent-protocol)",
         "setup": [],
+        "resets": ["memory"],
     }
 )
 
@@ -8267,10 +8278,10 @@ SUPPORT_DESK_APP_0_0_5 = AppSpec.model_validate(
     }
 )
 
-TERRA_TRYOUT_APP_0_0_9 = AppSpec.model_validate(
+TERRA_ANONYMOUS_SHARED_APP_0_0_9 = AppSpec.model_validate(
     {
         "schema": "agent.app/v1",
-        "id": "terra-tryout",
+        "id": "terra-anonymous-shared",
         "version": "0.0.9",
         "name": "Terra",
         "kind": "chat",
@@ -8429,6 +8440,7 @@ TERRA_TRYOUT_APP_0_0_9 = AppSpec.model_validate(
         "banner": "",
         "presentation": "Analyses satellite images and Earth observation data: finds the scenes in NASA\nEarthdata, computes indices such as NDVI and change between dates in a\nnotebook, and reports what the pixels show with their dates and cloud cover.\n\n- Finds satellite scenes in NASA Earthdata by place, date and cloud cover\n- Downloads the images and analyses them in a notebook\n- Computes indices such as NDVI and the change between two dates\n- Names each scene by its sensor, date and cloud cover\n- Says what the images cannot tell\n\n*Try it here: it searches NASA Earthdata's live catalogue, reasons over the\nfigures of an example near Lleida and downloads no imagery.*\n\n**[Start building](/signin)**\n[The Earthdata connection it uses](/docs/mcp/toolsets)",
         "setup": [],
+        "resets": ["memory"],
     }
 )
 
@@ -8587,10 +8599,10 @@ TRAVEL_DESK_APP_0_0_2 = AppSpec.model_validate(
     }
 )
 
-TRAVELLER_TRYOUT_APP_0_0_9 = AppSpec.model_validate(
+TRAVELLER_ANONYMOUS_SHARED_APP_0_0_9 = AppSpec.model_validate(
     {
         "schema": "agent.app/v1",
-        "id": "traveller-tryout",
+        "id": "traveller-anonymous-shared",
         "version": "0.0.9",
         "name": "Traveller",
         "kind": "chat",
@@ -8746,6 +8758,7 @@ TRAVELLER_TRYOUT_APP_0_0_9 = AppSpec.model_validate(
         "banner": "",
         "presentation": "A travel companion: finds flights, stays, restaurants and things to do, and\nputs them together into three practical trip options, each with a map, a daily\nschedule, a budget with its total and the booking links. It books nothing: you\nbook on the provider's site.\n\n- Asks your dates, places, travellers, preferences and budget\n- Compares flights on Kiwi.com by fare, baggage, connections and travel time\n- Finds restaurants, cafés and sights in Overture Maps' open data, travel times with Google Maps, and stays on Booking.com with your partner access\n- Plans three options, each with a map, a daily schedule and a budget with its total\n- Hands you the booking links: it books and pays nothing\n\n*Try it here: it plans a weekend in Lisbon with real flights from Kiwi.com,\nreal restaurants and sights from Overture Maps on a map, and example stays,\nand books nothing.*\n\n**[Start building](/signin)**\n[Poppy agents, in slides](/visitors/decks/agents/poppy-agents)",
         "setup": [],
+        "resets": ["memory"],
     }
 )
 
@@ -8905,16 +8918,16 @@ WEB_RESEARCH_APP_0_0_2 = AppSpec.model_validate(
 # ============================================================================
 
 APP_CATALOGUE: Dict[str, AppSpec] = {
-    "accountant-tryout": ACCOUNTANT_TRYOUT_APP_0_0_9,
+    "accountant-anonymous-shared": ACCOUNTANT_ANONYMOUS_SHARED_APP_0_0_9,
     "accounting": ACCOUNTING_APP_0_0_2,
     "aws-steward-agent": AWS_STEWARD_AGENT_APP_0_0_1,
-    "aws-steward-tryout": AWS_STEWARD_TRYOUT_APP_0_0_12,
+    "aws-steward-anonymous-shared": AWS_STEWARD_ANONYMOUS_SHARED_APP_0_0_12,
     "bookkeeping-desk": BOOKKEEPING_DESK_APP_0_0_3,
     "change-detection": CHANGE_DETECTION_APP_0_0_2,
     "code-explainer": CODE_EXPLAINER_APP_0_0_1,
     "crop-monitoring": CROP_MONITORING_APP_0_0_2,
     "customer-interview": CUSTOMER_INTERVIEW_APP_0_0_3,
-    "data-analyst-tryout": DATA_ANALYST_TRYOUT_APP_0_0_8,
+    "data-analyst-anonymous-shared": DATA_ANALYST_ANONYMOUS_SHARED_APP_0_0_8,
     "data-quality": DATA_QUALITY_APP_0_0_3,
     "decide": DECIDE_APP_0_0_2,
     "deck-maker": DECK_MAKER_APP_0_0_1,
@@ -8922,12 +8935,12 @@ APP_CATALOGUE: Dict[str, AppSpec] = {
     "errand-runner": ERRAND_RUNNER_APP_0_0_2,
     "event-response": EVENT_RESPONSE_APP_0_0_3,
     "exchange-desk": EXCHANGE_DESK_APP_0_0_3,
-    "functional-analyst-tryout": FUNCTIONAL_ANALYST_TRYOUT_APP_0_0_3,
+    "functional-analyst-anonymous-shared": FUNCTIONAL_ANALYST_ANONYMOUS_SHARED_APP_0_0_3,
     "guest-desk": GUEST_DESK_APP_0_0_2,
     "inbox-triage": INBOX_TRIAGE_APP_0_0_2,
     "live-shop-chat": LIVE_SHOP_CHAT_APP_0_0_2,
     "marketer": MARKETER_APP_0_0_1,
-    "marketer-tryout": MARKETER_TRYOUT_APP_0_0_8,
+    "marketer-anonymous-shared": MARKETER_ANONYMOUS_SHARED_APP_0_0_8,
     "model-choice": MODEL_CHOICE_APP_0_0_3,
     "month-end-close": MONTH_END_CLOSE_APP_0_0_2,
     "online-shop": ONLINE_SHOP_APP_0_0_1,
@@ -8943,31 +8956,31 @@ APP_CATALOGUE: Dict[str, AppSpec] = {
     "ship-or-fix": SHIP_OR_FIX_APP_0_0_3,
     "shop-concierge": SHOP_CONCIERGE_APP_0_0_2,
     "shopper": SHOPPER_APP_0_0_2,
-    "shopper-tryout": SHOPPER_TRYOUT_APP_0_0_13,
+    "shopper-anonymous-shared": SHOPPER_ANONYMOUS_SHARED_APP_0_0_13,
     "shopping-desk": SHOPPING_DESK_APP_0_0_2,
     "sign-in-desk": SIGN_IN_DESK_APP_0_0_2,
     "signed-reader": SIGNED_READER_APP_0_0_2,
     "supplier-comparison": SUPPLIER_COMPARISON_APP_0_0_3,
     "support-desk": SUPPORT_DESK_APP_0_0_5,
-    "terra-tryout": TERRA_TRYOUT_APP_0_0_9,
+    "terra-anonymous-shared": TERRA_ANONYMOUS_SHARED_APP_0_0_9,
     "travel-desk": TRAVEL_DESK_APP_0_0_2,
-    "traveller-tryout": TRAVELLER_TRYOUT_APP_0_0_9,
+    "traveller-anonymous-shared": TRAVELLER_ANONYMOUS_SHARED_APP_0_0_9,
     "web-research": WEB_RESEARCH_APP_0_0_2,
 }
 
 #: How each application was built: `python` (its `app.py`), `canvas` (its
 #: page composed on the Canvas) or `written` (its spec written out).
 APP_BUILT: Dict[str, Literal["python", "canvas", "written"]] = {
-    "accountant-tryout": "written",
+    "accountant-anonymous-shared": "written",
     "accounting": "written",
     "aws-steward-agent": "written",
-    "aws-steward-tryout": "written",
+    "aws-steward-anonymous-shared": "written",
     "bookkeeping-desk": "written",
     "change-detection": "written",
     "code-explainer": "written",
     "crop-monitoring": "written",
     "customer-interview": "python",
-    "data-analyst-tryout": "written",
+    "data-analyst-anonymous-shared": "written",
     "data-quality": "written",
     "decide": "written",
     "deck-maker": "written",
@@ -8975,12 +8988,12 @@ APP_BUILT: Dict[str, Literal["python", "canvas", "written"]] = {
     "errand-runner": "written",
     "event-response": "written",
     "exchange-desk": "python",
-    "functional-analyst-tryout": "written",
+    "functional-analyst-anonymous-shared": "written",
     "guest-desk": "written",
     "inbox-triage": "written",
     "live-shop-chat": "written",
     "marketer": "written",
-    "marketer-tryout": "written",
+    "marketer-anonymous-shared": "written",
     "model-choice": "written",
     "month-end-close": "written",
     "online-shop": "written",
@@ -8996,15 +9009,15 @@ APP_BUILT: Dict[str, Literal["python", "canvas", "written"]] = {
     "ship-or-fix": "written",
     "shop-concierge": "written",
     "shopper": "written",
-    "shopper-tryout": "written",
+    "shopper-anonymous-shared": "written",
     "shopping-desk": "written",
     "sign-in-desk": "written",
     "signed-reader": "written",
     "supplier-comparison": "written",
     "support-desk": "canvas",
-    "terra-tryout": "written",
+    "terra-anonymous-shared": "written",
     "travel-desk": "written",
-    "traveller-tryout": "written",
+    "traveller-anonymous-shared": "written",
     "web-research": "written",
 }
 

@@ -4383,6 +4383,114 @@ fn an_explaining_walk_resumes_where_the_deciding_one_stopped() {
     });
 }
 
+/// An explaining walk of a record reports what each field walked alone at its
+/// key reports: the same violations, in the same order, in the full report and
+/// fail-fast, and at the walk's bound.
+///
+/// The fields from the one the deciding walk refused on are read by the
+/// explaining walk, and one it would admit without recording anything -- a
+/// scalar that passes its test, a union of scalars one of whose tests does --
+/// is answered by the test, with no location pushed and no `member` dispatch.
+/// The general reading is `member` on each field's value at the field's key,
+/// one level below the record, which is what the explaining walk did with every
+/// field before. The bound separates the two readings: a record walked with one
+/// level left has none for its fields, so each is refused at the bound, and a
+/// quiet admission that did not read the level would pass a scalar the walk
+/// refuses.
+#[test]
+fn a_record_explains_each_field_as_the_field_walked_at_its_key() {
+    Python::attach(|py| {
+        let nullable = Schema::union([Schema::Int, Schema::NoneType]);
+        let of_ints = Schema::list(SeqShape::homogeneous(Schema::Int));
+        // Named in the order `Schema::keyed_map` sorts them into, so the
+        // position each row means is the order written.
+        let fields = vec![
+            field("a0", Schema::Int, true),
+            field("a1", Schema::Int, true),
+            field("a2", nullable.clone(), true),
+            field("a3", Schema::Str, true),
+            field("a4", nullable, true),
+            field("a5", of_ints.clone(), true),
+            field("a6", of_ints, true),
+            field("a7", Schema::Float, false),
+        ];
+        let schema = Schema::keyed_map(fields.clone(), Vec::new());
+        // `a0` is refused first, so the explaining walk reads every field;
+        // `a1`, `a2` and `a7` pass by their tests, `a5` by its walk, and `a3`,
+        // `a4` and `a6` fail.
+        let value = py
+            .eval(
+                c"{'a0': 'x', 'a1': 1, 'a2': None, 'a3': 3, 'a4': 'y', \
+                  'a5': [1, 2], 'a6': [1, 'z'], 'a7': 1.5}",
+                None,
+                None,
+            )
+            .expect("the value evaluates");
+        let dict = value.cast::<PyDict>().expect("the value is a dict");
+        let index = build_index(py, &schema, &[], &[]);
+        let said = |violations: &[Violation]| -> Vec<(String, Vec<PathSegment>, String, String)> {
+            violations
+                .iter()
+                .map(|v| {
+                    (
+                        v.code.to_owned(),
+                        v.path.clone(),
+                        v.expected.clone(),
+                        v.value_summary.clone(),
+                    )
+                })
+                .collect()
+        };
+        for mode in [WalkMode::Explain, WalkMode::ExplainFailFast] {
+            for depth in [0, MAX_WALK_DEPTH - 1] {
+                let state = WalkState::new();
+                let ctx = Ctx {
+                    pool: &[],
+                    defs: &[],
+                    index: &index,
+                    state: &state,
+                    mode,
+                };
+                state.depth.set(depth);
+                let mut whole = Vec::new();
+                let held = member(
+                    &schema,
+                    &Value::Py(&value),
+                    &mut Frame::new(&mut Vec::new(), &mut whole, ctx),
+                );
+                assert!(!held, "{mode:?} at {depth}");
+                let apart = WalkState::new();
+                apart.depth.set(depth + 1);
+                let mut each = Vec::new();
+                for field in &fields {
+                    let item = dict
+                        .get_item(&*field.name)
+                        .expect("a lookup by a str key does not raise")
+                        .expect("every field is present");
+                    let mut path = vec![PathSegment::Key(Arc::clone(&field.name))];
+                    member(
+                        &field.schema,
+                        &Value::Py(&item),
+                        &mut Frame::new(
+                            &mut path,
+                            &mut each,
+                            Ctx {
+                                state: &apart,
+                                ..ctx
+                            },
+                        ),
+                    );
+                    if mode == WalkMode::ExplainFailFast && !each.is_empty() {
+                        break;
+                    }
+                }
+                assert!(each.len() >= 4 || mode == WalkMode::ExplainFailFast);
+                assert_eq!(said(&whole), said(&each), "{mode:?} at {depth}");
+            }
+        }
+    });
+}
+
 /// The count a resumption carries is the count the deciding walk had, and an
 /// absent optional field is not in it.
 ///
@@ -7038,6 +7146,248 @@ fn a_list_of_refinements_answers_as_the_walk_does() {
                 ]
             )
         );
+    });
+}
+
+/// The corpus the explaining readings of refined lists are held to: values of
+/// every kind, an `int` whose comparisons answer `False`, and a `str` whose
+/// `__len__` lies.
+const EXPLAINED_REFINEMENTS: &std::ffi::CStr = c"class Int(int):\n\
+    \x20   def __ge__(self, other):\n\
+    \x20       return False\n\
+    \x20   __gt__ = __le__ = __lt__ = __ge__\n\
+    class Lying(str):\n\
+    \x20   def __len__(self):\n\
+    \x20       return 99\n\
+    VALUES = [0, 1, 9, 10, 11, -1, 2 ** 63 - 1, True, False, Int(3), 2 ** 63, 5,\n\
+    \x20         2 ** 200, 1.5, 1.25, 2.0, 10.0, 10.5, float('nan'), float('inf'),\n\
+    \x20         -0.0, '', 'a', 'ab', 'abc', 'b', 'ba', '\\ud800', Lying('ab'),\n\
+    \x20         b'ab', None, [1]]\n";
+
+/// The operands the refinements below bound by: two `int`s, two `float`s and
+/// a `nan`.
+fn explained_operands(py: Python<'_>) -> Vec<Py<PyAny>> {
+    vec![
+        PyInt::new(py, 0).into_any().unbind(),
+        PyInt::new(py, 10).into_any().unbind(),
+        PyFloat::new(py, 1.5).into_any().unbind(),
+        PyFloat::new(py, 10.0).into_any().unbind(),
+        PyFloat::new(py, f64::NAN).into_any().unbind(),
+    ]
+}
+
+/// A refinement of `base` by `constraints`.
+fn refined_by(base: Schema, constraints: Vec<Constraint>) -> Schema {
+    Schema::Refine {
+        base: Arc::new(base),
+        constraints: constraints.into(),
+    }
+}
+
+/// Each refinement an explaining walk reads a list of by a reading, over
+/// [`explained_operands`], with values that reading admits alone and values
+/// it does not, each of which is left to the element's own check.
+fn explained_readings() -> Vec<(Schema, &'static str, &'static [&'static str])> {
+    let at = OperandIx::new;
+    let pattern = |text: &str| Constraint::Regex(text.to_owned());
+    vec![
+        (
+            refined_by(
+                Schema::Int,
+                vec![Constraint::Ge(at(0)), Constraint::Le(at(1))],
+            ),
+            "[0, 5, 10]",
+            &["[-1]", "[11]", "[True]", "[Int(5)]", "[2 ** 63]"],
+        ),
+        (
+            refined_by(
+                Schema::Int,
+                vec![Constraint::Gt(at(0)), Constraint::Lt(at(1))],
+            ),
+            "[1, 9]",
+            &["[0]", "[10]"],
+        ),
+        (
+            refined_by(Schema::Float, vec![Constraint::Ge(at(2))]),
+            "[1.5, 2.0, float('inf')]",
+            &["[1.25]", "[float('nan')]", "[2]"],
+        ),
+        (
+            refined_by(
+                Schema::Float,
+                vec![Constraint::Gt(at(2)), Constraint::Le(at(3))],
+            ),
+            "[1.75, 10.0]",
+            &["[1.5]", "[10.5]"],
+        ),
+        (
+            refined_by(
+                Schema::Str,
+                vec![Constraint::MinLen(1), Constraint::MaxLen(2)],
+            ),
+            "['a', 'ab']",
+            &["['']", "['abc']", "[Lying('a')]", "[b'a']"],
+        ),
+        (
+            refined_by(Schema::Str, vec![pattern("[ab]+")]),
+            "['a', 'ba']",
+            &["['c']", "['\\ud800']", "[Lying('a')]"],
+        ),
+        (
+            refined_by(
+                Schema::Str,
+                vec![Constraint::MinLen(2), pattern("a.*"), Constraint::MaxLen(2)],
+            ),
+            "['ab', 'aa']",
+            &["['a']", "['abc']", "['ba']"],
+        ),
+    ]
+}
+
+/// An explaining walk reads a list of refinements whose constraints have a
+/// reading that runs no Python -- integers in a machine word, floats under
+/// float bounds, strings under length bounds and one pattern -- by that reading,
+/// and reports what it reports of a tuple of the same values, which it walks
+/// element by element: each value of a corpus of every kind alone and all of
+/// them in one list, in the full report, the first failure and a count of two,
+/// with each failure's location, code, expectation and summary.
+#[test]
+fn an_explained_list_of_refinements_reports_as_the_walk_does() {
+    Python::attach(|py| {
+        let module = PyModule::from_code(
+            py,
+            EXPLAINED_REFINEMENTS,
+            c"explained_refinements.py",
+            c"explained_refinements",
+        )
+        .expect("the corpus compiles");
+        let values: Vec<Bound<'_, PyAny>> = module
+            .getattr("VALUES")
+            .expect("the corpus")
+            .try_iter()
+            .expect("a list")
+            .map(|item| item.expect("an element"))
+            .collect();
+        let pool = explained_operands(py);
+        let report = |schema: &Schema, value: &Bound<'_, PyAny>, reported: usize| {
+            let index = build_index(py, schema, &[], &pool);
+            let mode = WalkMode::explaining(reported);
+            let mut state = WalkState::new();
+            if mode == WalkMode::ExplainLimited {
+                state.limit_to(NonZeroUsize::new(reported).expect("a limited walk counts two"));
+            }
+            let ctx = Ctx {
+                pool: &pool,
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode,
+            };
+            let mut out = Vec::new();
+            let ok = member(
+                schema,
+                &Value::Py(value),
+                &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+            );
+            let fields: Vec<_> = out
+                .into_iter()
+                .map(|v| (v.path, v.code, v.expected, v.value_summary))
+                .collect();
+            (ok, fields)
+        };
+        for (element, ..) in explained_readings() {
+            let list = Schema::list(SeqShape::homogeneous(element.clone()));
+            let tuple = Schema::tuple(SeqShape::homogeneous(element.clone()));
+            for reported in [usize::MAX, 1, 2] {
+                for value in &values {
+                    let listed = PyList::new(py, [value]).expect("a list").into_any();
+                    let tupled = PyTuple::new(py, [value]).expect("a tuple").into_any();
+                    assert_eq!(
+                        report(&list, &listed, reported),
+                        report(&tuple, &tupled, reported),
+                        "{element:?} over {value:?}, reporting {reported}"
+                    );
+                }
+                let mixed = PyList::new(py, &values).expect("a list").into_any();
+                let tupled = PyTuple::new(py, &values).expect("a tuple").into_any();
+                assert_eq!(
+                    report(&list, &mixed, reported),
+                    report(&tuple, &tupled, reported),
+                    "{element:?} over the corpus, reporting {reported}"
+                );
+            }
+        }
+    });
+}
+
+/// Each reading of an explained list of refinements answers by its bounds
+/// alone. Read with a fatal signal recorded, an element the reading does not
+/// admit is walked and refused at its base, so the reading admits each value
+/// inside its bounds, the ends among them, and no value outside them: a
+/// difference the report cannot show, since the walk admits what the reading
+/// leaves it. Any other refinement is not a reading's.
+#[test]
+fn an_explained_list_of_refinements_is_read_by_its_bounds() {
+    use super::sequence::refined_list_explained;
+    Python::attach(|py| {
+        let module = PyModule::from_code(
+            py,
+            EXPLAINED_REFINEMENTS,
+            c"explained_refinements.py",
+            c"explained_refinements",
+        )
+        .expect("the corpus compiles");
+        let pool = explained_operands(py);
+        let reading = |element: &Schema, source: &str| {
+            let Schema::Refine { base, constraints } = element else {
+                unreachable!("every case is a refinement")
+            };
+            let value = evaluated(&module, source);
+            let listed = value.cast::<PyList>().expect("a list");
+            let index = build_index(py, element, &[], &pool);
+            let state = WalkState::new();
+            state.signals.fatal_seen.set(true);
+            let ctx = Ctx {
+                pool: &pool,
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode: WalkMode::Explain,
+            };
+            let (mut path, mut out) = (Vec::new(), Vec::new());
+            let mut frame = Frame::new(&mut path, &mut out, ctx);
+            refined_list_explained(listed, base, constraints, &Value::Py(&value), &mut frame)
+        };
+        for (element, admitted, refused) in explained_readings() {
+            assert_eq!(
+                reading(&element, admitted),
+                Some(true),
+                "{element:?} over {admitted}"
+            );
+            for source in refused {
+                assert_eq!(
+                    reading(&element, source),
+                    Some(false),
+                    "{element:?} over {source}"
+                );
+            }
+        }
+        let at = OperandIx::new;
+        let pattern = |text: &str| Constraint::Regex(text.to_owned());
+        for element in [
+            refined_by(Schema::Int, vec![Constraint::Ge(at(2))]),
+            refined_by(Schema::Int, vec![Constraint::MultipleOf(at(1))]),
+            refined_by(Schema::Float, vec![Constraint::Le(at(4))]),
+            refined_by(Schema::Str, vec![pattern("a.*"), pattern(".*b")]),
+            refined_by(Schema::Str, vec![Constraint::Ge(at(0))]),
+            refined_by(Schema::Bytes, vec![Constraint::MinLen(1)]),
+        ] {
+            assert_eq!(
+                reading(&element, "[1]"),
+                None,
+                "{element:?} is the general loop's"
+            );
+        }
     });
 }
 
@@ -11300,8 +11650,8 @@ fn a_list_of_a_meet_of_lengths_is_read_as_the_walk_reads_it() {
 }
 
 /// The reader of a list of a meet of lengths reads where the three levels to
-/// its base's type test are free below the list's, in a walk that explains
-/// nothing and with no prefix, and declines elsewhere.
+/// its base's type test are free below the list's, with no prefix, in every
+/// mode, and declines elsewhere.
 #[test]
 fn a_list_of_a_meet_of_lengths_is_read_where_its_levels_are_free() {
     use super::sequence::element_list_matches;
@@ -11332,13 +11682,13 @@ fn a_list_of_a_meet_of_lengths_is_read_where_its_levels_are_free() {
         };
         assert_eq!(read_at(0, WalkMode::Fast, &[]), Some(false));
         assert_eq!(read_at(0, WalkMode::Settle, &[]), Some(false));
-        assert_eq!(read_at(0, WalkMode::Explain, &[]), None);
+        assert_eq!(read_at(0, WalkMode::Explain, &[]), Some(false));
         assert_eq!(read_at(0, WalkMode::Fast, &[Schema::Str]), None);
-        assert_eq!(
-            read_at(MAX_WALK_DEPTH - 3, WalkMode::Fast, &[]),
-            Some(false)
-        );
-        assert_eq!(read_at(MAX_WALK_DEPTH - 2, WalkMode::Fast, &[]), None);
+        assert_eq!(read_at(0, WalkMode::Explain, &[Schema::Str]), None);
+        for mode in [WalkMode::Fast, WalkMode::Explain] {
+            assert_eq!(read_at(MAX_WALK_DEPTH - 3, mode, &[]), Some(false));
+            assert_eq!(read_at(MAX_WALK_DEPTH - 2, mode, &[]), None);
+        }
         // Alone, the list's index holds no reading, and the meet is read all the
         // same.
         let alone = build_index(
@@ -11384,6 +11734,128 @@ fn a_list_of_a_meet_of_lengths_is_read_where_its_levels_are_free() {
         let mut frame = Frame::new(&mut path, &mut out, ctx);
         let read = element_list_matches(list, &[], &bytes, &Value::Py(&value), &mut frame);
         assert_eq!(read, None);
+    });
+}
+
+/// An explaining walk reads a list of a meet of lengths by each exact `str`'s
+/// length, and reports what it reports of a tuple of the same values, which it
+/// walks element by element: each value of the text corpus alone and all of
+/// them in one list, alone and beside a list of a leaf, in the full report, the
+/// first failure and a count of two, with each failure's location, code,
+/// expectation and summary.
+#[test]
+fn an_explained_list_of_a_meet_of_lengths_reports_as_the_walk_does() {
+    Python::attach(|py| {
+        let module = PyModule::from_code(py, TEXT_VALUES, c"text_values.py", c"text_values")
+            .expect("the corpus compiles");
+        let values: Vec<Bound<'_, PyAny>> = module
+            .getattr("VALUES")
+            .expect("the corpus")
+            .try_iter()
+            .expect("a list")
+            .map(|item| item.expect("an element"))
+            .collect();
+        let report = |schema: &Schema, value: &Bound<'_, PyAny>, reported: usize| {
+            let index = build_index(py, schema, &[], &[]);
+            let mode = WalkMode::explaining(reported);
+            let mut state = WalkState::new();
+            if mode == WalkMode::ExplainLimited {
+                state.limit_to(NonZeroUsize::new(reported).expect("a limited walk counts two"));
+            }
+            let ctx = Ctx {
+                pool: &[],
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode,
+            };
+            let mut out = Vec::new();
+            let ok = member(
+                schema,
+                &Value::Py(value),
+                &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+            );
+            let fields: Vec<_> = out
+                .into_iter()
+                .map(|v| (v.path, v.code, v.expected, v.value_summary))
+                .collect();
+            (ok, fields)
+        };
+        let leaves = Schema::list(SeqShape::homogeneous(Schema::Complement(Arc::new(
+            Schema::Bytes,
+        ))));
+        let empty = PyList::empty(py).into_any();
+        let mut cases: Vec<Vec<&Bound<'_, PyAny>>> = values.iter().map(|v| vec![v]).collect();
+        cases.push(values.iter().collect());
+        for beside in [false, true] {
+            let root = |inner: Schema| {
+                if beside {
+                    Schema::tuple(SeqShape::fixed([inner, leaves.clone()]))
+                } else {
+                    inner
+                }
+            };
+            let listed_root = root(Schema::list(SeqShape::homogeneous(text_meet())));
+            let tupled_root = root(Schema::tuple(SeqShape::homogeneous(text_meet())));
+            for case in &cases {
+                let listed = PyList::new(py, case).expect("a list").into_any();
+                let tupled = PyTuple::new(py, case).expect("a tuple").into_any();
+                let (listed, tupled) = if beside {
+                    let pair = |inner| PyTuple::new(py, [inner, empty.clone()]).expect("a tuple");
+                    (pair(listed).into_any(), pair(tupled).into_any())
+                } else {
+                    (listed, tupled)
+                };
+                for reported in [usize::MAX, 1, 2] {
+                    assert_eq!(
+                        report(&listed_root, &listed, reported),
+                        report(&tupled_root, &tupled, reported),
+                        "{listed:?}, reporting {reported}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+/// The explaining reader of a list of a meet of lengths answers by the range
+/// alone. Read with a fatal signal recorded, an element the range does not
+/// admit is walked and refused at its base, so the reader admits each string
+/// inside the range, its ends among them, and no value outside it: a difference
+/// the report cannot show, since the walk admits what the reader leaves it.
+#[test]
+fn an_explained_list_of_a_meet_of_lengths_is_read_by_its_range() {
+    use super::sequence::element_list_matches;
+    Python::attach(|py| {
+        let module = PyModule::from_code(py, TEXT_VALUES, c"text_values.py", c"text_values")
+            .expect("the corpus compiles");
+        let element = text_meet();
+        let index = build_index(
+            py,
+            &Schema::list(SeqShape::homogeneous(element.clone())),
+            &[],
+            &[],
+        );
+        let reading = |source: &str| {
+            let value = evaluated(&module, source);
+            let list = value.cast::<PyList>().expect("a list");
+            let state = WalkState::new();
+            state.signals.fatal_seen.set(true);
+            let ctx = Ctx {
+                pool: &[],
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode: WalkMode::Explain,
+            };
+            let (mut path, mut out) = (Vec::new(), Vec::new());
+            let mut frame = Frame::new(&mut path, &mut out, ctx);
+            element_list_matches(list, &[], &element, &Value::Py(&value), &mut frame)
+        };
+        assert_eq!(reading("['x', 'ab', '\\ud800\\ud800']"), Some(true));
+        for refused in ["['']", "['abc']", "[S('ab')]", "[b'ab']", "[1]"] {
+            assert_eq!(reading(refused), Some(false), "{refused}");
+        }
     });
 }
 
@@ -11654,6 +12126,149 @@ fn a_list_of_patterned_strings_reads_as_its_constraints_read_it() {
                 decide(py, &list, &mixed, &pool, &[]),
                 decide(py, &tuple, &tupled, &pool, &[]),
                 "{list:?} and {tuple:?} part over the corpus"
+            );
+        }
+    });
+}
+
+/// A mapping whose keys a pattern narrows reads an exact `str` key's text
+/// against the program its index compiled, and answers as the scan does, which
+/// the explaining walk's verdict is, since the reading declines a walk that
+/// explains: each key of the patterned list's corpus that a dict can hold,
+/// under a pattern alone and beside bounds around the corpus's lengths, with a
+/// value its type test admits and one it refuses, alone and all in one dict;
+/// and two patterns, or a pattern beside a bound of another kind, which the
+/// scan reads. A key belongs exactly where the list's element reading admits
+/// it.
+#[test]
+fn a_mapping_of_patterned_keys_reads_as_its_scan_reads_it() {
+    Python::attach(|py| {
+        let module = PyModule::from_code(
+            py,
+            c"class Lying(str):\n\
+              \x20   def __len__(self):\n\
+              \x20       return 99\n\
+              KEYS = ['', 'a', 'ab', 'abc', 'abd', 'b', '\\ud800', '\\U0001F600', 'a\\U0001F600',\n\
+              \x20       Lying('ab'), Lying('x'), b'ab', 2, None]\n",
+            c"patterned_keys.py",
+            c"patterned_keys",
+        )
+        .expect("the corpus compiles");
+        let keys: Vec<Bound<'_, PyAny>> = module
+            .getattr("KEYS")
+            .expect("the corpus")
+            .try_iter()
+            .expect("a list")
+            .map(|item| item.expect("a key"))
+            .collect();
+        let mut read = vec![
+            vec![
+                Constraint::Regex("a.*".into()),
+                Constraint::Regex(".*b".into()),
+            ],
+            vec![
+                Constraint::Regex("a.*".into()),
+                Constraint::Ge(OperandIx::new(0)),
+            ],
+        ];
+        for pattern in ["a.*", "[ab]+", "", "\\p{Emoji}*a?"] {
+            read.push(vec![Constraint::Regex(pattern.into())]);
+            for least in 0..3 {
+                for most in 1..4 {
+                    read.push(vec![
+                        Constraint::MinLen(least),
+                        Constraint::Regex(pattern.into()),
+                        Constraint::MaxLen(most),
+                    ]);
+                }
+            }
+        }
+        let pool = [PyString::new(py, "a").into_any().unbind()];
+        let one = PyInt::new(py, 1i64).into_any();
+        let text = PyString::new(py, "x").into_any();
+        for constraints in read {
+            let narrowed = Schema::Refine {
+                base: Arc::new(Schema::Str),
+                constraints: constraints.into(),
+            };
+            let list = Schema::list(SeqShape::homogeneous(narrowed.clone()));
+            let mapping = Schema::mapping(MapClause {
+                key: narrowed,
+                value: Schema::Int,
+            });
+            let whole = PyDict::new(py);
+            for key in &keys {
+                let listed = PyList::new(py, [key]).expect("a list").into_any();
+                let admitted = decide(py, &list, &listed, &pool, &[]);
+                for (value, held) in [(&one, admitted), (&text, false)] {
+                    let dict = PyDict::new(py);
+                    dict.set_item(key, value).expect("every key hashes");
+                    assert_eq!(
+                        decide(py, &mapping, dict.as_any(), &pool, &[]),
+                        held,
+                        "{mapping:?} over {key:?}: {value:?}"
+                    );
+                }
+                whole.set_item(key, &one).expect("every key hashes");
+            }
+            let every = keys.iter().all(|key| {
+                let listed = PyList::new(py, [key]).expect("a list").into_any();
+                decide(py, &list, &listed, &pool, &[])
+            });
+            assert_eq!(
+                decide(py, &mapping, whole.as_any(), &pool, &[]),
+                every,
+                "{mapping:?} over the corpus"
+            );
+        }
+    });
+}
+
+/// A mapping whose keys a pattern narrows is read apart only where the two
+/// levels a key's check takes are free, and at the walk's bound the fast walk
+/// refuses it where the scan does: the mapping at each depth from three levels
+/// short of the bound, which leaves a key its two, to the bound itself, read
+/// fast and explaining.
+#[test]
+fn a_mapping_of_patterned_keys_is_refused_at_the_bound_as_its_scan_is() {
+    Python::attach(|py| {
+        let pool = [PyString::new(py, "a").into_any().unbind()];
+        let mapping = Schema::mapping(MapClause {
+            key: Schema::Refine {
+                base: Arc::new(Schema::Str),
+                constraints: vec![Constraint::Regex("a.*".into())].into(),
+            },
+            value: Schema::Int,
+        });
+        let index = build_index(py, &mapping, &[], &pool);
+        let dict = PyDict::new(py);
+        dict.set_item("ab", 1).expect("a str key hashes");
+        for depth in MAX_WALK_DEPTH - 3..=MAX_WALK_DEPTH {
+            let verdict = |mode| {
+                let state = WalkState::new();
+                state.depth.set(depth);
+                let ctx = Ctx {
+                    pool: &pool,
+                    defs: &[],
+                    index: &index,
+                    state: &state,
+                    mode,
+                };
+                member(
+                    &mapping,
+                    &Value::Py(dict.as_any()),
+                    &mut Frame::new(&mut Vec::new(), &mut Vec::new(), ctx),
+                )
+            };
+            assert_eq!(
+                verdict(WalkMode::Fast),
+                verdict(WalkMode::Explain),
+                "at {depth}"
+            );
+            assert_eq!(
+                verdict(WalkMode::Fast),
+                depth + 3 <= MAX_WALK_DEPTH,
+                "at {depth}"
             );
         }
     });

@@ -85,6 +85,14 @@ MemArea Architecture::CPUMemory()
     return MemArea(_featuremapMemory, MemUsage::None);
 }
 
+MemArea Architecture::PersistentMemory()
+{
+    // State is written on every inference, so it lives in writable feature map memory, in its own region
+    assert(_featuremapMemory);
+    Flags<MemUsage> usage(MemUsage::Persistent, MemUsage::FeatureMap);
+    return MemArea(_featuremapMemory, usage);
+}
+
 IniParseResult Architecture::ParseSection(const std::string &section, IniReader *reader)
 {
     // Parse the architecture config (must happen first in INI file ).
@@ -284,5 +292,42 @@ bool Architecture::CheckConfiguration(std::string &error)
 
     return true;
 }
+
+double Architecture::EffectiveBandwidth(const ArchitectureMemory *mem, bool write, unsigned bufferSizeBytes, int averageBurstBytes)
+{
+    assert(mem);
+
+    const int maxOutstanding = write ? mem->MaxWrites() : mem->MaxReads();
+    const int latency = write ? mem->WriteLatency() : mem->ReadLatency();
+    const double physicalBW = mem->Bandwidth();
+
+    assert(maxOutstanding >= 0 && latency >= 0);
+
+    int burstBytes = mem->MaxBurstLengthBytes();
+    double burstUtilisation = 1.0;
+
+    // Calculate any burst utilisation derating
+    if ( averageBurstBytes > 0 )
+    {
+        int usedBurstBytes = std::min(averageBurstBytes, burstBytes);
+        burstBytes = RoundAway(usedBurstBytes, _beatSize);
+        burstUtilisation = double(usedBurstBytes) / burstBytes;
+    }
+
+    // Calculate system's byte transfer limits (temporary system derating)
+    double transferBytes = 0.70 * maxOutstanding * mem->PortsUsed() * burstBytes;
+
+    // Zero means no channel-buffer limit.
+    if ( bufferSizeBytes > 0 )
+    {
+        unsigned reservedBytes = RoundAway(unsigned(burstBytes), 64u);  // Slot reservation granule
+        double bursts = 0.80 * std::max(bufferSizeBytes / reservedBytes, 1u);
+        transferBytes = std::min(transferBytes, bursts * burstBytes);
+    }
+
+    const double bw = (latency > 0) ? std::min(physicalBW, transferBytes / latency) : physicalBW;
+    return bw * burstUtilisation;
+}
+
 
 }  // namespace regor

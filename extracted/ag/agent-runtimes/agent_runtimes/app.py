@@ -1569,15 +1569,8 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
         else:
             logger.info("Agent Node mode disabled (use --node to enable)")
 
-        # The visitors' runtime: the examples it keeps warm, their
-        # agents made through its own API once it listens.
-        from .apps.visitors import loopback_url, visitors_runtime, warm
-
-        _visitors_task = (
-            asyncio.create_task(warm(loopback_url()), name="runtime-visitors-warm")
-            if visitors_runtime()
-            else None
-        )
+        # The Anonymous Shared Runtime makes no agent at start: the Operator makes the examples it
+        # keeps and the platform's anonymous shared agents before it serves, and keeps them.
 
         # AgentCore's A2A contract: the configured agent as a team seat, on
         # port 9000 at `/`, through the runtime's A2A transport. A runtime
@@ -1622,9 +1615,6 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
                 logger.info("Paused %d session(s) as the runtime stops", len(paused))
         except Exception as exc:  # noqa: BLE001
             logger.warning("The held sessions were not paused: %s", exc)
-
-        if _visitors_task is not None and not _visitors_task.done():
-            _visitors_task.cancel()
 
         if _node_enabled:
             _agent_node_stop_event.set()
@@ -1719,12 +1709,17 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
     )
 
     # One gate (the release gates, decided 14 October 2026): the
-    # visitors' runtime, and a runtime that serves a deployment —
-    # kept always on, or launched by a hosted page — answer anybody but the
+    # Anonymous Shared Runtime, and a runtime that serves a deployment —
+    # always-on, or launched by a hosted page — answer anybody but the
     # pod itself only on the application's own routes, websockets and the
     # dynamic AG-UI and A2A mounts included. Inside CORS, so that a page reads
     # the refusal's sentence.
-    from .apps.visitors import OwnersOnly, OwnRoutesOnly, access_mode, route_templates
+    from .apps.anonymous_shared import (
+        OwnersOnly,
+        OwnRoutesOnly,
+        access_mode,
+        route_templates,
+    )
 
     # The lock, inside that gate: what the gate lets through and is neither
     # public, an application's own nor self-proving answers the runtime's

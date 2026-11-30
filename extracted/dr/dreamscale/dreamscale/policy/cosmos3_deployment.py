@@ -18,6 +18,8 @@ from dreamscale_core.cosmos3_deploy import (
 )
 from dreamscale_transport.images import WireImage
 
+from dreamscale.deploy_bases.session import build_runtime_contract, parse_deployment_core
+
 ACTION_SPACES = ("absolute_joint_position", "model_defined")
 
 
@@ -54,21 +56,15 @@ class Cosmos3SessionDeployment:
 
     @classmethod
     def from_json(cls, data):
-        if not isinstance(data, dict) or data.get("base_model") != COSMOS3_BASE_MODEL:
-            raise ValueError("the server returned no Cosmos 3 deployment contract")
-        try:
-            canvas = data["canvas"]
-            result = cls(
-                **{key: data[key] for key in (
-                    "id", "preset", "state_dim", "action_dim", "action_horizon",
-                    "executed_actions", "action_hz", "action_space", "gripper_transform",
-                )},
-                cameras=tuple(Cosmos3Camera.model_validate(camera) for camera in data["cameras"]),
-                joint_unit=data.get("joint_unit"),
-                slot=(canvas["slot_width"], canvas["slot_height"]),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("incomplete Cosmos 3 deployment contract") from error
+        result = cls(**parse_deployment_core(
+            data, base_model=COSMOS3_BASE_MODEL, label="Cosmos 3",
+            keys=("preset", "action_horizon", "gripper_transform"),
+            camera=Cosmos3Camera.model_validate,
+            extra=lambda data: {
+                "joint_unit": data.get("joint_unit"),
+                "slot": (data["canvas"]["slot_width"], data["canvas"]["slot_height"]),
+            },
+        ))
         if (
             any(type(value) is not int or not lo <= value <= hi for value, lo, hi in (
                 (result.action_dim, 1, MAX_ACTION_DIM),
@@ -92,26 +88,11 @@ class Cosmos3SessionDeployment:
 
 
 def runtime_contract(resolved, deployment):
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, Cosmos3SessionDeployment):
         deployment = Cosmos3SessionDeployment.from_json(deployment)
-    expected = {
-        "backend": "pytorch", "rtc": "off", "rtc_contract": None,
-        "action_hz": deployment.action_hz, "chunk_size": deployment.executed_actions,
-        "action_dim": deployment.action_dim, "action_space": deployment.action_space,
-        "hold_behavior": deployment.hold_behavior,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError("Cosmos 3 runtime differs from the deployment's sealed contract")
-    return RuntimeContract(
-        action_hz=float(deployment.action_hz),
-        chunk_size=deployment.executed_actions,
-        action_dim=deployment.action_dim,
-        action_space=deployment.action_space,
+    return build_runtime_contract(
+        resolved, deployment, label="Cosmos 3", rtc_contract=None,
         hold_behavior=deployment.hold_behavior,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
         joint_unit=deployment.joint_unit,
         # Each camera letterboxed to its canvas slot (the server refuses any other size); the
         # session block's wire_image, when the server sends one, is the same.

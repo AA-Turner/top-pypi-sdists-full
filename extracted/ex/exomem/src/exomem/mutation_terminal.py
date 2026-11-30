@@ -27,6 +27,7 @@ from .speech_attach_schema import SPEECH_OPERATIONS
 log = logging.getLogger(__name__)
 
 ResponseDetail = Literal["compact", "full", "legacy"]
+COMMITTED_FAILURE_CODE = "BATCH_CLEANUP_INCOMPLETE"
 
 
 class _CanonicalRequestReplay(dict[str, Any]):
@@ -68,6 +69,9 @@ _RECORD_RECEIPT_FIELDS = (
     "automatic",
     "created_collection",
     "added_fields",
+    # The write's own recurrence advisory (`due_state.recurrence_advisory`), which
+    # only a committed record mutation can carry.
+    "recurrence",
 )
 _RECORD_RECEIPT_MARKER = "exomem.records-mutation"
 _RECORD_RECEIPT_VERSION = 1

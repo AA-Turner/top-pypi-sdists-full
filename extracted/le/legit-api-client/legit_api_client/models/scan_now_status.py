@@ -33,7 +33,7 @@ class ScanNowStatus(BaseModel):
     """ # noqa: E501
     scan_request_id: Optional[UUID] = Field(default=None, alias="scanRequestId")
     repository_id: Optional[StrictStr] = Field(default=None, alias="repositoryId")
-    status: Optional[StrictStr] = None
+    status: Optional[StrictStr] = Field(default=None, description="Possible values: Pending, InProgress, Completed, CompletedWithFailures, Failed. Poll while Pending or InProgress.")
     triggered_by: Optional[ScanNowStatusActor] = Field(default=None, alias="triggeredBy")
     requested_at: Optional[datetime] = Field(default=None, alias="requestedAt")
     completed_at: Optional[datetime] = Field(default=None, alias="completedAt")

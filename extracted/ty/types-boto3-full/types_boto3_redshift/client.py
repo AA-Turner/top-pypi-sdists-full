@@ -242,6 +242,8 @@ from .type_defs import (
     ListRecommendationsMessageTypeDef,
     ListRecommendationsResultTypeDef,
     LoggingStatusTypeDef,
+    ModifyAccountAttributesMessageTypeDef,
+    ModifyAccountAttributesResultTypeDef,
     ModifyAquaInputMessageTypeDef,
     ModifyAquaOutputMessageTypeDef,
     ModifyAuthenticationProfileMessageTypeDef,
@@ -1072,7 +1074,8 @@ class RedshiftClient(BaseClient):
         self, **kwargs: Unpack[DescribeAccountAttributesMessageTypeDef]
     ) -> AccountAttributeListTypeDef:
         """
-        Returns a list of attributes attached to an account.
+        Returns the attributes and account-level settings of your Amazon Redshift
+        account, grouped by functional area.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift/client/describe_account_attributes.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_redshift/client/#describe_account_attributes)
@@ -1642,6 +1645,17 @@ class RedshiftClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift/client/list_recommendations.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_redshift/client/#list_recommendations)
+        """
+
+    def modify_account_attributes(
+        self, **kwargs: Unpack[ModifyAccountAttributesMessageTypeDef]
+    ) -> ModifyAccountAttributesResultTypeDef:
+        """
+        Modifies the account-level settings for Amazon Redshift in the current Amazon
+        Web Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/redshift/client/modify_account_attributes.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_redshift/client/#modify_account_attributes)
         """
 
     def modify_aqua_configuration(

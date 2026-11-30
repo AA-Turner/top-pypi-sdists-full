@@ -20,7 +20,7 @@ from typing_extensions import Self
 
 class SupportedCurrency(str, Enum):
     """
-    Currencies we offer for showing costs. Each one but USD needs a rate from the provider or from CURRENCY_USD_RATES; the rates refresher logs any the provider stops publishing, and organizations using it then see their rate as stale or unavailable.
+    Currencies costs can be shown in. Costs are stored in USD; every other currency needs an exchange rate from USD, fetched or set by the deployment.
     """
 
     """

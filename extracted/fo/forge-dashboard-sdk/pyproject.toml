@@ -4,7 +4,7 @@ requires = [ "hatchling==1.33.0" ]
 
 [project]
 name = "forge-dashboard-sdk"
-version = "18.0.4"
+version = "18.0.10"
 description = "Python client for forge-dashboard's REST API"
 readme = "README.md"
 license = "MIT"
@@ -30,11 +30,11 @@ dev = [
   "pip-audit==2.10.1",
   "pytest==9.2.0",
   "pytest-cov==7.1.0",
-  "ruff==0.17.5",
+  "ruff==0.17.6",
 ]
 docs = [
   "mkdocs==1.6.1",
-  "mkdocs-material==9.8.1",
+  "mkdocs-material==9.8.2",
   "mkdocstrings[python]==1.0.8",
 ]
 

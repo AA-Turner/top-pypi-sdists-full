@@ -674,13 +674,14 @@ def operator_story_show(client, lineage_id: str, bucket: str | None = None) -> d
     metadata = json.loads(metadata) if isinstance(metadata, str) and metadata else (metadata or {})
     result = {"lineageId": lineage_id, "title": latest.get("headline") or latest.get("title"), "type": latest.get("type"), "stage": latest.get("stage"),
               "currentVersion": latest.get("versionNumber"), "versionCount": len(versions), "hasVersions": bool(versions),
-              "consoleRows": [], "signals": None, "claims": [], "schedule": [], "moves": list(metadata.get(STAGE_MOVES_KEY) or []),
+              "consoleRows": [], "signals": None, "suggestion": None, "claims": [], "schedule": [], "moves": list(metadata.get(STAGE_MOVES_KEY) or []),
               "references": story_references(client, lineage_id), "related": [], "relatedReferences": [], "unofficialRelations": [],
               "messages": story_messages(client, lineage_id), "agentNotes": []}
     if not versions:
         return result
     result["consoleRows"] = console_row_lines("stories", "show", lambda base: story_links(base, lineage_id, latest["id"], f"editor page of the current version (version {latest.get('versionNumber')})"))
     result["signals"] = signals(latest, bucket or DEFAULT_STORY_BUCKET, utc_today())
+    result["suggestion"] = _pending_suggestion(client, latest)
     result["claims"] = list(claim_lines(latest))
     for row in scheduled_versions(client, lineage_id):
         state = effective_state(row, datetime.now(timezone.utc))
@@ -691,6 +692,18 @@ def operator_story_show(client, lineage_id: str, bucket: str | None = None) -> d
     result["unofficialRelations"] = unofficial_item_relations(client, lineage_id)
     result["agentNotes"] = story_agent_notes(client, lineage_id)
     return result
+
+
+def _pending_suggestion(client, latest: dict) -> dict | None:
+    """The rating agent's suggested stars waiting beside the rating (``starSuggestion`` on the working record), or None. Read by its own query, so a backend
+    deployed before the suggestion fields still shows the rest of the Story."""
+    from .rating_suggestions import pending_suggestion, read_suggestion_row
+
+    try:
+        row = read_suggestion_row(client, latest["id"])
+    except Exception:  # noqa: BLE001 - an older backend without the fields, or a fake without the query: the Story shows without a suggestion line
+        return None
+    return pending_suggestion(row)
 
 
 SIGNED_IN_CLIENT_FACTORY = create_authoring_client
@@ -712,6 +725,11 @@ def story_show_rows(result: dict) -> list[str]:
                                f"stars {signal['stars']}", f"source {signal['source']}", f"votes {signal['votes']}", f"words {signal['words']}", f"published {signal['published']}"]))
         if signal["source"] == "editor":
             rows.append("\t".join(["stories", "show", "rating", f"ratedBy {signal['ratedBy']}", f"ratedAt {signal['ratedAt']}"]))
+    suggestion = result.get("suggestion")
+    if suggestion:
+        stars = "five-star candidate" if suggestion["candidate"] else f"{suggestion['stars']} stars"
+        rows.append("\t".join(["stories", "show", "suggestion", f"suggested {stars}", f"by {suggestion['by']}", f"at {suggestion['at']}", f"run {suggestion['run'] or '-'}",
+                                f"confirm with: papyrus ratings confirm {result['lineageId']}"]))
     rows += ["\t".join(["stories", "show", "claim", line]) for line in result["claims"]]
     for row in result["schedule"]:
         rows.append("\t".join(["stories", "show", "schedule", row["state"], f"version {row['versionNumber']}", f"publish at {row['scheduledPublishAt']} (UTC)", f"by {row['scheduledBy']}", row["note"]]))
@@ -1338,16 +1356,18 @@ def backfill_procedure_of(client, automation_id: str) -> str | None:
 
 
 def stories_correct_translation(flags: list[str]) -> None:
-    """papyrus stories correct-translation --story LINEAGE --language TAG --edits-file FILE --edited-by PERSON --reason TEXT [--approved-by PERSON] [--publish [--verify]] [--dry-run] [--json]
+    """papyrus stories correct-translation --story LINEAGE --language TAG --edits-file FILE --edited-by PERSON --reason TEXT [--author-kind person|agent] [--approved-by PERSON] [--publish [--verify]] [--dry-run] [--json]
 
     Saves a person's correction of a translation as a new version of ``<story>--<language>``. FILE is JSON: ``[{"from": "old wording", "to": "new wording"}]``
     (add ``"every": true`` to change every occurrence; otherwise the old wording must occur exactly once). Each block an edit changes becomes the person's:
-    owner human, pinned, so a later translation run keeps it exactly. The provenance of the new version records who edited (--edited-by, also the version's
+    owner human, pinned, so a later translation run keeps it exactly while its English is unchanged (when the English changes, the translator agent translates the new
+    English and the person's replaced wording is recorded). With --author-kind agent the blocks are not pinned: they stay the machine's, and a later run may rewrite
+    them when the English under them changes. The provenance of the new version records who edited (--edited-by, also the version's
     author), who applied it (the signed-in session), the reason, each changed block before and after and, when given, who approved it (--approved-by).
     The approver is metadata only: it is never written into the page. A correction never changes a link target, a credit or another fixed part of a block.
 
     Writes by default; --dry-run prints each changed block before and after and writes nothing. --publish then publishes the new version exactly as
-    ``papyrus ops content publish --id VERSION_ID`` does (a held translation still needs its review request answered); --verify, with --publish, waits for
+    ``papyrus ops content publish --id VERSION_ID`` does; --verify, with --publish, waits for
     the public page. Without --publish the version stays a draft. See docs/story-translation-procedure.md, "A person's correction"."""
     from .localize.correct import correct_translation, edits_from
 
@@ -1358,6 +1378,7 @@ def stories_correct_translation(flags: list[str]) -> None:
     edited_by = _required_option(options, "edited-by")
     reason = _required_option(options, "reason")
     approved_by = normalize_string(options.get("approved-by"))
+    author_kind = normalize_string(options.get("author-kind")) or "person"
     dry_run = parse_boolean_option(options.get("dry-run"), default=False, label="--dry-run")
     publish = parse_boolean_option(options.get("publish"), default=False, label="--publish")
     verify = parse_boolean_option(options.get("verify"), default=False, label="--verify")
@@ -1370,7 +1391,7 @@ def stories_correct_translation(flags: list[str]) -> None:
     client, claims = create_authoring_client()
     applied_by = normalize_string((claims or {}).get("sub")) or "papyrus-cli"
     correction = correct_translation(client, story=story, language=language, edits=edits, edited_by=edited_by, applied_by=applied_by, reason=reason,
-                                     approved_by=approved_by, apply=not dry_run)
+                                     approved_by=approved_by, author_kind=author_kind, apply=not dry_run)
     record = correction.record
     if as_json:
         print(json.dumps({"dryRun": dry_run, "lineage": correction.lineage, "changed": correction.changed, "versionId": record["id"] if record else None,
@@ -1379,7 +1400,7 @@ def stories_correct_translation(flags: list[str]) -> None:
         for item in correction.changed:
             print("\t".join(["stories", "correct-translation", correction.lineage, f"block {item['block']}", item["kind"], "before", item["before"]]))
             print("\t".join(["stories", "correct-translation", correction.lineage, f"block {item['block']}", item["kind"], "after", item["after"]]))
-        print("\t".join(["stories", "correct-translation", correction.lineage, "dry run" if dry_run else f"saved {record['id']}", f"{len(correction.changed)} block(s) pinned to {edited_by}"]))
+        print("\t".join(["stories", "correct-translation", correction.lineage, "dry run" if dry_run else f"saved {record['id']}", f"{len(correction.changed)} block(s) " + (f"pinned to {edited_by}" if author_kind == "person" else f"corrected by {edited_by}, machine-owned")]))
     if publish and record:
         from .publish_commands import content_publish
 
@@ -1400,8 +1421,9 @@ def stories_import_translation(flags: list[str]) -> None:
     English has them), in its own file or as a leading --- block of the body file. The copy must have the English's blocks in the same order (blocks are
     separated by blank lines), the same link targets, web addresses, citations, credits and figure settings, and the English's code blocks and rules; a copy
     that does not line up, or changes one of those, is refused and nothing is saved. No model is called: the parity and glossary rules and the language's
-    copy-edit policies check each block and the whole body. An error-severity faithfulness finding holds the version (a flag review request a person
-    answers before it publishes), exactly as it holds a machine translation; other findings are printed as advice.
+    copy-edit policies check each block and the whole body. An error-severity faithfulness finding is printed and leaves the version's "checked against the
+    original" step open, so it does not publish until you fix the copy and import it again or record that step skipped with a reason (papyrus stories step);
+    nothing is held and no review request is raised. Other findings are printed as advice.
 
     The Story must be published, in a language the site writes in, and not itself a translation. The command also writes the Story's translation request
     finished, so ``papyrus stories localize --all`` counts the language up to date. It never publishes: use ``papyrus ops content publish --id VERSION_ID``.
@@ -1434,7 +1456,7 @@ def stories_import_translation(flags: list[str]) -> None:
     record = done.record
     if as_json:
         print(json.dumps({"dryRun": dry_run, "lineage": done.lineage, "language": done.language, "blocks": done.pairs, "findings": done.findings,
-                          "held": done.held, "reason": done.reason, "reviewRequest": done.review_request, "replaces": done.replaces,
+                          "unresolved": done.unresolved, "reason": done.reason, "replaces": done.replaces,
                           "unchanged": done.unchanged, "versionId": record["id"] if record else None, "published": False}, ensure_ascii=False))
         return
     row = lambda *cells: print("\t".join(["stories", "import-translation", done.lineage, *cells]))  # noqa: E731
@@ -1445,7 +1467,7 @@ def stories_import_translation(flags: list[str]) -> None:
             finding["message"], finding["excerpt"])
     if done.replaces:
         row("replaces", f"version {done.replaces['versionNumber']}", f"{done.replaces['translation']} copy, {done.replaces['status']}", "kept in the version history")
-    status = "held: flag review request " + str(done.review_request) + " (" + done.reason + ")" if done.held else "no error findings"
+    status = "error findings left (the checked-against-the-original step stays open): " + done.reason if done.unresolved else "no error findings"
     if dry_run:
         row("dry run", f"{len(done.pairs)} block(s) aligned", status)
     else:
@@ -1470,7 +1492,7 @@ def stories_localize(flags: list[str]) -> None:
 
     Whole site: ``papyrus stories localize --all (--language TAG | --all-languages) [--publish-clean] [--dry-run] [--concurrency N] [--ceiling-usd N]
     [--updated-since DATE|7d|1w] [--updated-before DATE|7d|1w] [--procedure KEY] [--automation ID] [--openai-key-parameter SSM_PARAMETER] [--json]`` finds every published primary-language Story with no up-to-date
-    translation in the language (or in every enabled language) and runs them all, printing one row per Story and language (saved, held, failed,
+    translation in the language (or in every enabled language) and runs them all, printing one row per Story and language (saved, failed,
     up to date, cost). ``--updated-since`` / ``--updated-before`` (an ISO date or datetime in UTC, or a duration such as 7d, 36h, 1w before now) keep only the
     Stories whose current published version was published in the range (inclusive start, exclusive end), for every mode including ``--publish-clean``.
     See ``localize/backfill.py``."""
@@ -1546,3 +1568,99 @@ def stories_import_edition(flags: list[str]) -> None:
     result = import_edition(client, **arguments, body=body, front_matter=front,
                             applied_by=normalize_string((claims or {}).get("sub")) or "papyrus-cli", apply=not dry_run)
     print(json.dumps({**result, "dryRun": dry_run}, ensure_ascii=False))
+
+
+def _story_version_to_check(client, lineage_id: str, version_number: int | None) -> dict:
+    from .story_reporting import current_story_version, story_versions
+
+    if version_number is None:
+        return current_story_version(client, lineage_id)
+    found = next((row for row in story_versions(client, lineage_id) if int(row.get("versionNumber") or 0) == version_number), None)
+    if found is None:
+        raise ValueError(f"Story {lineage_id} has no version {version_number}.")
+    return found
+
+
+def stories_fact_check(flags: list[str]) -> None:
+    """papyrus stories fact-check --story <lineage> [--version N] [--worklist-file FILE] [--json]
+       papyrus stories fact-check --story <lineage> [--version N] --record ANSWERS.yaml [--agent NAME] [--actor-label NAME] [--dry-run] [--json]
+
+    The Fact-check step (docs/story-procedure.md). Without --record it prints the worklist as YAML: each cited source and each cited passage of the version,
+    every answer empty. The checker (an agent or a person) opens each source, confirms it exists, quotes the line that supports each passage citing it, says what
+    kind of source it is and whether it is the most primary one available, and writes the answers into the file. Unverifiable claims are fixed or cut first, and a
+    better source is swapped into the draft, which makes a new version and so a new worklist. With --record the answers are checked against the version's text
+    and against each source as fetched (or as a saved text file for a site that refuses programs); every failure is listed, and only a check with none is recorded
+    on the version and closes the step, with the supporting lines in the step's note. --dry-run checks and records nothing."""
+    import yaml
+
+    from .record_helpers import to_aws_json
+    from .story_checklist import ACTOR_AGENT, ACTOR_PERSON, ChecklistError, set_step
+    from .story_citation_check import CITATION_CHECK_METADATA_KEY, CitationCheckError, citation_entries_of_metadata, step_note, verify_citation_check, worklist
+    from .story_reporting import current_story_version, utc_now_iso
+
+    options = parse_options(flags)
+    lineage_id = _required_option(options, "story")
+    version_number = normalize_positive_integer(options.get("version"), "--version") if options.get("version") is not None else None
+    as_json = parse_boolean_option(options.get("json"), default=False, label="--json")
+    answers_path = normalize_string(options.get("record"))
+    client, _ = create_authoring_client()
+    version = _story_version_to_check(client, lineage_id, version_number)
+    metadata = json.loads(version.get("metadata") or "{}") if isinstance(version.get("metadata"), str) else dict(version.get("metadata") or {})
+    entries = citation_entries_of_metadata(metadata)
+    body = version.get("bodyMarkus") or ""
+    number = int(version.get("versionNumber") or 1)
+
+    if answers_path is None:
+        work = worklist(lineage=lineage_id, version_id=version["id"], version_number=number, body=body, entries=entries)
+        rendered = json.dumps(work, indent=2, ensure_ascii=False) if as_json else yaml.safe_dump(work, sort_keys=False, allow_unicode=True, width=200)
+        target = normalize_string(options.get("worklist-file"))
+        if target:
+            Path(target).write_text(rendered, encoding="utf-8")
+            print(f"stories\tfact-check\t{lineage_id}\tversion {number}\tworklist\t{len(work['sources'])} sources\t{len(work['passages'])} cited passages\t{target}")
+        else:
+            print(rendered)
+        return
+
+    apply = resolve_mutation_apply(options, "stories fact-check")
+    path = Path(answers_path)
+    try:
+        answers = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as error:
+        raise ValueError(f"The answers file {answers_path} cannot be read: {error}") from error
+    if not isinstance(answers, dict):
+        raise ValueError(f"The answers file {answers_path} must be the worklist with its answers filled in.")
+    agent = normalize_string(options.get("agent"))
+    actor = {"kind": ACTOR_AGENT if agent else ACTOR_PERSON, "label": agent or normalize_string(options.get("actor-label")) or "papyrus-cli"}
+    try:
+        outcome = verify_citation_check(answers, version_id=version["id"], version_number=number, body=body, entries=entries,
+                                        answers_directory=path.resolve().parent, checked_by=actor["label"], checked_at=utc_now_iso())
+    except CitationCheckError as error:
+        raise ValueError(str(error)) from error
+    if as_json:
+        print(json.dumps({"story": lineage_id, "versionNumber": number, "passed": outcome.passed, "findings": outcome.findings, "record": outcome.record,
+                          "applied": bool(apply and outcome.passed)}, indent=2, ensure_ascii=False))
+    else:
+        for finding in outcome.findings:
+            print("\t".join(["finding", finding["scope"], finding["check"], finding["message"]]))
+    if not outcome.passed:
+        raise ValueError(f"The citation check of version {number} did not pass: {len(outcome.findings)} findings, nothing recorded. "
+                         "Fix or cut each claim named, or answer what is missing, and run the check again.")
+    if not apply:
+        if not as_json:
+            print(f"stories\tfact-check\t{lineage_id}\tversion {number}\tpassed\tdry run: nothing recorded")
+        return
+    stored = client.get_record("Item", version["id"]) or version
+    stored_metadata = json.loads(stored.get("metadata") or "{}") if isinstance(stored.get("metadata"), str) else dict(stored.get("metadata") or {})
+    stored_metadata[CITATION_CHECK_METADATA_KEY] = outcome.record
+    client.update_record("Item", {"id": version["id"], "metadata": to_aws_json(stored_metadata)})
+    step_state = "recorded on the version"
+    if current_story_version(client, lineage_id)["id"] == version["id"]:
+        try:
+            set_step(client, lineage_id, "fact_check", "done", actor=actor, note=step_note(outcome.record))
+            step_state = "step done"
+        except ChecklistError as error:
+            step_state = f"step not changed: {error}"
+    if not as_json:
+        counts = outcome.record["counts"]
+        print(f"stories\tfact-check\t{lineage_id}\tversion {number}\tpassed\t{counts['passages']} cited passages\t{counts['sources']} sources\t"
+              f"{counts['primarySources']} primary\twrite\t{step_state}")

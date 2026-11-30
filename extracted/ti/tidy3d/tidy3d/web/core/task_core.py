@@ -10,16 +10,21 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from botocore.exceptions import ClientError
-from pydantic import Field, TypeAdapter
+from packaging.version import InvalidVersion, Version
+from pydantic import AliasChoices, Field, TypeAdapter
 
 import tidy3d as td
 from tidy3d.config import config
-from tidy3d.config.sections import VALID_VGPU_ALLOCATIONS
 from tidy3d.exceptions import ValidationError, format_chained_exception_message
+from tidy3d.web.api import local_backend
+from tidy3d.web.api.run_options import validate_vgpu_allocation
+from tidy3d.web.api.states import SUCCESS_STATES
 
-from . import http_util
-from .cache import FOLDER_CACHE
+from .cache import FOLDER_CACHE, scope_folder_cache
+from .client_identity import resolve_protocol_version
 from .constants import (
+    MODE_FILE_HDF5_GZ,
+    MODELER_FILE_HDF5_GZ,
     SIM_ERROR_FILE,
     SIM_FILE_HDF5_GZ,
     SIM_LOG_FILE,
@@ -33,7 +38,16 @@ from .http_util import get_version as _get_protocol_version
 from .http_util import http
 from .s3utils import download_file, download_gz_file, upload_file
 from .task_info import BatchDetail, TaskInfo
-from .types import PayType, Queryable, ResourceLifecycle, Submittable, Tidy3DResource
+from .types import (
+    MODELER_TASK_TYPES,
+    PayType,
+    Queryable,
+    ResourceLifecycle,
+    Submittable,
+    TaskType,
+    Tidy3DResource,
+)
+from .workspace import Workspace, require_workspace, resolve_workspace
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -42,6 +56,26 @@ if TYPE_CHECKING:
     import requests
 
     from .stub import TaskStub
+
+
+def validate_protocol_version(protocol_version: str | None) -> str | None:
+    """Validate a client protocol identifier before it reaches a cloud request."""
+    if protocol_version is None:
+        return None
+    family, separator, version = protocol_version.partition(":")
+    # flex-rf is the RF client's protocol family, a wire identifier rather than the package name.
+    if separator and family not in {"tidy3d", "flex-rf"}:
+        version = ""
+    elif not separator:
+        version = family
+    try:
+        Version(version)
+    except InvalidVersion:
+        raise ValueError(
+            "Protocol version must be a version number or use the "
+            "'tidy3d:<version>' or 'flex-rf:<version>' format."
+        ) from None
+    return protocol_version
 
 
 def _serialize_additional_payload(
@@ -54,114 +88,119 @@ def _serialize_additional_payload(
     return json.dumps(additional_payload)
 
 
-class Folder(Tidy3DResource, Queryable, extra="allow"):
-    """Tidy3D Folder."""
+def remote_spec_file(task_type: str | None) -> str:
+    """Remote name a task's specification is stored under, determined by its task
+    type; unknown task types fall back to the standard simulation artifact."""
+    if task_type == TaskType.MODE_SOLVER.value:
+        return MODE_FILE_HDF5_GZ
+    if task_type in MODELER_TASK_TYPES:
+        return MODELER_FILE_HDF5_GZ
+    return SIM_FILE_HDF5_GZ
 
-    folder_id: str = Field(
-        title="Folder id",
-        description="folder id",
-        alias="projectId",
-    )
+
+class Folder(Tidy3DResource, Queryable, extra="allow"):
+    """A folder in a private or company shared workspace."""
+
+    folder_id: str = Field(alias="projectId", validation_alias=AliasChoices("projectId", "id"))
     folder_name: str = Field(
-        title="Folder name",
-        description="folder name",
-        alias="projectName",
+        alias="projectName", validation_alias=AliasChoices("projectName", "name")
     )
+    workspace: Workspace = "private"
 
     @classmethod
-    def list(cls, projects_endpoint: str = "tidy3d/projects") -> []:
-        """List all folders.
-
-        Returns
-        -------
-        folders : [Folder]
-            List of folders
-        """
-        resp = http.get(projects_endpoint)
-        return TypeAdapter(list[Folder]).validate_python(resp) if resp else None
+    def list(cls, workspace: Workspace | None = None) -> list[Folder]:
+        """List folders in ``workspace`` (defaults to ``td.config.workspace.default``)."""
+        workspace = resolve_workspace(workspace)
+        require_workspace(workspace)
+        resp = http.get("tidy3d/folders/v2", params={"sharedWorkspace": workspace == "shared"})
+        folders = TypeAdapter(list[Folder]).validate_python(resp or [])
+        return [folder.model_copy(update={"workspace": workspace}) for folder in folders]
 
     @classmethod
     def get(
-        cls,
-        folder_name: str,
-        create: bool = False,
-        projects_endpoint: str = "tidy3d/projects",
-        project_endpoint: str = "tidy3d/project",
-    ) -> Folder:
-        """Get folder by name.
+        cls, folder_name: str, create: bool = False, *, workspace: Workspace | None = None
+    ) -> Folder | None:
+        """Look up a name within one workspace, optionally creating it.
 
-        Parameters
-        ----------
-        folder_name : str
-            Name of the folder.
-        create : str
-            If the folder doesn't exist, create it.
-
-        Returns
-        -------
-        folder : Folder
+        ``workspace=None`` uses ``td.config.workspace.default``. Shared workspace
+        requests fail if company sharing is unavailable; they never use private folders.
         """
-        folder = FOLDER_CACHE.get(folder_name)
-        if not folder:
-            resp = http.get(project_endpoint, params={"projectName": folder_name})
+        workspace = resolve_workspace(workspace)
+        scope_folder_cache()
+        key = (workspace, folder_name)
+        folder = FOLDER_CACHE.get(key)
+        if folder is None:
+            require_workspace(workspace)
+            # Keep private submissions compatible with services predating workspace APIs.
+            if workspace == "private":
+                create_endpoint = "tidy3d/projects"
+                params = {"projectName": folder_name}
+                resp = http.get("tidy3d/project", params=params)
+            else:
+                create_endpoint = "tidy3d/folders/v2"
+                params = {"name": folder_name, "sharedWorkspace": True}
+                resp = http.get(f"{create_endpoint}/search", params=params)
+            if not resp and create:
+                resp = http.post(create_endpoint, params)
             if resp:
-                folder = Folder(**resp)
-        if create and not folder:
-            resp = http.post(projects_endpoint, {"projectName": folder_name})
-            if resp:
-                folder = Folder(**resp)
-        FOLDER_CACHE[folder_name] = folder
+                folder = cls.model_validate(resp).model_copy(update={"workspace": workspace})
+                FOLDER_CACHE[key] = folder
         return folder
 
     @classmethod
-    def create(cls, folder_name: str) -> Folder:
-        """Create a folder, return existing folder if there is one has the same name.
+    def create(cls, folder_name: str, *, workspace: Workspace | None = None) -> Folder:
+        """Return the named folder in a workspace, creating it when absent."""
+        folder = cls.get(folder_name, create=True, workspace=workspace)
+        if folder is None:
+            raise WebError(f"Could not create folder '{folder_name}'.")
+        return folder
 
-        Parameters
-        ----------
-        folder_name : str
-            Name of the folder.
+    def detail(self) -> Folder:
+        """Refresh this folder's metadata from the service."""
+        resp = http.get(f"tidy3d/folders/v2/{self.folder_id}/detail")
+        return Folder.model_validate(resp).model_copy(update={"workspace": self.workspace})
 
-        Returns
-        -------
-        folder : Folder
-        """
-        return Folder.get(folder_name, True)
-
-    def delete(self, projects_endpoint: str = "tidy3d/projects") -> None:
-        """Remove this folder."""
-
-        http.delete(f"{projects_endpoint}/{self.folder_id}")
+    def delete(self) -> None:
+        """Remove this folder and invalidate its cached name."""
+        failures = http.delete(
+            "tidy3d/folders/v2/delete", {"items": [{"id": self.folder_id, "type": "folder"}]}
+        )
+        if failures:
+            raise WebError(f"Folder '{self.folder_name}' could not be deleted: {failures}")
+        FOLDER_CACHE.pop((self.workspace, self.folder_name), None)
 
     def delete_old(self, days_old: int) -> int:
         """Remove folder contents older than ``days_old``."""
+        return http.delete(f"tidy3d/tasks/{self.folder_id}/tasks", params={"daysOld": days_old})
 
-        return http.delete(
-            f"tidy3d/tasks/{self.folder_id}/tasks",
-            params={"daysOld": days_old},
-        )
-
-    def list_tasks(self, projects_endpoint: str = "tidy3d/projects") -> list[Tidy3DResource]:
-        """List all tasks in this folder.
-
-        Returns
-        -------
-        tasks : list[:class:`.SimulationTask`]
-            List of tasks in this folder
-        """
-        resp = http.get(f"{projects_endpoint}/{self.folder_id}/tasks")
-        return TypeAdapter(list[SimulationTask]).validate_python(resp) if resp else None
+    def list_tasks(self) -> list[SimulationTask]:
+        """List accessible tasks in this folder, including other company members' tasks."""
+        resp = http.get(f"tidy3d/projects/{self.folder_id}/tasks")
+        tasks = TypeAdapter(list[SimulationTask]).validate_python(resp or [])
+        return [task.model_copy(update={"workspace": self.workspace}) for task in tasks]
 
 
 class WebTask(ResourceLifecycle, Submittable, extra="allow"):
     """Interface for managing the running a task on the server."""
 
     task_id: str | None = Field(
-        None,
+        default=None,
         title="task_id",
         description="Task ID number, set when the task is uploaded, leave as None.",
         alias="taskId",
     )
+
+    def _resolve_request_protocol_version(
+        self,
+        solver_version: str | None,
+        *,
+        use_installed_with_solver: bool = False,
+    ) -> str | None:
+        """Prefer persisted or context-owned protocol identity over Tidy3D defaults."""
+        persisted_protocol = getattr(self, "protocolVersion", None)
+        if resolved_protocol := resolve_protocol_version(persisted=persisted_protocol):
+            return validate_protocol_version(resolved_protocol)
+        return _get_protocol_version() if use_installed_with_solver or not solver_version else None
 
     @classmethod
     def create(
@@ -174,6 +213,7 @@ class WebTask(ResourceLifecycle, Submittable, extra="allow"):
         parent_tasks: list[str] | None = None,
         file_type: str = "Gz",
         projects_endpoint: str = "tidy3d/projects",
+        preprocess_cache_mode: str = "off",
     ) -> SimulationTask:
         """Create a new task on the server.
 
@@ -194,6 +234,8 @@ class WebTask(ResourceLifecycle, Submittable, extra="allow"):
             List of related task ids.
         file_type: str
             the simulation file type Json, Hdf5, Gz
+        preprocess_cache_mode : str
+            Internal structural preprocess-cache operation for this task.
 
         Returns
         -------
@@ -202,12 +244,14 @@ class WebTask(ResourceLifecycle, Submittable, extra="allow"):
             credits of task and others.
         """
 
+        local_backend.reject_server_request(f"creating task '{task_name}'")
+
         # handle backwards compatibility, "tidy3d" is the default simulation_type
         if simulation_type is None:
             simulation_type = "tidy3d"
 
         folder = Folder.get(folder_name, create=True)
-        if task_type in ["RF", "TERMINAL_CM", "MODAL_CM"]:
+        if task_type in MODELER_TASK_TYPES:
             payload = {
                 "groupName": task_name,
                 "folderId": folder.folder_id,
@@ -224,8 +268,20 @@ class WebTask(ResourceLifecycle, Submittable, extra="allow"):
                 "parentTasks": parent_tasks,
                 "fileType": file_type,
             }
+            if preprocess_cache_mode != "off":
+                payload["preprocessCacheMode"] = preprocess_cache_mode
             resp = http.post(f"{projects_endpoint}/{folder.folder_id}/tasks", payload)
-        return SimulationTask(**resp, taskType=task_type, folder_name=folder_name)
+        task = SimulationTask.model_validate(resp).model_copy(
+            update={
+                "task_type": task_type,
+                "folder_name": folder_name,
+                "workspace": folder.workspace,
+            }
+        )
+        if task_type not in MODELER_TASK_TYPES:
+            # never a batch task; recording that spares TaskFactory.get its rf/task probe
+            TaskFactory.register(task.task_id, SimulationTask)
+        return task
 
     def get_url(self) -> str:
         base = str(config.web.website_endpoint or "")
@@ -379,12 +435,12 @@ class WebTask(ResourceLifecycle, Submittable, extra="allow"):
 
         task_details = self.detail().model_dump()
 
-        if task_details and "groupId" in task_details:
+        if task_details and task_details.get("groupId"):
             group_id = task_details["groupId"]
             if versions:
                 http.delete("tidy3d/group", json={"groupIds": [group_id]})
                 return
-            elif "version" in task_details:
+            elif task_details.get("version"):
                 version = task_details["version"]
                 http.delete(f"tidy3d/group/{group_id}/versions", json={"versions": [version]})
                 return
@@ -397,54 +453,62 @@ class SimulationTask(WebTask):
     """Interface for managing the running of solver tasks on the server."""
 
     folder_id: str | None = Field(
-        None,
+        default=None,
         title="folder_id",
         description="Folder ID number, set when the task is uploaded, leave as None.",
         alias="folderId",
     )
-    status: str | None = Field(None, title="status", description="Simulation task status.")
+    workspace: Workspace | None = Field(default=None, description="Workspace containing the task.")
+    creator: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("creator", "createdBy"),
+        description="Identifier of the member who created the task.",
+    )
+    status: str | None = Field(default=None, title="status", description="Simulation task status.")
 
     real_flex_unit: float | None = Field(
-        None, title="real FlexCredits", description="Billed FlexCredits.", alias="realCost"
+        default=None, title="real FlexCredits", description="Billed FlexCredits.", alias="realCost"
     )
 
     created_at: datetime | None = Field(
-        None,
+        default=None,
         title="created_at",
         description="Time at which this task was created.",
         alias="createdAt",
     )
 
     task_type: str | None = Field(
-        None, title="task_type", description="The type of task.", alias="taskType"
+        default=None, title="task_type", description="The type of task.", alias="taskType"
     )
 
     folder_name: str | None = Field(
-        "default",
+        default="default",
         title="Folder Name",
         description="Name of the folder associated with this task.",
         alias="folderName",
     )
 
     callback_url: str | None = Field(
-        None,
+        default=None,
         title="Callback URL",
         description="Http PUT url to receive simulation finish event. "
         "The body content is a json file with fields "
         "``{'id', 'status', 'name', 'workUnit', 'solverVersion'}``.",
     )
 
-    # simulation_type: str = Field(
-    #     None,
-    #     title="Simulation Type",
-    #     description="Type of simulation, used internally only.",
-    # )
+    preprocess_cache_compatibility_signature: str | None = Field(
+        default=None,
+        title="Preprocess Cache Compatibility Signature",
+        description="Opaque signature used to compare structural preprocess-cache inputs.",
+        alias="preprocessCacheCompatibilitySignature",
+    )
 
-    # parent_tasks: Tuple[TaskId, ...] = Field(
-    #     None,
-    #     title="Parent Tasks",
-    #     description="List of parent task ids for the simulation, used internally only."
-    # )
+    stores_preprocess_cache: bool | None = Field(
+        default=None,
+        title="Stores Preprocess Cache",
+        description="Whether this task was configured to produce a structural preprocess cache.",
+        alias="storesPreprocessCache",
+    )
 
     @classmethod
     def get(cls, task_id: str, verbose: bool = True) -> SimulationTask | None:
@@ -541,7 +605,7 @@ class SimulationTask(WebTask):
         stub: TaskStub,
         verbose: bool = True,
         progress_callback: Callable[[float], None] | None = None,
-        remote_sim_file: PathLike = SIM_FILE_HDF5_GZ,
+        remote_sim_file: PathLike | None = None,
     ) -> None:
         """Upload :class:`.Simulation` object to Server.
 
@@ -553,11 +617,16 @@ class SimulationTask(WebTask):
             Whether to display progress bars.
         progress_callback : Callable[[float], None] = None
             Optional callback function called while uploading the data.
+        remote_sim_file : PathLike | None = None
+            Remote name to store the specification under; resolved from the
+            task type when ``None``.
         """
         if not self.task_id:
             raise WebError("Expected field 'task_id' is unset.")
         if not stub:
             raise WebError("Expected field 'simulation' is unset.")
+        if remote_sim_file is None:
+            remote_sim_file = remote_spec_file(self.task_type)
         # Also upload hdf5.gz containing all data.
         file, file_name = tempfile.mkstemp()
         os.close(file)
@@ -635,7 +704,7 @@ class SimulationTask(WebTask):
             Priority of the simulation in the Virtual GPU (vGPU) queue (1 = lowest, 10 = highest).
             It affects only simulations from vGPU licenses and does not impact simulations using FlexCredits.
         vgpu_allocation : int = None
-            Number of virtual GPUs to allocate for the simulation (1, 2, 4, or 8).
+            Number of virtual GPUs to allocate for the simulation, from 1 to the license maximum.
             Only applies to vGPU license users. If not specified, the system
             automatically determines the optimal GPU count.
         ignore_memory_limit : Optional[bool] = None
@@ -647,11 +716,10 @@ class SimulationTask(WebTask):
             under ``additionalPayload``.
         """
         pay_type = PayType(pay_type) if not isinstance(pay_type, PayType) else pay_type
+        if vgpu_allocation is not None:
+            validate_vgpu_allocation(vgpu_allocation, apply_config_default=False)
 
-        if solver_version:
-            protocol_version = None
-        else:
-            protocol_version = http_util.get_version()
+        protocol_version = self._resolve_request_protocol_version(solver_version)
 
         payload = {
             "solverVersion": solver_version,
@@ -672,7 +740,10 @@ class SimulationTask(WebTask):
             payload,
         )
 
-    def estimate_cost(self, solver_version: str | None = None) -> float:
+    def estimate_cost(
+        self,
+        solver_version: str | None = None,
+    ) -> float:
         """Compute the maximum flex unit charge for a given task, assuming the simulation runs for
         the full ``run_time``. If early shut-off is triggered, the cost is adjusted proportionately.
 
@@ -680,7 +751,6 @@ class SimulationTask(WebTask):
         ----------
         solver_version: str
             target solver version.
-
         Returns
         -------
         flex_unit_cost: float
@@ -689,10 +759,7 @@ class SimulationTask(WebTask):
         if not self.task_id:
             raise WebError("Expected field 'task_id' is unset.")
 
-        if solver_version:
-            protocol_version = None
-        else:
-            protocol_version = http_util.get_version()
+        protocol_version = self._resolve_request_protocol_version(solver_version)
 
         resp = http.post(
             f"tidy3d/tasks/{self.task_id}/metadata",
@@ -708,7 +775,7 @@ class SimulationTask(WebTask):
         to_file: PathLike,
         verbose: bool = True,
         progress_callback: Callable[[float], None] | None = None,
-        remote_sim_file: PathLike = SIM_FILE_HDF5_GZ,
+        remote_sim_file: PathLike | None = None,
     ) -> pathlib.Path:
         """Get simulation.hdf5 file from Server.
 
@@ -720,6 +787,9 @@ class SimulationTask(WebTask):
             Whether to display progress bars.
         progress_callback : Callable[[float], None] = None
             Optional callback function called while downloading the data.
+        remote_sim_file : PathLike | None = None
+            Remote name the specification is stored under; resolved from the
+            task type when ``None``.
 
         Returns
         -------
@@ -728,6 +798,8 @@ class SimulationTask(WebTask):
         """
         if not self.task_id:
             raise WebError("Expected field 'task_id' is unset.")
+        if remote_sim_file is None:
+            remote_sim_file = remote_spec_file(self.task_type)
 
         target_path = pathlib.Path(to_file)
 
@@ -835,8 +907,57 @@ class SimulationTask(WebTask):
             "tidy3d/tasks/abort", json={"taskType": self.task_type, "taskId": self.task_id}
         )
 
-    def validate_post_upload(self, parent_tasks: list[str] | None = None) -> None:
+    def _validate_preprocess_cache_post_upload(
+        self, parent_tasks: list[str] | None, preprocess_cache_mode: str
+    ) -> None:
+        """Validate producer metadata or one authoritative parent before solver submission."""
+        try:
+            task = SimulationTask.get(self.task_id, verbose=False)
+            if task is None:
+                raise ValidationError("Unable to fetch the uploaded task details.")
+            if not task.preprocess_cache_compatibility_signature:
+                raise ValidationError(
+                    "The uploaded simulation is not eligible for structural preprocess caching."
+                )
+
+            if preprocess_cache_mode == "export":
+                if not task.stores_preprocess_cache:
+                    raise ValidationError(
+                        "The uploaded task did not retain its preprocess-cache producer metadata."
+                    )
+                return
+
+            assert parent_tasks is not None
+            parent = SimulationTask.get(parent_tasks[0], verbose=False)
+            if parent is None:
+                raise ValidationError("Unable to fetch the parent task details.")
+            if parent.status not in SUCCESS_STATES:
+                raise ValidationError("The parent FDTD task has not completed successfully.")
+            if not parent.stores_preprocess_cache:
+                raise ValidationError("The parent FDTD task does not store a preprocess cache.")
+            if (
+                task.preprocess_cache_compatibility_signature
+                != parent.preprocess_cache_compatibility_signature
+            ):
+                raise ValidationError(
+                    "The parent preprocess cache is incompatible with the uploaded simulation."
+                )
+        except Exception as error:
+            raise WebError(
+                format_chained_exception_message(
+                    "Preprocess-cache request failed validation", error
+                )
+            ) from error
+
+    def validate_post_upload(
+        self,
+        parent_tasks: list[str] | None = None,
+        preprocess_cache_mode: str = "off",
+    ) -> None:
         """Perform checks after task is uploaded and metadata is processed."""
+        if preprocess_cache_mode != "off":
+            self._validate_preprocess_cache_post_upload(parent_tasks, preprocess_cache_mode)
+
         if self.task_type in {"HEAT", "HEAT_CHARGE"} and parent_tasks:
             try:
                 if len(parent_tasks) > 1:
@@ -880,9 +1001,9 @@ class BatchTask(WebTask):
     """Interface for managing a batch task on the server."""
 
     task_type: str | None = Field(
-        None, title="task_type", description="The type of task.", alias="taskType"
+        default=None, title="task_type", description="The type of task.", alias="taskType"
     )
-    status: str | None = Field(None, title="status", description="The status of the task.")
+    status: str | None = Field(default=None, title="status", description="The status of the task.")
 
     @classmethod
     def get(cls, task_id: str, verbose: bool = True) -> BatchTask:
@@ -909,7 +1030,13 @@ class BatchTask(WebTask):
         if resp:
             task_type = resp.get("taskType") if isinstance(resp, dict) else None
             status = resp.get("status") if isinstance(resp, dict) else None
-            return BatchTask(taskId=task_id, taskType=task_type, status=status)
+            protocol_version = resp.get("protocolVersion") if isinstance(resp, dict) else None
+            return BatchTask(
+                taskId=task_id,
+                taskType=task_type,
+                status=status,
+                protocolVersion=protocol_version,
+            )
         return None
 
     def detail(self) -> BatchDetail:
@@ -933,7 +1060,6 @@ class BatchTask(WebTask):
         self,
         check_task_type: str,
         solver_version: str | None = None,
-        protocol_version: str | None = None,
     ) -> requests.Response:
         """Submits a request to validate the batch configuration on the server.
 
@@ -941,16 +1067,15 @@ class BatchTask(WebTask):
         ----------
         solver_version : Optional[str], default=None
             The version of the solver to use for validation.
-        protocol_version : Optional[str], default=None
-            The data protocol version. Defaults to the current version.
-
         Returns
         -------
         Any
             The server's response to the check request.
         """
-        if protocol_version is None:
-            protocol_version = _get_protocol_version()
+        protocol_version = self._resolve_request_protocol_version(
+            solver_version,
+            use_installed_with_solver=True,
+        )
         return http.post(
             f"rf/task/{self.task_id}/check",
             {
@@ -963,7 +1088,6 @@ class BatchTask(WebTask):
     def submit(
         self,
         solver_version: str | None = None,
-        protocol_version: str | None = None,
         worker_group: str | None = None,
         pay_type: PayType | str = PayType.AUTO,
         priority: int | None = None,
@@ -977,14 +1101,12 @@ class BatchTask(WebTask):
         ----------
         solver_version : Optional[str], default=None
             The version of the solver to use for execution.
-        protocol_version : Optional[str], default=None
-            The data protocol version. Defaults to the current version.
         worker_group : Optional[str], default=None
             Optional identifier for a specific worker group to run on.
         priority : Optional[int], default=None
             Priority of the batch in the vGPU queue, where 1 is lowest and 10 is highest.
         vgpu_allocation : Optional[int], default=None
-            Number of virtual GPUs to allocate for the batch (1, 2, 4, or 8).
+            Number of virtual GPUs to allocate for the batch, from 1 to the license maximum.
         ignore_memory_limit : Optional[bool], default=None
             Not supported for batch tasks. Passing a non-``None`` value raises
             :class:`NotImplementedError`.
@@ -1001,18 +1123,18 @@ class BatchTask(WebTask):
         pay_type = PayType(pay_type) if not isinstance(pay_type, PayType) else pay_type
         if priority is not None and (priority < 1 or priority > 10):
             raise ValueError("Priority must be between '1' and '10' if specified.")
-        if vgpu_allocation is not None and vgpu_allocation not in VALID_VGPU_ALLOCATIONS:
-            raise ValueError(
-                f"vgpu_allocation must be one of {list(VALID_VGPU_ALLOCATIONS)} if specified."
-            )
+        if vgpu_allocation is not None:
+            validate_vgpu_allocation(vgpu_allocation, apply_config_default=False)
         if ignore_memory_limit is not None:
             raise NotImplementedError(
                 "The 'ignore_memory_limit' argument is not supported for batch tasks; remove it "
                 "before starting the batch."
             )
 
-        if protocol_version is None:
-            protocol_version = _get_protocol_version()
+        protocol_version = self._resolve_request_protocol_version(
+            solver_version,
+            use_installed_with_solver=True,
+        )
         payload = {
             "solverVersion": solver_version,
             "protocolVersion": protocol_version,

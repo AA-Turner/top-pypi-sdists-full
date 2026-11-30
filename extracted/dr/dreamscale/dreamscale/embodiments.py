@@ -239,7 +239,10 @@ SO101 = Embodiment(
     unit="degrees",
     precision=1,
     camera_roles=("side", "wrist"),
-    model_cameras=((MODEL_PRAXIS_1_SO101, ModelCameras(("side",), ("wrist",))),),
+    model_cameras=(
+        (MODEL_PRAXIS_1_SO101, ModelCameras(("side",), ("wrist",))),
+        ("praxis-1-base", ModelCameras(("side",), ("wrist",))),
+    ),
     policy_models=catalog.robot_models("so101"),
     run_policy="dreamscale.so101_runner:run_so101",
     run_llm="dreamscale.agents.so101_cli:run_so101_llm",
@@ -316,6 +319,7 @@ FRANKA = Embodiment(
         (MODEL_DROID, ModelCameras(("exterior_1", "wrist"), ("exterior_2",))),
         # Praxis-1 DROID reads the first exterior view and the wrist only.
         (MODEL_PRAXIS_1_DROID, ModelCameras(("exterior_1", "wrist"))),
+        ("praxis-1-base", ModelCameras(("exterior_1", "wrist"), ("exterior_2",))),
     ),
 )
 

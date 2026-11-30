@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: langchain-litellm
-Version: 0.11.2
+Version: 0.12.0
 Summary: An integration package connecting LiteLLM and LangChain
 Project-URL: Homepage, https://docs.langchain.com/oss/python/integrations/providers/litellm
 Project-URL: Documentation, https://docs.langchain.com/oss/python/integrations/chat/litellm

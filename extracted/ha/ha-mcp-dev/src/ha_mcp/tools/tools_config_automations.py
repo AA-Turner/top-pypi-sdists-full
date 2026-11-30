@@ -45,6 +45,11 @@ from .automation_errors import (
     verdict_errors,
 )
 from .automation_registry_details import core_related, registry_details
+from .automation_runtime import (
+    apply_runtime_state,
+    resolve_post_write_entity,
+    run_automation_sequence,
+)
 from .best_practice_checker import BestPracticeCheckResult
 from .best_practice_checker import (
     check_automation_config as _check_best_practices,
@@ -57,6 +62,11 @@ from .blueprint_substitute import (
 from .coercion import JSON_STRING_COERCION, coerce_to_list, parse_json_param
 from .component_automation import automation_lookup, automation_validate
 from .config_helpers.registry import validate_registry_ids
+from .config_replace_guard import (
+    ForceReplaceParam,
+    reject_force_without_config,
+    require_replace_hash,
+)
 from .config_write_errors import (
     reject_enabled_in_config,
     reject_sequence_misroute,
@@ -85,12 +95,7 @@ from .reference_validator import ValidationMeta
 from .reference_validator import validate_config_references as ref_check
 from .tool_hints import read_only_hints, write_hints
 from .util_helpers import list_visible_registry_ids
-from .ws_waiters import (
-    verify_entity_removed,
-    wait_for_automation_entity_by_unique_id,
-    wait_for_entity_registered,
-    wait_for_state_change,
-)
+from .ws_waiters import verify_entity_removed, wait_for_entity_registered
 
 logger = logging.getLogger(__name__)
 
@@ -147,44 +152,15 @@ def _validate_automation_entity_id(entity_id: str | None) -> None:
 
 
 def _skip_automation_runtime_backup(kwargs: dict[str, Any]) -> bool:
-    """Skip config snapshots for runtime-only calls (enabled / run_actions)."""
+    """Skip config snapshots for runtime-only calls (enabled / run_actions /
+    run_sequence)."""
+    if kwargs.get("run_sequence") is not None or kwargs.get("variables") is not None:
+        return True
     return (
         (kwargs.get("enabled") is not None or bool(kwargs.get("run_actions")))
         and kwargs.get("config") is None
         and kwargs.get("python_transform") is None
         and not kwargs.get("take_control_of_blueprint")
-    )
-
-
-async def _resolve_post_write_automation_entity(
-    client: Any,
-    config_id: str | None,
-    entity_id: str | None,
-    wait: bool,
-    response: dict[str, Any],
-) -> str | None:
-    """Resolve a config id's entity after a write when registration may lag."""
-    if wait and not entity_id and config_id and not config_id.startswith("automation."):
-        try:
-            return await wait_for_automation_entity_by_unique_id(client, config_id)
-        except (HomeAssistantConnectionError, HomeAssistantAuthError) as e:
-            response.setdefault("warnings", []).append(
-                f"Automation registration verification failed: {e}"
-            )
-    return entity_id
-
-
-async def _resolve_runtime_target(
-    client: Any, target: str, response: dict[str, Any]
-) -> str | None:
-    """Resolve the entity to receive a runtime change (enabled / run_actions)."""
-    if target.startswith("automation."):
-        return target
-    # A config write reloads the automation and replaces its entity when the
-    # config changed (or creates it), so poll even when the caller passed
-    # wait=False.
-    return await _resolve_post_write_automation_entity(
-        client, target, None, True, response
     )
 
 
@@ -218,17 +194,6 @@ def _run_actions_once_reloaded(
         f"entity_id='{target or '<automation id>'}', run_actions=True)."
     )
     return False
-
-
-# Standalone runtime calls raise on a service failure; after a config write the
-# same failure is a partial-success warning because the write already landed.
-_STANDALONE_RUNTIME_ACTIONS = ("set_enabled", "run_actions")
-
-
-async def _set_automation_enabled(client: Any, entity_id: str, enabled: bool) -> Any:
-    """Set an automation's runtime enabled state through Home Assistant."""
-    service = "turn_on" if enabled else "turn_off"
-    return await client.call_service("automation", service, {"entity_id": entity_id})
 
 
 def _strip_redundant_identifier_echo(
@@ -488,11 +453,12 @@ class AutomationConfigTools:
             str | None,
             Field(
                 description="Config hash from ha_config_get_automation for optimistic locking. "
-                "Required for python_transform and when a config update changes an "
-                "existing automation's alias; otherwise optional for config updates "
-                "(validates before full replacement if provided).",
+                "Required for python_transform and for replacing an existing "
+                "automation with config (unless force_replace). Omit it when "
+                "creating: a hash for an unused id is refused as not found.",
             ),
         ] = None,
+        force_replace: ForceReplaceParam = False,
         take_control_of_blueprint: Annotated[
             bool,
             Field(
@@ -545,6 +511,32 @@ class AutomationConfigTools:
                 default=False,
             ),
         ] = False,
+        run_sequence: Annotated[
+            list[dict[str, Any]] | None,
+            JSON_STRING_COERCION,
+            Field(
+                description=(
+                    "Run these actions now without storing them, as the "
+                    "automation editor's Run on a single action does (Core's "
+                    "execute_script, admin token only). Waits up to 30 s for the "
+                    "run to end; "
+                    "`response` is what a `stop` step with `response_variable` "
+                    "returned. A failed condition, or a `stop` with `error: "
+                    "true`, ends the run early with the same success reply."
+                ),
+                default=None,
+            ),
+        ] = None,
+        variables: Annotated[
+            dict[str, Any] | None,
+            JSON_STRING_COERCION,
+            Field(
+                description="With run_sequence: the run's variables, e.g. "
+                "{'trigger': {'to_state': {'state': 'on'}}} for actions that read "
+                "trigger data.",
+                default=None,
+            ),
+        ] = None,
         MandatoryBPS: Annotated[
             bool,
             Field(default=True),
@@ -570,8 +562,9 @@ class AutomationConfigTools:
         ha_config_set_helper(helper_type='template'); a counter / timer /
         schedule / boolean -> ha_config_set_helper.
 
-        MODES (pick one; each can also take `enabled`, which alone with
-        `entity_id` turns the automation on or off without touching config):
+        MODES (pick one; each except run_sequence can also take `enabled`,
+        which alone with `entity_id` turns the automation on or off without
+        touching config):
         - python_transform: surgical edits to an existing automation. Requires
           entity_id and config_hash from ha_config_get_automation(). Operates on
           the stored config exactly as ha_config_get_automation returns it, e.g.
@@ -582,12 +575,14 @@ class AutomationConfigTools:
           carries its own error text.
         - take_control_of_blueprint: convert a blueprint-backed automation into a
           standalone one. Takes no config of its own.
+        - run_sequence (no other mode, enabled, run_actions or category;
+          entity_id, config_hash and wait=False are ignored, with a warning): e.g.
+          one step of the automation. The automation's trigger and variables
+          do not apply.
 
         IDENTITY: omit entity_id and config['id'] to create with a generated ID.
         Reusing an entity_id targets the same automation even if the alias
-        changes; to rename or replace it, read it first and pass its
-        config_hash — a changed alias without that hash is rejected before
-        writing. `operation` says whether the write created or updated it.
+        changes. `operation` says whether the write created or updated it.
 
         EXAMPLES:
         - Create: ha_config_set_automation(config={"alias": "Morning Lights", "triggers": [{"trigger": "time", "at": "07:00:00"}], "actions": [{"action": "light.turn_on", "target": {"area_id": "bedroom"}}]})
@@ -595,6 +590,7 @@ class AutomationConfigTools:
         - Update: current = ha_config_get_automation(entity_id="automation.x"); ha_config_set_automation(entity_id="automation.x", config_hash=current["config_hash"], config={...})
         - Disable: ha_config_set_automation(entity_id="automation.x", enabled=False)
         - Run now: ha_config_set_automation(entity_id="automation.x", run_actions=True)
+        - Run one action: ha_config_set_automation(run_sequence=[{"action": "light.turn_on", "target": {"entity_id": "light.kitchen"}}])
         - Take control: ha_config_set_automation(entity_id="automation.x", take_control_of_blueprint=True)
 
         TAKE CONTROL is one-way: later blueprint edits stop reaching the
@@ -608,9 +604,37 @@ class AutomationConfigTools:
         """
         bp_warnings: BestPracticeCheckResult = BestPracticeCheckResult()
         try:
+            if run_sequence is not None or variables is not None:
+                ran = await run_automation_sequence(
+                    self._client,
+                    run_sequence,
+                    variables,
+                    {
+                        "entity_id": entity_id is not None,
+                        "config_hash": config_hash is not None,
+                        "wait=False": not wait,
+                    },
+                    config=config,
+                    python_transform=python_transform,
+                    take_control_of_blueprint=take_control_of_blueprint or None,
+                    category=category,
+                    enabled=enabled,
+                    run_actions=run_actions or None,
+                    force_replace=force_replace or None,
+                )
+                attach_skill_content(
+                    ran,
+                    MandatoryBPS=MandatoryBPS,
+                    canonical_files=_AUTOMATION_SKILL_FILES,
+                    referenced_files=None,
+                )
+                return ran
             # Reject an empty/whitespace entity_id up-front: the lookup would
             # otherwise answer with a misleading RESOURCE_NOT_FOUND.
             _validate_automation_entity_id(entity_id)
+            reject_force_without_config(
+                force_replace=force_replace, has_config=config is not None
+            )
             validate_write_modes(
                 "automation",
                 "entity_id",
@@ -630,7 +654,7 @@ class AutomationConfigTools:
                 # without this, an edit landing between that read and this
                 # write is silently overwritten. An explicit caller hash still
                 # wins, so it can still lock against a config it read itself.
-                config_hash = config_hash or taken.config_hash
+                config_hash = taken.config_hash if config_hash is None else config_hash
 
             runtime_only_response = await self._maybe_set_runtime_only(
                 entity_id,
@@ -693,7 +717,7 @@ class AutomationConfigTools:
             operation = "created"
             if entity_id:
                 target, stored = await self._read_write_target(
-                    entity_id, config_hash, config_dict
+                    entity_id, config_hash, force_replace, config_dict
                 )
                 operation = "created" if stored is None else "updated"
 
@@ -915,7 +939,8 @@ class AutomationConfigTools:
             "action": action,
             "automation_id": entity_id,
         }
-        await self._apply_runtime_state(
+        await apply_runtime_state(
+            self._client,
             response,
             entity_id,
             enabled,
@@ -924,157 +949,6 @@ class AutomationConfigTools:
             run_actions=run_actions,
         )
         return response
-
-    async def _apply_runtime_state(
-        self,
-        response: dict[str, Any],
-        entity_id: str | None,
-        enabled: bool | None,
-        wait: bool,
-        *,
-        target: str | None = None,
-        run_actions: bool = False,
-    ) -> str | None:
-        """Apply enabled and then run_actions without touching the stored config.
-
-        Resolves ``entity_id`` from ``target`` when it is None. On a
-        standalone call a service failure raises a ToolError; after a config
-        write it is reported as a partial-success warning, since the write
-        itself already landed. Returns the resolved entity_id.
-        """
-        if enabled is None and not run_actions:
-            return entity_id
-        if entity_id is None and target:
-            entity_id = await _resolve_runtime_target(self._client, target, response)
-        if entity_id is None:
-            retry_args: list[str] = []
-            if enabled is not None:
-                response["enabled_requested"] = enabled
-                response["enabled_applied"] = False
-                retry_args.append(f"enabled={enabled}")
-            if run_actions:
-                response["actions_triggered"] = False
-                retry_args.append("run_actions=True")
-            retry_id = target or response.get("unique_id") or "<automation id>"
-            response.setdefault("warnings", []).append(
-                "Automation was written, but its entity_id could not be resolved; "
-                "the requested runtime change was not applied. Retry with "
-                f"ha_config_set_automation(entity_id='{retry_id}', "
-                f"{', '.join(retry_args)}) once the automation is loaded."
-            )
-            return None
-        if enabled is not None:
-            await self._apply_enabled_state(
-                response, entity_id, enabled, wait, target=target
-            )
-        if run_actions:
-            await self._run_automation_actions(response, entity_id, target=target)
-        return entity_id
-
-    async def _apply_enabled_state(
-        self,
-        response: dict[str, Any],
-        entity_id: str,
-        enabled: bool,
-        wait: bool,
-        *,
-        target: str | None = None,
-    ) -> None:
-        """Turn the resolved automation on or off, then optionally verify it."""
-        try:
-            await _set_automation_enabled(self._client, entity_id, enabled)
-        except (
-            HomeAssistantAPIError,
-            HomeAssistantAuthError,
-            HomeAssistantConnectionError,
-        ) as exc:
-            if response.get("action") in _STANDALONE_RUNTIME_ACTIONS:
-                exception_to_structured_error(
-                    exc,
-                    context={
-                        "action": "set_enabled",
-                        "automation_id": target,
-                        "entity_id": entity_id,
-                        "enabled": enabled,
-                    },
-                )
-            logger.warning(
-                "Enabled state not applied to %s after config write: %s",
-                entity_id,
-                exc,
-            )
-            response["enabled_requested"] = enabled
-            response["enabled_applied"] = False
-            response.setdefault("warnings", []).append(
-                "Automation config was written, but the requested enabled state "
-                f"could not be applied: {exc}"
-            )
-            return
-        response["enabled"] = enabled
-        response["enabled_applied"] = True
-        if wait:
-            await self._verify_enabled_state(response, entity_id, enabled)
-
-    async def _run_automation_actions(
-        self,
-        response: dict[str, Any],
-        entity_id: str,
-        *,
-        target: str | None = None,
-    ) -> None:
-        """Run the automation's actions now via automation.trigger."""
-        try:
-            await self._client.call_service(
-                "automation", "trigger", {"entity_id": entity_id}
-            )
-        except (
-            HomeAssistantAPIError,
-            HomeAssistantAuthError,
-            HomeAssistantConnectionError,
-        ) as exc:
-            # With enabled in the same standalone call, the state change has
-            # already landed, so a failed run is a partial success, not an error.
-            if response.get("action") == "run_actions":
-                exception_to_structured_error(
-                    exc,
-                    context={
-                        "action": "run_actions",
-                        "automation_id": target,
-                        "entity_id": entity_id,
-                    },
-                )
-            logger.warning(
-                "Actions not run for %s after config write: %s", entity_id, exc
-            )
-            response["actions_triggered"] = False
-            response.setdefault("warnings", []).append(
-                f"The requested change was applied, but the actions could not be run: {exc}"
-            )
-            return
-        response["actions_triggered"] = True
-
-    async def _verify_enabled_state(
-        self, response: dict[str, Any], entity_id: str, enabled: bool
-    ) -> None:
-        """Wait for the automation to report the requested state."""
-        expected_state = "on" if enabled else "off"
-        try:
-            verified = await wait_for_state_change(
-                self._client,
-                entity_id,
-                expected_state=expected_state,
-            )
-        except (HomeAssistantConnectionError, HomeAssistantAuthError) as exc:
-            response.setdefault("warnings", []).append(
-                f"Automation {entity_id} was sent {expected_state}, but state "
-                f"verification failed: {exc}"
-            )
-            return
-        if verified is None:
-            response.setdefault("warnings", []).append(
-                f"Automation {entity_id} was sent {expected_state} but its state "
-                "could not be verified before the timeout."
-            )
 
     async def _run_python_transform(
         self,
@@ -1173,7 +1047,8 @@ class AutomationConfigTools:
                 "automation",
             )
 
-        resolved_entity_id = await self._apply_runtime_state(
+        resolved_entity_id = await apply_runtime_state(
+            self._client,
             result,
             resolved_entity_id,
             enabled,
@@ -1247,10 +1122,10 @@ class AutomationConfigTools:
         result["config_hash"] = await self._read_back_hash(config_id, result)
 
         # A create already polled for the entity inside the upsert; with wait=True
-        # the resolver below polls again. Either way, _apply_runtime_state must
+        # the resolver below polls again. Either way, apply_runtime_state must
         # not start a further poll of its own.
         entity_already_polled = wait or bool(result.get("entity_not_verified"))
-        resolved_entity_id = await _resolve_post_write_automation_entity(
+        resolved_entity_id = await resolve_post_write_entity(
             self._client,
             config_id,
             result.get("entity_id") or (target.entity_id if target else None),
@@ -1294,7 +1169,8 @@ class AutomationConfigTools:
                 "automation",
             )
 
-        resolved_entity_id = await self._apply_runtime_state(
+        resolved_entity_id = await apply_runtime_state(
+            self._client,
             result,
             resolved_entity_id,
             enabled,
@@ -1328,54 +1204,44 @@ class AutomationConfigTools:
         return response
 
     async def _read_write_target(
-        self, entity_id: str, config_hash: str | None, config: dict[str, Any]
+        self,
+        entity_id: str,
+        config_hash: str | None,
+        force_replace: bool,
+        config: dict[str, Any],
     ) -> tuple[_Target, dict[str, Any] | None]:
         """Read a write's target: its stored body, or None for an unused config id.
 
-        The hash check and the alias-replacement guard both run on the stored
-        body. A hash naming nothing stored is RESOURCE_NOT_FOUND, an entity_id
-        with no stored body CONFIG_NOT_FOUND: only an unused config id creates.
+        The hash check, or the requirement of one before replacing, runs on the
+        stored body. A hash naming nothing stored is RESOURCE_NOT_FOUND, an
+        entity_id with no stored body CONFIG_NOT_FOUND: only an unused config id
+        creates.
         """
         target = await self._resolve_target(entity_id, with_entity=False)
         stored = await self._read_stored(target.config_id)
         if stored is None:
-            if config_hash or entity_id.startswith("automation."):
+            if config_hash is not None or entity_id.startswith("automation."):
                 await self._raise_automation_not_found(entity_id, target)
             return target, None
-        if config_hash:
+        if config_hash is not None:
             self._verify_hash(
                 compute_config_hash(stored), config_hash, entity_id, "set"
             )
         else:
-            self._guard_alias_replacement(entity_id, stored, config)
-        return target, stored
-
-    @staticmethod
-    def _guard_alias_replacement(
-        entity_id: str, current: dict[str, Any], config: dict[str, Any]
-    ) -> None:
-        """Require a prior read before replacing a differently named automation.
-
-        This catches sequential ID reuse. The REST read and write are separate
-        requests, so it does not provide atomic protection against other writers.
-        """
-        if current.get("alias") == config.get("alias"):
-            return
-        raise_tool_error(
-            create_error_response(
-                ErrorCode.VALIDATION_INVALID_PARAMETER,
-                f"Automation {entity_id!r} already exists as {current.get('alias')!r}. "
-                f"This write would replace it with {config.get('alias')!r}. Nothing was written.",
-                context={"entity_id": entity_id, "parameter": "config_hash"},
-                suggestions=[
-                    "Omit entity_id and remove config['id'] to create a separate automation.",
-                    (
-                        "For an intentional rename or replacement, call ha_config_get_automation "
-                        "for this entity_id with hash_only=False, inspect its full config, and resubmit with its config_hash."
-                    ),
-                ],
+            # Naming both aliases shows a reused id (#2407) for what it is.
+            require_replace_hash(
+                "automation",
+                "entity_id",
+                entity_id,
+                read="ha_config_get_automation(hash_only=False)",
+                edit_modes="python_transform",
+                force_replace=force_replace,
+                detail=f"It is stored as {stored.get('alias')!r}; this write "
+                f"would replace it with {config.get('alias')!r}. ",
+                create_instead="To create a separate automation, omit entity_id "
+                "and remove config['id']",
             )
-        )
+        return target, stored
 
     @staticmethod
     def _verify_hash(

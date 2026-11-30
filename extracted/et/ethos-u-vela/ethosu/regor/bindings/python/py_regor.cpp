@@ -21,7 +21,6 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include <algorithm>
-#include <iostream>
 #include <limits>
 #include <unordered_map>
 #include <vector>
@@ -168,6 +167,7 @@ struct PyRegorCompiledRawModelNonConstantTensor
     std::vector<float> scale;
     std::vector<int32_t> zero_point;
     std::string quant_type = "none";
+    py::bytes data;
 };
 
 struct PyRegorCompiledRawModel : PyRegorCompiledModel
@@ -200,8 +200,6 @@ public:
         {
             throw std::invalid_argument("Unknown architecture " + arch);
         }
-        std::cout.setf(std::ios::unitbuf);
-        std::cout.flush();
         regor_set_logging(&PyRegor::Log, verbose ? ~0u : 0u);
     }
 
@@ -326,8 +324,7 @@ public:
 private:
     static void Log(const void *data, size_t size)
     {
-        assert(size <= std::numeric_limits<std::streamsize>::max());
-        std::cout.write(reinterpret_cast<const char *>(data), size);
+        py::print(py::str(static_cast<const char *>(data), size), py::arg("end") = "", py::arg("flush") = true);
     }
 
     PyRegorDatabase ToPyDatabase(regor::IDatabase *db)
@@ -550,6 +547,20 @@ private:
                             std::end(header.tensor.variable.shape));
                         raw.variables.emplace_back(region, address, data_size, element_size, shape);
                         parse_quantization(raw.variables.back(), quant_data, quant_size);
+                        if ( (header.flags & REGOR_RAW_TENSOR_FLAG_HAS_DATA) != 0 )
+                        {
+                            // Initial data follows the quantization payload
+                            size_t dataOffset = sizeof(header);
+                            if ( (header.flags & REGOR_RAW_TENSOR_FLAG_HAS_QUANTIZATION) != 0 )
+                            {
+                                const size_t count = raw.variables.back().scale.size();
+                                dataOffset += sizeof(regor_raw_quantization_t) + count * (sizeof(float) + sizeof(int32_t));
+                            }
+                            if ( dataOffset + data_size <= size_t(size) )
+                            {
+                                raw.variables.back().data = py::bytes(buf + dataOffset, data_size);
+                            }
+                        }
                         break;
                     default:
                         break;
@@ -634,7 +645,8 @@ PYBIND11_MODULE(regor, m)
         .def_readwrite("shape", &PyRegorCompiledRawModelNonConstantTensor::shape, "The tensor's shape")
         .def_readwrite("scale", &PyRegorCompiledRawModelNonConstantTensor::scale, "The tensor's quantization scale(s)")
         .def_readwrite("zero_point", &PyRegorCompiledRawModelNonConstantTensor::zero_point, "The tensor's quantization zero point(s)")
-        .def_readwrite("quant_type", &PyRegorCompiledRawModelNonConstantTensor::quant_type, "Quantization type (per_tensor/per_channel/none)");
+        .def_readwrite("quant_type", &PyRegorCompiledRawModelNonConstantTensor::quant_type, "Quantization type (per_tensor/per_channel/none)")
+        .def_readwrite("data", &PyRegorCompiledRawModelNonConstantTensor::data, "The tensor's initial data, empty if it has none");
 
     py::class_<PyRegorCompiledRawModelConstantTensor>(m, "CompiledRawModelConstantTensor", "A constant tensor of a Regor-compiled model in raw format")
         .def(py::init<>())

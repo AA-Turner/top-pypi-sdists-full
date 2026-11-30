@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sshfs
-Version: 2026.11.0
+Version: 2026.11.1
 Summary: SSH Filesystem -- Async SSH/SFTP backend for fsspec
 License-Expression: Apache-2.0
 Project-URL: Issues, https://github.com/fsspec/sshfs/issues

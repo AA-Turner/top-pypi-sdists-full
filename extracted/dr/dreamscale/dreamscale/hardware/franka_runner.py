@@ -6,9 +6,10 @@ dreamscale.attended.
 
 from __future__ import annotations
 
+import importlib
 from functools import partial
 
-from dreamscale import errors
+from dreamscale import deploy_bases, errors
 from dreamscale.attended.lifecycle import safe_printer
 from dreamscale.attended.runner import (
     AttendedTaskRunner,
@@ -25,12 +26,52 @@ from dreamscale.policy.runtime.action_smoothing import resolve_action_smoothing
 from .franka_config import DEFAULT_CONFIG_PATH, load_config
 from .franka_rig import FrankaRig
 
-__all__ = ["FrankaTaskRunner", "preflight_lines", "run_franka"]
+__all__ = ["FrankaDeploymentObservation", "FrankaTaskRunner", "preflight_lines", "run_franka"]
+
+
+class FrankaDeploymentObservation:
+    """A Franka observation for a deployment that names its own cameras (Praxis-1 trained on
+    Franka): exterior_1 and wrist frames under the deployment's keys, and the 8 joint values
+    (7 arm joints in radians + 0–1 gripper) as its state."""
+
+    def __init__(self, observation, keys):
+        self.observation, self.keys = observation, keys
+
+    def __getattr__(self, name):
+        return getattr(self.observation, name)
+
+    @property
+    def state(self):
+        """Its state vector (the history window's measured ticks read it)."""
+        o = self.observation
+        return (*o.joint_positions, o.gripper)
+
+    def to_wire(self, *, session_id, observation_id, instruction):
+        from dreamscale import robot
+
+        o = self.observation
+        frames = {"exterior_1": o.exterior_frame, "wrist": o.wrist_frame}
+        return robot.observation(
+            cameras={self.keys[role]: frames[role] for role in self.keys},
+            state=self.state,
+            actions_remaining=o.actions_remaining,
+        ).to_wire(session_id=session_id, observation_id=observation_id, instruction=instruction)
+
+
+def _deployment_observe(model):
+    """``(rig, runner) -> observe`` for a base whose deployments name their own cameras on this
+    rig (DeployBase.session.robot_observe), else None."""
+    base = deploy_bases.of_model(model)
+    path = base.session.robot_observe.get(FRANKA.name) if base is not None else None
+    if path is None:
+        return None
+    module, _, name = path.partition(":")
+    return getattr(importlib.import_module(module), name)
 
 
 def _runs_on_franka(model, checkpoint):
     # A deployment built for the Franka runs here too (the CLI checks its robot: a Cosmos 3
-    # DROID-preset deployment, deploy_bases.cosmos3.runner), as on YAM.
+    # DROID-preset or Praxis-1 Franka deployment), as on YAM.
     return model in FRANKA.policy_models or (runs_robot_deployments(model) and bool(checkpoint))
 
 
@@ -40,6 +81,8 @@ class FrankaTaskRunner(AttendedTaskRunner):
     def __init__(self, rig, *, model, connect=aconnect, **options):
         if not _runs_on_franka(model, options.get("checkpoint")):
             raise ValueError(f"{public_model(model)} doesn't run on Franka. {errors.SEE_MODELS}")
+        if options.get("observe") is None and (obs_hook := _deployment_observe(model)) is not None:
+            options["observe"] = obs_hook(rig, lambda: self)
         super().__init__(rig, embodiment=FRANKA, model=model, connect=connect, **options)
 
 

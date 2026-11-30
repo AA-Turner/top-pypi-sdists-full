@@ -17,13 +17,21 @@ import pandas as pd
 
 from wfdb.io import _header, _signal, _url, download, util
 from wfdb.io._cloud import check_cloud_write, is_cloud_path, staged_cloud_write
-from wfdb.io._coreio import CLOUD_PROTOCOLS, _fsspec_open, _join_path, _split_path
+from wfdb.io._coreio import (
+    CLOUD_PROTOCOLS,
+    _check_source_pn_dir,
+    _fsspec_open,
+    _join_path,
+    _split_path,
+)
 from wfdb.io.archive import WFDBArchive, archive_for_writing, is_archive_path
 from wfdb.io.headers import (
     MultiSegmentHeader,
+    MultiSegmentHeaderBundle,
     SingleSegmentHeader,
     _from_parsed_header,
 )
+from wfdb.io.metadata import RecordMetadata, _from_record
 
 # -------------- WFDB Signal Calibration and Classification ---------- #
 
@@ -170,7 +178,8 @@ class SourceSegment(typing.NamedTuple):
     """The range of a flattened record's frames that came from one segment.
 
     `Record.source_segments` holds one of these for each segment of a
-    multi-segment record that contributed frames. It unpacks and compares like
+    multi-segment record whose time range overlaps the returned selection,
+    even when it has no selected channel values. It unpacks and compares like
     a ``(name, start, stop)`` tuple.
 
     Attributes
@@ -476,8 +485,7 @@ class BaseRecord:
         # Record specification fields
         elif field == "record_name":
             # Allow letters, digits, hyphens, and underscores.
-            accepted_string = re.match(r"[-\w]+", self.record_name)
-            if not accepted_string or accepted_string.string != self.record_name:
+            if re.fullmatch(r"[-\w]+", self.record_name) is None:
                 raise ValueError(
                     "record_name must only comprise of letters, digits, hyphens, and underscores."
                 )
@@ -515,10 +523,9 @@ class BaseRecord:
                     # Check for file_name characters. A null signal (format
                     # 0), as in the layout header of a variable layout
                     # multi-segment record, has no file and uses '~'.
-                    accepted_string = re.match(r"[-\w]+\.?[\w]+", item[ch])
                     if item[ch] == "~" and self.fmt[ch] == "0":
                         pass
-                    elif not accepted_string or accepted_string.string != item[ch]:
+                    elif re.fullmatch(r"[-\w]+\.?[\w]+", item[ch]) is None:
                         raise ValueError(
                             "File names should only contain alphanumerics, hyphens, and an extension. eg. record-100.dat"
                         )
@@ -820,10 +827,11 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         A list of string comments to be written to the header file.
     source_segments : list of SourceSegment, optional
         For a record flattened from a multi-segment record, the name of each
-        source segment and its range of the returned record's frames, as
+        overlapping source segment and its range of the returned frames, as
         `SourceSegment` tuples of ``(name, start, stop)``. Empty segments have
-        the name ``"~"``. The zero-length layout header is omitted. This
-        metadata is kept in memory and is not written to a WFDB header.
+        the name ``"~"``. A named segment may have no selected channel values.
+        The zero-length layout header is omitted. This metadata is kept in
+        memory and is not written to a WFDB header.
 
     Examples
     --------
@@ -904,6 +912,17 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         # The skew already applied to the signals when they were read, if any
         self._applied_skew = None
 
+    @property
+    def metadata(self) -> RecordMetadata:
+        """Return an immutable snapshot of this Record's current logical data.
+
+        The snapshot reflects edits to the Record's mutable attributes and
+        describes the returned view after range or channel selection. Frame
+        and channel counts come from ``sig_len`` and ``n_sig``. It does not
+        contain source file layout, encoding fields, or source skew.
+        """
+        return _from_record(self)
+
     # Equal comparison operator for objects of this type
     def __eq__(self, other, verbose=False):
         """Equal comparison operator for objects of this type.
@@ -974,6 +993,13 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
     def wrsamp(self, expanded=False, write_dir="", wfdb_archive=None):
         """Write a WFDB header file and any associated dat files from this object.
 
+        With ``expanded=False``, an existing ``d_signal`` is written. If it is
+        absent, ``p_signal`` is converted to digital values for writing. With
+        ``expanded=True``, the same rule applies to ``e_d_signal`` and
+        ``e_p_signal``. If both forms are present, changing physical values
+        does not update the digital values that will be written. Call
+        ``set_d_features(do_adc=True, expanded=expanded)`` to refresh them.
+
         If the signals were read with their skew applied, they are already
         aligned, so the header is written without skew. Read the record with
         `ignore_skew=True` to write the signals and their skew as stored. The
@@ -990,10 +1016,12 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
         Records flattened from multi-segment records are prepared for writing
         on a copy, leaving this object unchanged. Channels without a known
         format, or with incompatible formats sharing a file, use format 32.
-        This can increase the output file size. Missing samples use that
-        format's digital missing marker; channels with no samples have
-        placeholder gain and baseline values. If the source segments have
-        conflicting units, set `units` explicitly first.
+        Existing digital values remain authoritative when this changes the
+        format; physical values are used to calculate calibration only when
+        digital values are absent. This can increase the output file size.
+        Missing samples use that format's digital missing marker; channels
+        with no samples have placeholder gain and baseline values. If the
+        source segments have conflicting units, set `units` explicitly first.
 
         Parameters
         ----------
@@ -1050,6 +1078,27 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
                 expanded=expanded, write_dir=write_dir, wfdb_archive=wfdb_archive
             )
             return
+
+        if self.fmt is not None:
+            unsupported = sorted(
+                (
+                    fmt
+                    for fmt in set(self.fmt)
+                    if fmt is not None
+                    and fmt != "0"
+                    and fmt not in _signal.WRITABLE_FMTS
+                ),
+                key=str,
+            )
+            if unsupported:
+                raise ValueError(
+                    "This library currently only supports writing the "
+                    "following formats: "
+                    + ", ".join(_signal.WRITABLE_FMTS)
+                    + " (unsupported: "
+                    + ", ".join(map(str, unsupported))
+                    + ")"
+                )
 
         converted = None
         if not expanded and self.d_signal is None and self.p_signal is not None:
@@ -1142,7 +1191,11 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
             value is not None for value in self.baseline
         )
 
-        if self.p_signal is not None or self.e_p_signal is not None:
+        digital = self.e_d_signal if expanded else self.d_signal
+        physical = self.e_p_signal if expanded else self.p_signal
+        if digital is None:
+            if physical is None:
+                raise ValueError("No signal values are available for this layout")
             if not (
                 formats_complete
                 and not formats_share_files
@@ -1292,6 +1345,10 @@ class Record(BaseRecord, _header.HeaderMixin, _signal.SignalMixin):
 
     def to_dataframe(self) -> pd.DataFrame:
         """Create a dataframe containing the data from this record.
+
+        When several arrays are present, the first available of ``p_signal``,
+        ``d_signal``, ``e_p_signal``, and ``e_d_signal`` is used. Expanded
+        arrays can form a DataFrame only when all channels have equal lengths.
 
         Returns
         -------
@@ -2278,6 +2335,7 @@ def _resolve_pn_dir(record_name, pn_dir):
         The PhysioNet directory that holds the record.
 
     """
+    _check_source_pn_dir(record_name, pn_dir)
     if any(pn_dir.startswith(proto) for proto in CLOUD_PROTOCOLS):
         raise ValueError(
             "Cloud paths should be passed under record_name, not under pn_dir"
@@ -2348,6 +2406,60 @@ def read_header(
     else:
         parsed = _read_header_fields(path, pn_dir)
     return _from_parsed_header(parsed)
+
+
+def read_multi_segment_headers(
+    path: str | os.PathLike[str], *, pn_dir: str | None = None
+) -> MultiSegmentHeaderBundle:
+    """Read a multi-segment header and its channel-defining segment header.
+
+    For variable layout, read the zero-length layout header. For fixed layout,
+    read the first non-gap data segment's header. No signal samples or other
+    segment headers are loaded. The returned headers describe their respective
+    source files; a segment's calibration need not apply to all segments.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Local record path, supported cloud or ``physionet://`` URI, or local
+        ``.wfdb`` archive path, as for ``read_header``.
+    pn_dir : str, optional
+        PhysioNet database directory, as for ``read_header``.
+
+    Returns
+    -------
+    MultiSegmentHeaderBundle
+        The main header, the segment reference used for signal metadata, and
+        that segment's header. The latter two are ``None`` if every segment is
+        a gap.
+
+    Raises
+    ------
+    ValueError
+        If the path names a single-segment record or a referenced segment
+        contains another multi-segment header, or a variable-layout record
+        has no layout header.
+
+    """
+    main = read_header(path, pn_dir=pn_dir)
+    if not isinstance(main, MultiSegmentHeader):
+        raise ValueError(f"{path!s} is not a multi-segment record")
+    if main.layout == "variable" and main.segments[0].name == "~":
+        raise ValueError("Variable-layout record has no layout header")
+
+    references = main.segments[:1] if main.layout == "variable" else main.segments
+    reference = next((ref for ref in references if ref.name != "~"), None)
+    if reference is None:
+        return MultiSegmentHeaderBundle(main, None, None)
+
+    if is_archive_path(path):
+        signal = read_header(path, pn_dir=pn_dir, segment=reference.name)
+    else:
+        directory, _ = _split_path(path)
+        signal = read_header(_join_path(directory, reference.name), pn_dir=pn_dir)
+    if not isinstance(signal, SingleSegmentHeader):
+        raise ValueError(f"{reference.name} is not a single-segment header")
+    return MultiSegmentHeaderBundle(main, reference, signal)
 
 
 def rdheader(record_name, pn_dir=None, rd_segments=False):
@@ -2427,6 +2539,7 @@ def _read_header_fields(record_name, pn_dir, wfdb_archive=None):
         with WFDBArchive(record_name, mode="r") as archive:
             return _header._parse_header_fields(archive.read_header())
 
+    _check_source_pn_dir(record_name, pn_dir)
     dir_name, base_record_name = _split_path(record_name)
     file_name = f"{base_record_name}.hea"
 
@@ -2751,9 +2864,10 @@ def rdrecord(
         eg. For record '100' in 'http://physionet.org/content/mitdb'
         pn_dir='mitdb'.
     m2s : bool, optional
-        Used when reading multi-segment records. Specifies whether to
-        directly return a WFDB MultiRecord object (False), or to convert
-        it into and return a WFDB Record object (True).
+        For multi-segment records, combine the segments into one continuous
+        `Record` (True, the default), or return a `MultiRecord` whose
+        `segments` list preserves them (False). A combined `Record` keeps
+        each overlapping segment's name and range in `source_segments`.
     smooth_frames : bool, optional
         Whether to return an (MxN) uniform numpy array in `d_signal`
         or `p_signal` (True), or a list of 1d arrays containing every
@@ -2800,6 +2914,14 @@ def rdrecord(
     `channels=[0, 1, 2]` is specified when reading a 12 channel record,
     the 'n_sig' attribute will be 3, not 12.
 
+    In a combined multi-segment record, `source_segments` uses offsets into
+    the returned selection, starting at zero. It includes segments that
+    overlap the selected time range even if they have no selected channel
+    values. Variable-layout segments are aligned by channel name; gaps and
+    absent channels contain missing values.
+    Setting `force_channels=True` retains requested channels even when none
+    of the selected segments contains them.
+
     When a digital variable-layout window has no samples for a requested
     channel, its format and calibration fields are unknown. Its samples use
     the minimum integer value of the requested `return_res` as a missing-value
@@ -2840,6 +2962,197 @@ def rdrecord(
             warn_empty=warn_empty,
             wfdb_archive=wfdb_archive,
         )
+
+
+def read_record(
+    path: str | os.PathLike[str],
+    *,
+    start: int = 0,
+    stop: int | None = None,
+    channels: list[int] | None = None,
+    kind: str = "physical",
+    layout: str = "uniform",
+    pn_dir: str | None = None,
+    combine_segments: bool = True,
+    ignore_skew: bool = False,
+    resolution: int = 64,
+    force_channels: bool = True,
+    channel_names: list[str] | None = None,
+    warn_empty: bool = False,
+):
+    """Read a WFDB record with explicit source, signal, and segment options.
+
+    This returns the same mutable ``Record`` or ``MultiRecord`` as
+    ``rdrecord``. By default, multi-segment records are combined into one
+    ``Record`` and multi-frequency signals are smoothed to one value per
+    frame. ``rdrecord`` retains its existing signature and behavior.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Local record stem, supported cloud or ``physionet://`` URI, or local
+        ``.wfdb`` archive path.
+    start, stop : int, optional
+        First and exclusive final sample frame to read.
+    channels : list of int, optional
+        Channel indices to read. ``channel_names`` takes precedence.
+    kind : {"physical", "digital"}, optional
+        Load physical values into ``p_signal`` or ``e_p_signal``, or digital
+        values into ``d_signal`` or ``e_d_signal``.
+    layout : {"uniform", "expanded"}, optional
+        Return one value per channel per frame, or every channel sample.
+        Uniform layout averages samples within a frame when a channel has
+        more than one sample per frame.
+    pn_dir : str, optional
+        Legacy PhysioNet database directory. Keep this for custom index
+        servers; do not combine it with a URI in ``path``.
+    combine_segments : bool, optional
+        Combine a multi-segment source into one ``Record`` (default), or
+        preserve its segments in a ``MultiRecord``.
+    ignore_skew : bool, optional
+        Ignore stored channel skew instead of aligning signal values.
+    resolution : {8, 16, 32, 64}, optional
+        Numeric width of loaded signal values. Physical values cannot use 8.
+    force_channels : bool, optional
+        Retain requested channels in variable-layout multi-segment records
+        even when no selected segment contains them.
+    channel_names : list of str, optional
+        Channel names to read, taking precedence over ``channels``.
+    warn_empty : bool, optional
+        Warn when no requested channel is present.
+
+    Returns
+    -------
+    Record or MultiRecord
+        The selected, mutable record. A selected read describes the returned
+        frames and channels; ``source_segments`` records segment provenance
+        when a multi-segment source is combined.
+
+    """
+    _check_new_read_options(kind, layout, resolution, start, stop)
+    try:
+        return rdrecord(
+            path,
+            sampfrom=start,
+            sampto=stop,
+            channels=channels,
+            physical=kind == "physical",
+            pn_dir=pn_dir,
+            m2s=combine_segments,
+            smooth_frames=layout == "uniform",
+            ignore_skew=ignore_skew,
+            return_res=resolution,
+            force_channels=force_channels,
+            channel_names=channel_names,
+            warn_empty=warn_empty,
+        )
+    except (TypeError, ValueError) as error:
+        message = str(error)
+        if message.startswith(("sampfrom ", "sampto ")):
+            message = message.replace("sampfrom", "start").replace("sampto", "stop")
+            raise type(error)(message) from error
+        raise
+
+
+def _check_new_read_options(kind, layout, resolution, start, stop):
+    """Validate representation and frame range options for new readers."""
+    if kind not in ("physical", "digital"):
+        raise ValueError("kind must be 'physical' or 'digital'")
+    if layout not in ("uniform", "expanded"):
+        raise ValueError("layout must be 'uniform' or 'expanded'")
+    if isinstance(resolution, bool) or resolution not in (8, 16, 32, 64):
+        raise ValueError("resolution must be 8, 16, 32, or 64")
+    if kind == "physical" and resolution == 8:
+        raise ValueError("resolution must be 16, 32, or 64 for physical values")
+    _check_new_read_range(start, stop)
+
+
+def _check_new_read_range(start, stop):
+    """Validate the sample range used by new record and annotation readers."""
+    if not hasattr(start, "__index__"):
+        raise TypeError("start must be an integer")
+    if start < 0:
+        raise ValueError("start must be a non-negative integer")
+    if stop is not None:
+        if not hasattr(stop, "__index__"):
+            raise TypeError("stop must be an integer")
+        if stop < 0:
+            raise ValueError("stop must be a non-negative integer")
+        if stop <= start:
+            raise ValueError("stop must be greater than start")
+
+
+def read_signal_values(
+    path,
+    *,
+    layout,
+    start=0,
+    stop=None,
+    channels=None,
+    kind="physical",
+    pn_dir=None,
+    ignore_skew=False,
+    resolution=64,
+    force_channels=True,
+    channel_names=None,
+    warn_empty=False,
+):
+    """Read one explicit signal representation and its logical metadata.
+
+    This opt-in API uses the same file reader as ``rdrecord``. A multi-segment
+    source is combined into one returned view. The legacy ``Record`` fields
+    and reading and writing APIs remain available.
+
+    Parameters
+    ----------
+    path : str
+        Record path, cloud URI, or local ``.wfdb`` archive path.
+    start, stop : int, optional
+        First and exclusive final base frame to read.
+    channels : list of int, optional
+        Channel indices to read. ``channel_names`` takes precedence.
+    kind : {"physical", "digital"}, optional
+        Return physical floating values or digital integer values.
+    layout : {"uniform", "expanded"}
+        Required choice between one value per channel per frame and every
+        channel sample. Uniform layout averages multi-frequency channels.
+    pn_dir : str, optional
+        PhysioNet database directory, as for ``rdrecord``.
+    ignore_skew : bool, optional
+        Ignore stored channel skew instead of aligning signal values.
+    resolution : {8, 16, 32, 64}, optional
+        Numeric resolution, as for ``rdrecord``. Physical values cannot use 8.
+    force_channels : bool, optional
+        Retain requested channels in variable-layout multi-segment records.
+    channel_names : list of str, optional
+        Channel names to read, taking precedence over ``channels``.
+    warn_empty : bool, optional
+        Warn when no requested channel is present.
+
+    Returns
+    -------
+    SignalRead
+        One ``UniformSignals`` or ``ExpandedSignals`` value and a metadata
+        snapshot of the returned selection.
+
+    """
+    from wfdb.io.signal_values import _from_record
+
+    record = read_record(
+        path,
+        start=start,
+        stop=stop,
+        channels=channels,
+        kind=kind,
+        layout=layout,
+        pn_dir=pn_dir,
+        ignore_skew=ignore_skew,
+        resolution=resolution,
+        force_channels=force_channels,
+        channel_names=channel_names,
+        warn_empty=warn_empty,
+    )
+    return _from_record(record, kind, layout == "expanded")
 
 
 def _rdrecord(
@@ -3392,6 +3705,7 @@ def rdsamp(
     ...                               sampto=900, channels=[0, 1])
 
     """
+    _check_source_pn_dir(record_name, pn_dir)
     if pn_dir is not None:
         # check to make sure a cloud path isn't being passed under pn_dir
         if any(pn_dir.startswith(proto) for proto in CLOUD_PROTOCOLS):
@@ -3923,6 +4237,147 @@ def _get_wanted_channels(wanted_sig_names, record_sig_names, pad=False):
 
 
 # ------------------- /Reading Records -------------------#
+
+
+def _destination_file_names(file_names, name: str, n_signals: int) -> list[str]:
+    """Keep signal file groups while assigning names at the destination."""
+    if file_names is None:
+        return [f"{name}.dat"] * n_signals
+    groups = list(dict.fromkeys(file for file in file_names if file != "~"))
+    if len(groups) == 1:
+        renamed = {groups[0]: f"{name}.dat"}
+    else:
+        renamed = {file: f"{name}_{index}.dat" for index, file in enumerate(groups)}
+    return ["~" if file == "~" else renamed[file] for file in file_names]
+
+
+def _prepare_record_for_write(record: Record, name: str) -> Record:
+    """Copy a record's metadata and assign destination file names."""
+    writable = copy.copy(record)
+    for field, value in vars(record).items():
+        if isinstance(value, list):
+            setattr(writable, field, value.copy())
+    writable.record_name = name
+    writable.file_name = _destination_file_names(
+        writable.file_name, name, writable.n_sig
+    )
+    writable.byte_offset = None
+    return writable
+
+
+def write_record(
+    path: str | os.PathLike[str],
+    record: Record,
+    *,
+    kind: str | None = None,
+    layout: str | None = None,
+) -> None:
+    """Write the current values of a single-segment ``Record`` to ``path``.
+
+    The destination is a local record stem, a supported cloud URI, or a local
+    ``.wfdb`` archive path. A selected or flattened record is written as its
+    current in-memory view, rather than reconstructing the source file layout.
+    The caller's record is not changed. ``MultiRecord`` writing is not yet
+    supported by this function; use ``MultiRecord.wrsamp`` for that case.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Output record stem without ``.hea`` or ``.dat``, or a local ``.wfdb``
+        archive path.
+    record : Record
+        The loaded, single-segment record to write.
+    kind : {"physical", "digital"}, optional
+        Signal kind to write when needed to select one loaded form.
+    layout : {"uniform", "expanded"}, optional
+        Signal layout to write when needed to select one loaded form.
+
+    Returns
+    -------
+    None
+
+    Notes
+    -----
+    Digital values are written directly. Physical values are converted to
+    digital samples and may differ after reading because of quantization.
+    Missing calibration and header defaults are calculated for physical values.
+    Digital values require ``fmt``, ``adc_gain``, and ``baseline``. Source
+    byte offsets are not copied to the new file. This function does not promise
+    byte-for-byte reproduction of source files.
+
+    """
+    if isinstance(record, MultiRecord):
+        raise TypeError("write_record does not yet support MultiRecord")
+    if not isinstance(record, Record):
+        raise TypeError("record must be a Record")
+    if kind not in (None, "physical", "digital"):
+        raise ValueError("kind must be 'physical' or 'digital'")
+    if layout not in (None, "uniform", "expanded"):
+        raise ValueError("layout must be 'uniform' or 'expanded'")
+
+    forms = {
+        ("physical", "uniform"): "p_signal",
+        ("digital", "uniform"): "d_signal",
+        ("physical", "expanded"): "e_p_signal",
+        ("digital", "expanded"): "e_d_signal",
+    }
+    available = [
+        (form, field)
+        for form, field in forms.items()
+        if getattr(record, field) is not None
+        and (kind is None or form[0] == kind)
+        and (layout is None or form[1] == layout)
+    ]
+    if not available:
+        raise ValueError("No loaded signal values match kind and layout")
+    if len(available) > 1:
+        raise ValueError("Multiple signal forms are loaded; specify kind and/or layout")
+    (selected_kind, selected_layout), selected_field = available[0]
+
+    path = os.fspath(path)
+    archive_path = path if is_archive_path(path) else None
+    if archive_path is not None and is_cloud_path(path):
+        raise ValueError("Writing .wfdb archives to cloud storage is unsupported")
+    stem = path[: -len(".wfdb")] if archive_path is not None else path
+    write_dir, record_name = _split_path(stem)
+    if not record_name or "." in record_name:
+        raise ValueError("path must be a record stem without a file extension")
+    check_cloud_write(write_dir, archive_path)
+
+    writable = _prepare_record_for_write(record, record_name)
+    for field in forms.values():
+        if field != selected_field:
+            setattr(writable, field, None)
+
+    if selected_kind == "physical":
+        if writable.fmt is None and (
+            writable.adc_gain is not None or writable.baseline is not None
+        ):
+            raise ValueError("fmt is required when adc_gain or baseline is set")
+        if (writable.adc_gain is None) != (writable.baseline is None):
+            raise ValueError("adc_gain and baseline must be provided together")
+    elif selected_kind == "digital":
+        missing = [
+            field
+            for field in ("fmt", "adc_gain", "baseline")
+            if getattr(writable, field) is None
+        ]
+        if missing:
+            raise ValueError(
+                "Digital values require " + ", ".join(missing) + " to write"
+            )
+    if getattr(writable, "source_segments", None) is None:
+        writable.set_d_features(
+            do_adc=selected_kind == "physical",
+            expanded=selected_layout == "expanded",
+        )
+    writable.set_defaults()
+
+    writable.wrsamp(
+        expanded=selected_layout == "expanded",
+        write_dir=write_dir,
+        wfdb_archive=archive_path,
+    )
 
 
 def wrsamp(

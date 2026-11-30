@@ -30,6 +30,15 @@ from .literals import (
     AGAModeForWorkSpaceEnumType,
     AGAPreferredProtocolForDirectoryType,
     AGAPreferredProtocolForWorkSpaceType,
+    AgenticAccountSetupErrorCodeType,
+    AgenticAccountSetupStatusType,
+    AgenticConnectorActivationStatusType,
+    AgenticConnectorAuthTypeType,
+    AgenticConnectorServerTypeType,
+    AgenticConnectorTargetActivationStatusType,
+    AgenticContextTypeType,
+    AgenticRuntimeErrorCodeType,
+    AgenticRuntimeStatusType,
     ApplicationAssociatedResourceTypeType,
     ApplicationSettingsStatusEnumType,
     ApplicationType,
@@ -52,6 +61,7 @@ from .literals import (
     DescribeWorkspaceDirectoriesFilterNameType,
     DescribeWorkspacesPoolsFilterOperatorType,
     EndpointEncryptionModeType,
+    EnforcedPolicySyncStatusType,
     ImageComputeTypeType,
     ImageTypeType,
     ImageValidationModeType,
@@ -64,6 +74,7 @@ from .literals import (
     PoolsRunningModeType,
     ProtocolType,
     ReconnectEnumType,
+    ResourceOwnerTypeType,
     RunningModeType,
     SamlStatusEnumType,
     SessionConnectionStateType,
@@ -78,6 +89,7 @@ from .literals import (
     WorkSpaceApplicationLicenseTypeType,
     WorkSpaceApplicationStateType,
     WorkspaceBundleStateType,
+    WorkspaceCategoryType,
     WorkspaceDirectoryStateType,
     WorkspaceDirectoryTypeType,
     WorkspaceImageErrorDetailCodeType,
@@ -104,18 +116,60 @@ __all__ = (
     "AccessEndpointConfigTypeDef",
     "AccessEndpointTypeDef",
     "AccountLinkTypeDef",
+    "AccountModelTypeDef",
     "AccountModificationTypeDef",
     "ActiveDirectoryConfigTypeDef",
+    "AgentEnforcedPolicyAssociationTypeDef",
+    "AgentEnforcedPolicyErrorTypeDef",
+    "AgentEnforcedPolicyListSummaryTypeDef",
+    "AgentEnforcedPolicySummaryTypeDef",
+    "AgentEnforcedPolicyTypeDef",
+    "AgentRuntimeErrorTypeDef",
+    "AgentRuntimeTypeDef",
+    "AgenticAccountSetupTypeDef",
+    "AgenticConnectorErrorTypeDef",
+    "AgenticConnectorOAuthConfigTypeDef",
+    "AgenticConnectorSummaryTypeDef",
+    "AgenticConnectorTypeDef",
+    "AgenticContextErrorTypeDef",
+    "AgenticContextMetadataTypeDef",
+    "AgenticContextSummaryTypeDef",
+    "AgenticContextTypeDef",
+    "AgenticPersonaConfigurationErrorTypeDef",
+    "AgenticPersonaConfigurationSummaryTypeDef",
+    "AgenticPersonaConfigurationTypeDef",
+    "AgenticRuntimeStateTypeDef",
+    "AgenticWorkspaceConfigurationTypeDef",
     "ApplicationResourceAssociationTypeDef",
     "ApplicationSettingsRequestTypeDef",
     "ApplicationSettingsResponseTypeDef",
+    "AssociateAccountModelsRequestTypeDef",
+    "AssociateAgentEnforcedPolicyRequestTypeDef",
     "AssociateConnectionAliasRequestTypeDef",
     "AssociateConnectionAliasResultTypeDef",
     "AssociateIpGroupsRequestTypeDef",
+    "AssociateWorkspaceAgenticConnectorsRequestTypeDef",
+    "AssociateWorkspaceAgenticContextsRequestTypeDef",
     "AssociateWorkspaceApplicationRequestTypeDef",
     "AssociateWorkspaceApplicationResultTypeDef",
+    "AssociateWorkspaceEnforcedPolicyRequestTypeDef",
+    "AssociateWorkspaceModelsRequestTypeDef",
     "AssociationStateReasonTypeDef",
     "AuthorizeIpRulesRequestTypeDef",
+    "BatchGetAgentEnforcedPolicyRequestTypeDef",
+    "BatchGetAgentEnforcedPolicyResultTypeDef",
+    "BatchGetAgentRuntimeRequestTypeDef",
+    "BatchGetAgentRuntimeResultTypeDef",
+    "BatchGetAgenticConnectorRequestTypeDef",
+    "BatchGetAgenticConnectorResultTypeDef",
+    "BatchGetAgenticContextMetadataRequestTypeDef",
+    "BatchGetAgenticContextMetadataResultTypeDef",
+    "BatchGetAgenticPersonaConfigurationRequestTypeDef",
+    "BatchGetAgenticPersonaConfigurationResultTypeDef",
+    "BatchGetModelRequestTypeDef",
+    "BatchGetModelResultTypeDef",
+    "BatchGetWorkspaceEnforcedPolicyRequestTypeDef",
+    "BatchGetWorkspaceEnforcedPolicyResultTypeDef",
     "BlobTypeDef",
     "BundleResourceAssociationTypeDef",
     "CapacityStatusTypeDef",
@@ -132,6 +186,12 @@ __all__ = (
     "CopyWorkspaceImageResultTypeDef",
     "CreateAccountLinkInvitationRequestTypeDef",
     "CreateAccountLinkInvitationResultTypeDef",
+    "CreateAgentEnforcedPolicyRequestTypeDef",
+    "CreateAgentEnforcedPolicyResultTypeDef",
+    "CreateAgenticContextRequestTypeDef",
+    "CreateAgenticContextResultTypeDef",
+    "CreateAgenticPersonaConfigurationRequestTypeDef",
+    "CreateAgenticPersonaConfigurationResultTypeDef",
     "CreateConnectClientAddInRequestTypeDef",
     "CreateConnectClientAddInResultTypeDef",
     "CreateConnectionAliasRequestTypeDef",
@@ -145,6 +205,8 @@ __all__ = (
     "CreateUpdatedWorkspaceImageResultTypeDef",
     "CreateWorkspaceBundleRequestTypeDef",
     "CreateWorkspaceBundleResultTypeDef",
+    "CreateWorkspaceEnforcedPolicyRequestTypeDef",
+    "CreateWorkspaceEnforcedPolicyResultTypeDef",
     "CreateWorkspaceImageRequestTypeDef",
     "CreateWorkspaceImageResultTypeDef",
     "CreateWorkspacesPoolRequestTypeDef",
@@ -158,12 +220,16 @@ __all__ = (
     "DefaultWorkspaceCreationPropertiesTypeDef",
     "DeleteAccountLinkInvitationRequestTypeDef",
     "DeleteAccountLinkInvitationResultTypeDef",
+    "DeleteAgentEnforcedPolicyRequestTypeDef",
+    "DeleteAgenticContextRequestTypeDef",
+    "DeleteAgenticPersonaConfigurationRequestTypeDef",
     "DeleteClientBrandingRequestTypeDef",
     "DeleteConnectClientAddInRequestTypeDef",
     "DeleteConnectionAliasRequestTypeDef",
     "DeleteIpGroupRequestTypeDef",
     "DeleteTagsRequestTypeDef",
     "DeleteWorkspaceBundleRequestTypeDef",
+    "DeleteWorkspaceEnforcedPolicyRequestTypeDef",
     "DeleteWorkspaceImageRequestTypeDef",
     "DeployWorkspaceApplicationsRequestTypeDef",
     "DeployWorkspaceApplicationsResultTypeDef",
@@ -224,16 +290,25 @@ __all__ = (
     "DescribeWorkspacesRequestPaginateTypeDef",
     "DescribeWorkspacesRequestTypeDef",
     "DescribeWorkspacesResultTypeDef",
+    "DisassociateAccountModelsRequestTypeDef",
     "DisassociateConnectionAliasRequestTypeDef",
     "DisassociateIpGroupsRequestTypeDef",
+    "DisassociateWorkspaceAgenticConnectorsRequestTypeDef",
+    "DisassociateWorkspaceAgenticContextsRequestTypeDef",
     "DisassociateWorkspaceApplicationRequestTypeDef",
     "DisassociateWorkspaceApplicationResultTypeDef",
+    "DisassociateWorkspaceModelsRequestTypeDef",
     "ErrorDetailsTypeDef",
     "FailedCreateStandbyWorkspacesRequestTypeDef",
     "FailedCreateWorkspaceRequestTypeDef",
     "FailedWorkspaceChangeRequestTypeDef",
     "GetAccountLinkRequestTypeDef",
     "GetAccountLinkResultTypeDef",
+    "GetAgenticAccountSetupResultTypeDef",
+    "GetAgenticContextRequestTypeDef",
+    "GetAgenticContextResultTypeDef",
+    "GetAgenticWorkspaceConfigurationRequestTypeDef",
+    "GetAgenticWorkspaceConfigurationResultTypeDef",
     "GlobalAcceleratorForDirectoryTypeDef",
     "GlobalAcceleratorForWorkSpaceTypeDef",
     "IDCConfigTypeDef",
@@ -252,12 +327,36 @@ __all__ = (
     "ListAccountLinksRequestPaginateTypeDef",
     "ListAccountLinksRequestTypeDef",
     "ListAccountLinksResultTypeDef",
+    "ListAccountModelsRequestPaginateTypeDef",
+    "ListAccountModelsRequestTypeDef",
+    "ListAccountModelsResultTypeDef",
+    "ListAgentEnforcedPoliciesRequestPaginateTypeDef",
+    "ListAgentEnforcedPoliciesRequestTypeDef",
+    "ListAgentEnforcedPoliciesResultTypeDef",
+    "ListAgenticConnectorsRequestPaginateTypeDef",
+    "ListAgenticConnectorsRequestTypeDef",
+    "ListAgenticConnectorsResultTypeDef",
+    "ListAgenticContextsRequestPaginateTypeDef",
+    "ListAgenticContextsRequestTypeDef",
+    "ListAgenticContextsResultTypeDef",
+    "ListAgenticPersonaConfigurationsRequestPaginateTypeDef",
+    "ListAgenticPersonaConfigurationsRequestTypeDef",
+    "ListAgenticPersonaConfigurationsResultTypeDef",
     "ListAvailableManagementCidrRangesRequestPaginateTypeDef",
     "ListAvailableManagementCidrRangesRequestTypeDef",
     "ListAvailableManagementCidrRangesResultTypeDef",
+    "ListSupportedModelsRequestPaginateTypeDef",
+    "ListSupportedModelsRequestTypeDef",
+    "ListSupportedModelsResultTypeDef",
+    "ListWorkspaceEnforcedPoliciesRequestPaginateTypeDef",
+    "ListWorkspaceEnforcedPoliciesRequestTypeDef",
+    "ListWorkspaceEnforcedPoliciesResultTypeDef",
     "MicrosoftEntraConfigTypeDef",
     "MigrateWorkspaceRequestTypeDef",
     "MigrateWorkspaceResultTypeDef",
+    "ModelErrorTypeDef",
+    "ModelSummaryTypeDef",
+    "ModelTypeDef",
     "ModificationStateTypeDef",
     "ModifyAccountRequestTypeDef",
     "ModifyAccountResultTypeDef",
@@ -297,6 +396,8 @@ __all__ = (
     "StandbyWorkspaceTypeDef",
     "StandbyWorkspaceUnionTypeDef",
     "StandbyWorkspacesPropertiesTypeDef",
+    "StartAgenticAccountSetupRequestTypeDef",
+    "StartAgenticAccountSetupResultTypeDef",
     "StartRequestTypeDef",
     "StartWorkspacesPoolRequestTypeDef",
     "StartWorkspacesRequestTypeDef",
@@ -316,6 +417,8 @@ __all__ = (
     "TerminateWorkspacesRequestTypeDef",
     "TerminateWorkspacesResultTypeDef",
     "TimeoutSettingsTypeDef",
+    "UpdateAgenticConnectorActivationStatusRequestTypeDef",
+    "UpdateAgenticConnectorActivationStatusResultTypeDef",
     "UpdateConnectClientAddInRequestTypeDef",
     "UpdateConnectionAliasPermissionRequestTypeDef",
     "UpdateResultTypeDef",
@@ -331,11 +434,20 @@ __all__ = (
     "WorkspaceAccessPropertiesOutputTypeDef",
     "WorkspaceAccessPropertiesTypeDef",
     "WorkspaceAccessPropertiesUnionTypeDef",
+    "WorkspaceAgentRuntimeTypeDef",
+    "WorkspaceAgenticConnectorTypeDef",
+    "WorkspaceAgenticContextTypeDef",
     "WorkspaceBundleTypeDef",
     "WorkspaceConnectionStatusTypeDef",
     "WorkspaceCreationPropertiesTypeDef",
     "WorkspaceDirectoryTypeDef",
+    "WorkspaceEnforcedPolicyAssociationTypeDef",
+    "WorkspaceEnforcedPolicyErrorTypeDef",
+    "WorkspaceEnforcedPolicyListSummaryTypeDef",
+    "WorkspaceEnforcedPolicySummaryTypeDef",
+    "WorkspaceEnforcedPolicyTypeDef",
     "WorkspaceImageTypeDef",
+    "WorkspaceModelTypeDef",
     "WorkspacePropertiesOutputTypeDef",
     "WorkspacePropertiesTypeDef",
     "WorkspacePropertiesUnionTypeDef",
@@ -376,6 +488,12 @@ class AccessEndpointTypeDef(TypedDict):
     VpcEndpointId: NotRequired[str]
 
 
+class AccountModelTypeDef(TypedDict):
+    ModelId: str
+    Status: Literal["ASSOCIATED"]
+    Name: NotRequired[str]
+
+
 class AccountModificationTypeDef(TypedDict):
     ModificationState: NotRequired[DedicatedTenancyModificationStateEnumType]
     DedicatedTenancySupport: NotRequired[DedicatedTenancySupportResultEnumType]
@@ -388,6 +506,176 @@ class AccountModificationTypeDef(TypedDict):
 class ActiveDirectoryConfigTypeDef(TypedDict):
     DomainName: str
     ServiceAccountSecretArn: str
+
+
+class AgentEnforcedPolicyAssociationTypeDef(TypedDict):
+    PolicyId: str
+    SyncStatus: NotRequired[EnforcedPolicySyncStatusType]
+    ErrorCode: NotRequired[Literal["POLICY_APPLY_FAILED"]]
+    ErrorMessage: NotRequired[str]
+
+
+class AgentEnforcedPolicyErrorTypeDef(TypedDict):
+    PolicyId: str
+    ErrorCode: Literal["NOT_FOUND"]
+    Message: str
+
+
+class AgentEnforcedPolicyListSummaryTypeDef(TypedDict):
+    Id: str
+    Name: str
+    Owner: ResourceOwnerTypeType
+
+
+class AgentEnforcedPolicySummaryTypeDef(TypedDict):
+    Id: str
+    Name: str
+    CreatedAt: datetime
+    Owner: ResourceOwnerTypeType
+
+
+class AgentEnforcedPolicyTypeDef(TypedDict):
+    Id: str
+    Name: str
+    PolicyBody: str
+    CreatedAt: datetime
+    Owner: ResourceOwnerTypeType
+
+
+class AgentRuntimeErrorTypeDef(TypedDict):
+    AgentRuntimeId: str
+    ErrorCode: Literal["NOT_FOUND"]
+    Message: str
+
+
+class AgentRuntimeTypeDef(TypedDict):
+    Id: str
+    Name: str
+
+
+class AgenticAccountSetupTypeDef(TypedDict):
+    Status: AgenticAccountSetupStatusType
+    ErrorCode: NotRequired[AgenticAccountSetupErrorCodeType]
+    ErrorMessage: NotRequired[str]
+
+
+class AgenticConnectorErrorTypeDef(TypedDict):
+    AgenticConnectorId: str
+    ErrorCode: Literal["NOT_FOUND"]
+    Message: str
+
+
+class AgenticConnectorOAuthConfigTypeDef(TypedDict):
+    ClientId: NotRequired[str]
+    ClientSecretArn: NotRequired[str]
+    Scopes: NotRequired[list[str]]
+    AuthorizationUrl: NotRequired[str]
+    TokenUrl: NotRequired[str]
+
+
+class AgenticConnectorSummaryTypeDef(TypedDict):
+    Id: str
+    Name: str
+    ServerType: AgenticConnectorServerTypeType
+    AuthType: AgenticConnectorAuthTypeType
+    ActivationStatus: AgenticConnectorActivationStatusType
+    Description: NotRequired[str]
+
+
+class AgenticContextErrorTypeDef(TypedDict):
+    AgenticContextId: str
+    ErrorCode: Literal["NOT_FOUND"]
+    Message: str
+
+
+class AgenticContextMetadataTypeDef(TypedDict):
+    Id: str
+    Name: str
+    ContextType: AgenticContextTypeType
+    TargetFilePath: str
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    Description: NotRequired[str]
+    ContextBodySizeBytes: NotRequired[int]
+
+
+class AgenticContextSummaryTypeDef(TypedDict):
+    Id: str
+    Name: str
+    ContextType: AgenticContextTypeType
+    Description: NotRequired[str]
+
+
+class AgenticContextTypeDef(TypedDict):
+    Id: str
+    Name: str
+    ContextType: AgenticContextTypeType
+    TargetFilePath: str
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    Description: NotRequired[str]
+    ContextBody: NotRequired[str]
+    ContextBodySizeBytes: NotRequired[int]
+
+
+class AgenticPersonaConfigurationErrorTypeDef(TypedDict):
+    AgenticPersonaConfigurationId: str
+    ErrorCode: Literal["NOT_FOUND"]
+    Message: str
+
+
+class AgenticPersonaConfigurationSummaryTypeDef(TypedDict):
+    Id: str
+    Name: str
+    Description: NotRequired[str]
+
+
+class AgenticPersonaConfigurationTypeDef(TypedDict):
+    Id: str
+    Name: str
+    AgentRuntimeId: str
+    ModelIds: list[str]
+    CreatedAt: datetime
+    Description: NotRequired[str]
+    AgenticConnectorIds: NotRequired[list[str]]
+    AgenticContextIds: NotRequired[list[str]]
+    WorkspaceEnforcedPolicyId: NotRequired[str]
+    AgentEnforcedPolicyId: NotRequired[str]
+
+
+class AgenticRuntimeStateTypeDef(TypedDict):
+    Status: AgenticRuntimeStatusType
+    ErrorCode: NotRequired[AgenticRuntimeErrorCodeType]
+    ErrorMessage: NotRequired[str]
+
+
+class WorkspaceAgentRuntimeTypeDef(TypedDict):
+    Id: str
+    Name: str
+
+
+class WorkspaceAgenticConnectorTypeDef(TypedDict):
+    Id: str
+    Name: str
+
+
+class WorkspaceAgenticContextTypeDef(TypedDict):
+    Id: str
+    Name: str
+    ContextType: AgenticContextTypeType
+    FileName: str
+
+
+class WorkspaceEnforcedPolicyAssociationTypeDef(TypedDict):
+    PolicyId: str
+    SyncStatus: NotRequired[EnforcedPolicySyncStatusType]
+    ErrorCode: NotRequired[Literal["POLICY_APPLY_FAILED"]]
+    ErrorMessage: NotRequired[str]
+
+
+class WorkspaceModelTypeDef(TypedDict):
+    Id: str
+    Name: str
 
 
 class AssociationStateReasonTypeDef(TypedDict):
@@ -406,6 +694,15 @@ class ApplicationSettingsResponseTypeDef(TypedDict):
     S3BucketName: NotRequired[str]
 
 
+class AssociateAccountModelsRequestTypeDef(TypedDict):
+    ModelIds: Sequence[str]
+
+
+class AssociateAgentEnforcedPolicyRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    PolicyId: str
+
+
 class AssociateConnectionAliasRequestTypeDef(TypedDict):
     AliasId: str
     ResourceId: str
@@ -416,14 +713,87 @@ class AssociateIpGroupsRequestTypeDef(TypedDict):
     GroupIds: Sequence[str]
 
 
+class AssociateWorkspaceAgenticConnectorsRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    AgenticConnectorIds: Sequence[str]
+
+
+class AssociateWorkspaceAgenticContextsRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    AgenticContextIds: Sequence[str]
+
+
 class AssociateWorkspaceApplicationRequestTypeDef(TypedDict):
     WorkspaceId: str
     ApplicationId: str
 
 
+class AssociateWorkspaceEnforcedPolicyRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    PolicyId: str
+
+
+class AssociateWorkspaceModelsRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    ModelIds: Sequence[str]
+
+
 class IpRuleItemTypeDef(TypedDict):
     ipRule: NotRequired[str]
     ruleDesc: NotRequired[str]
+
+
+class BatchGetAgentEnforcedPolicyRequestTypeDef(TypedDict):
+    PolicyIds: Sequence[str]
+
+
+class BatchGetAgentRuntimeRequestTypeDef(TypedDict):
+    AgentRuntimeIds: Sequence[str]
+
+
+class BatchGetAgenticConnectorRequestTypeDef(TypedDict):
+    AgenticConnectorIds: Sequence[str]
+
+
+class BatchGetAgenticContextMetadataRequestTypeDef(TypedDict):
+    AgenticContextIds: Sequence[str]
+
+
+class BatchGetAgenticPersonaConfigurationRequestTypeDef(TypedDict):
+    AgenticPersonaConfigurationIds: Sequence[str]
+
+
+class BatchGetModelRequestTypeDef(TypedDict):
+    ModelIds: Sequence[str]
+
+
+class ModelErrorTypeDef(TypedDict):
+    ModelId: str
+    ErrorCode: Literal["NOT_FOUND"]
+    Message: str
+
+
+class ModelTypeDef(TypedDict):
+    ModelId: str
+    Name: str
+
+
+class BatchGetWorkspaceEnforcedPolicyRequestTypeDef(TypedDict):
+    PolicyIds: Sequence[str]
+
+
+class WorkspaceEnforcedPolicyErrorTypeDef(TypedDict):
+    PolicyId: str
+    ErrorCode: Literal["NOT_FOUND"]
+    Message: str
+
+
+class WorkspaceEnforcedPolicyTypeDef(TypedDict):
+    Id: str
+    Name: str
+    PolicyBody: str
+    CreatedAt: datetime
+    Owner: ResourceOwnerTypeType
 
 
 BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
@@ -505,6 +875,13 @@ class UserStorageTypeDef(TypedDict):
     Capacity: str
 
 
+class WorkspaceEnforcedPolicySummaryTypeDef(TypedDict):
+    Id: str
+    Name: str
+    CreatedAt: datetime
+    Owner: ResourceOwnerTypeType
+
+
 OperatingSystemTypeDef = TypedDict(
     "OperatingSystemTypeDef",
     {
@@ -551,6 +928,18 @@ class DeleteAccountLinkInvitationRequestTypeDef(TypedDict):
     ClientToken: NotRequired[str]
 
 
+class DeleteAgentEnforcedPolicyRequestTypeDef(TypedDict):
+    PolicyId: str
+
+
+class DeleteAgenticContextRequestTypeDef(TypedDict):
+    AgenticContextId: str
+
+
+class DeleteAgenticPersonaConfigurationRequestTypeDef(TypedDict):
+    AgenticPersonaConfigurationId: str
+
+
 class DeleteClientBrandingRequestTypeDef(TypedDict):
     ResourceId: str
     Platforms: Sequence[ClientDeviceTypeType]
@@ -576,6 +965,10 @@ class DeleteTagsRequestTypeDef(TypedDict):
 
 class DeleteWorkspaceBundleRequestTypeDef(TypedDict):
     BundleId: NotRequired[str]
+
+
+class DeleteWorkspaceEnforcedPolicyRequestTypeDef(TypedDict):
+    PolicyId: str
 
 
 class DeleteWorkspaceImageRequestTypeDef(TypedDict):
@@ -773,6 +1166,10 @@ class DescribeWorkspacesRequestTypeDef(TypedDict):
     WorkspaceName: NotRequired[str]
 
 
+class DisassociateAccountModelsRequestTypeDef(TypedDict):
+    ModelIds: Sequence[str]
+
+
 class DisassociateConnectionAliasRequestTypeDef(TypedDict):
     AliasId: str
 
@@ -782,9 +1179,24 @@ class DisassociateIpGroupsRequestTypeDef(TypedDict):
     GroupIds: Sequence[str]
 
 
+class DisassociateWorkspaceAgenticConnectorsRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    AgenticConnectorIds: Sequence[str]
+
+
+class DisassociateWorkspaceAgenticContextsRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    AgenticContextIds: Sequence[str]
+
+
 class DisassociateWorkspaceApplicationRequestTypeDef(TypedDict):
     WorkspaceId: str
     ApplicationId: str
+
+
+class DisassociateWorkspaceModelsRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    ModelIds: Sequence[str]
 
 
 class ErrorDetailsTypeDef(TypedDict):
@@ -801,6 +1213,14 @@ class FailedWorkspaceChangeRequestTypeDef(TypedDict):
 class GetAccountLinkRequestTypeDef(TypedDict):
     LinkId: NotRequired[str]
     LinkedAccountId: NotRequired[str]
+
+
+class GetAgenticContextRequestTypeDef(TypedDict):
+    AgenticContextId: str
+
+
+class GetAgenticWorkspaceConfigurationRequestTypeDef(TypedDict):
+    WorkspaceId: str
 
 
 class GlobalAcceleratorForDirectoryTypeDef(TypedDict):
@@ -824,10 +1244,60 @@ class ListAccountLinksRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
 
 
+class ListAccountModelsRequestTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListAgentEnforcedPoliciesRequestTypeDef(TypedDict):
+    Owner: NotRequired[ResourceOwnerTypeType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListAgenticConnectorsRequestTypeDef(TypedDict):
+    ActivationStatus: NotRequired[AgenticConnectorActivationStatusType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListAgenticContextsRequestTypeDef(TypedDict):
+    ContextType: NotRequired[AgenticContextTypeType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListAgenticPersonaConfigurationsRequestTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
 class ListAvailableManagementCidrRangesRequestTypeDef(TypedDict):
     ManagementCidrRangeConstraint: str
     MaxResults: NotRequired[int]
     NextToken: NotRequired[str]
+
+
+class ListSupportedModelsRequestTypeDef(TypedDict):
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ModelSummaryTypeDef(TypedDict):
+    ModelId: str
+    Name: str
+
+
+class ListWorkspaceEnforcedPoliciesRequestTypeDef(TypedDict):
+    Owner: NotRequired[ResourceOwnerTypeType]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class WorkspaceEnforcedPolicyListSummaryTypeDef(TypedDict):
+    Id: str
+    Name: str
+    Owner: ResourceOwnerTypeType
 
 
 class MicrosoftEntraConfigTypeDef(TypedDict):
@@ -929,6 +1399,10 @@ class StandbyWorkspacesPropertiesTypeDef(TypedDict):
     RecoverySnapshotTime: NotRequired[datetime]
 
 
+class StartAgenticAccountSetupRequestTypeDef(TypedDict):
+    ClientToken: NotRequired[str]
+
+
 class StartRequestTypeDef(TypedDict):
     WorkspaceId: NotRequired[str]
 
@@ -966,6 +1440,11 @@ class TerminateWorkspacesPoolRequestTypeDef(TypedDict):
 
 class TerminateWorkspacesPoolSessionRequestTypeDef(TypedDict):
     SessionId: str
+
+
+class UpdateAgenticConnectorActivationStatusRequestTypeDef(TypedDict):
+    AgenticConnectorId: str
+    ActivationStatus: AgenticConnectorTargetActivationStatusType
 
 
 class UpdateConnectClientAddInRequestTypeDef(TypedDict):
@@ -1013,6 +1492,16 @@ class CopyWorkspaceImageResultTypeDef(TypedDict):
 
 class CreateAccountLinkInvitationResultTypeDef(TypedDict):
     AccountLink: AccountLinkTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateAgenticContextResultTypeDef(TypedDict):
+    AgenticContextId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreateAgenticPersonaConfigurationResultTypeDef(TypedDict):
+    AgenticPersonaConfigurationId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1109,10 +1598,112 @@ class AccessEndpointConfigTypeDef(TypedDict):
     InternetFallbackProtocols: NotRequired[Sequence[Literal["PCOIP"]]]
 
 
+class ListAccountModelsResultTypeDef(TypedDict):
+    Models: list[AccountModelTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class DescribeAccountModificationsResultTypeDef(TypedDict):
     AccountModifications: list[AccountModificationTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class ListAgentEnforcedPoliciesResultTypeDef(TypedDict):
+    PolicySummaries: list[AgentEnforcedPolicyListSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class CreateAgentEnforcedPolicyResultTypeDef(TypedDict):
+    PolicySummary: AgentEnforcedPolicySummaryTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class BatchGetAgentEnforcedPolicyResultTypeDef(TypedDict):
+    Policies: list[AgentEnforcedPolicyTypeDef]
+    Errors: list[AgentEnforcedPolicyErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class BatchGetAgentRuntimeResultTypeDef(TypedDict):
+    AgentRuntimes: list[AgentRuntimeTypeDef]
+    Errors: list[AgentRuntimeErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetAgenticAccountSetupResultTypeDef(TypedDict):
+    AgenticAccountSetup: AgenticAccountSetupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class StartAgenticAccountSetupResultTypeDef(TypedDict):
+    AgenticAccountSetup: AgenticAccountSetupTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class AgenticConnectorTypeDef(TypedDict):
+    Id: str
+    Name: str
+    ServerType: AgenticConnectorServerTypeType
+    AuthType: AgenticConnectorAuthTypeType
+    ActivationStatus: AgenticConnectorActivationStatusType
+    Description: NotRequired[str]
+    Url: NotRequired[str]
+    Command: NotRequired[str]
+    Args: NotRequired[list[str]]
+    OAuthConfig: NotRequired[AgenticConnectorOAuthConfigTypeDef]
+    ApiKeySecretArn: NotRequired[str]
+    AllowedTools: NotRequired[list[str]]
+    BlockedTools: NotRequired[list[str]]
+    CreatedAt: NotRequired[datetime]
+    UpdatedAt: NotRequired[datetime]
+
+
+class ListAgenticConnectorsResultTypeDef(TypedDict):
+    AgenticConnectorSummaries: list[AgenticConnectorSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class BatchGetAgenticContextMetadataResultTypeDef(TypedDict):
+    AgenticContextMetadata: list[AgenticContextMetadataTypeDef]
+    Errors: list[AgenticContextErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListAgenticContextsResultTypeDef(TypedDict):
+    AgenticContextSummaries: list[AgenticContextSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class GetAgenticContextResultTypeDef(TypedDict):
+    AgenticContext: AgenticContextTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListAgenticPersonaConfigurationsResultTypeDef(TypedDict):
+    AgenticPersonaConfigurationSummaries: list[AgenticPersonaConfigurationSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class BatchGetAgenticPersonaConfigurationResultTypeDef(TypedDict):
+    AgenticPersonaConfigurations: list[AgenticPersonaConfigurationTypeDef]
+    Errors: list[AgenticPersonaConfigurationErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class AgenticWorkspaceConfigurationTypeDef(TypedDict):
+    Models: list[WorkspaceModelTypeDef]
+    AgentRuntime: WorkspaceAgentRuntimeTypeDef
+    Connectors: NotRequired[list[WorkspaceAgenticConnectorTypeDef]]
+    Contexts: NotRequired[list[WorkspaceAgenticContextTypeDef]]
+    WorkspaceEnforcedPolicy: NotRequired[WorkspaceEnforcedPolicyAssociationTypeDef]
+    AgentEnforcedPolicy: NotRequired[AgentEnforcedPolicyAssociationTypeDef]
+    AgenticRuntimeState: NotRequired[AgenticRuntimeStateTypeDef]
 
 
 class ApplicationResourceAssociationTypeDef(TypedDict):
@@ -1170,6 +1761,18 @@ class WorkspacesIpGroupTypeDef(TypedDict):
     groupName: NotRequired[str]
     groupDesc: NotRequired[str]
     userRules: NotRequired[list[IpRuleItemTypeDef]]
+
+
+class BatchGetModelResultTypeDef(TypedDict):
+    Models: list[ModelTypeDef]
+    Errors: list[ModelErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class BatchGetWorkspaceEnforcedPolicyResultTypeDef(TypedDict):
+    Policies: list[WorkspaceEnforcedPolicyTypeDef]
+    Errors: list[WorkspaceEnforcedPolicyErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class DefaultImportClientBrandingAttributesTypeDef(TypedDict):
@@ -1242,6 +1845,35 @@ class CopyWorkspaceImageRequestTypeDef(TypedDict):
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
+class CreateAgentEnforcedPolicyRequestTypeDef(TypedDict):
+    Name: str
+    PolicyBody: str
+    ClientToken: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class CreateAgenticContextRequestTypeDef(TypedDict):
+    Name: str
+    ContextType: AgenticContextTypeType
+    TargetFilePath: str
+    ClientToken: NotRequired[str]
+    Description: NotRequired[str]
+    ContextBody: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class CreateAgenticPersonaConfigurationRequestTypeDef(TypedDict):
+    Name: str
+    ModelIds: Sequence[str]
+    ClientToken: NotRequired[str]
+    Description: NotRequired[str]
+    AgenticConnectorIds: NotRequired[Sequence[str]]
+    AgenticContextIds: NotRequired[Sequence[str]]
+    WorkspaceEnforcedPolicyId: NotRequired[str]
+    AgentEnforcedPolicyId: NotRequired[str]
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+
 class CreateConnectionAliasRequestTypeDef(TypedDict):
     ConnectionString: str
     Tags: NotRequired[Sequence[TagTypeDef]]
@@ -1263,6 +1895,13 @@ class CreateUpdatedWorkspaceImageRequestTypeDef(TypedDict):
     Name: str
     Description: str
     SourceImageId: str
+    Tags: NotRequired[Sequence[TagTypeDef]]
+
+
+class CreateWorkspaceEnforcedPolicyRequestTypeDef(TypedDict):
+    Name: str
+    PolicyBody: str
+    ClientToken: NotRequired[str]
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
@@ -1332,6 +1971,11 @@ WorkspaceBundleTypeDef = TypedDict(
         "BundleType": NotRequired[BundleTypeType],
     },
 )
+
+
+class CreateWorkspaceEnforcedPolicyResultTypeDef(TypedDict):
+    PolicySummary: WorkspaceEnforcedPolicySummaryTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class CreateWorkspaceImageResultTypeDef(TypedDict):
@@ -1409,8 +2053,40 @@ class ListAccountLinksRequestPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListAccountModelsRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListAgentEnforcedPoliciesRequestPaginateTypeDef(TypedDict):
+    Owner: NotRequired[ResourceOwnerTypeType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListAgenticConnectorsRequestPaginateTypeDef(TypedDict):
+    ActivationStatus: NotRequired[AgenticConnectorActivationStatusType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListAgenticContextsRequestPaginateTypeDef(TypedDict):
+    ContextType: NotRequired[AgenticContextTypeType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListAgenticPersonaConfigurationsRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListAvailableManagementCidrRangesRequestPaginateTypeDef(TypedDict):
     ManagementCidrRangeConstraint: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListSupportedModelsRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListWorkspaceEnforcedPoliciesRequestPaginateTypeDef(TypedDict):
+    Owner: NotRequired[ResourceOwnerTypeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1562,6 +2238,18 @@ class WorkspacePropertiesTypeDef(TypedDict):
     NestedVirtualizationEnabled: NotRequired[bool]
 
 
+class ListSupportedModelsResultTypeDef(TypedDict):
+    ModelSummaries: list[ModelSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class ListWorkspaceEnforcedPoliciesResultTypeDef(TypedDict):
+    PolicySummaries: list[WorkspaceEnforcedPolicyListSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class RegisterWorkspaceDirectoryRequestTypeDef(TypedDict):
     DirectoryId: NotRequired[str]
     SubnetIds: NotRequired[Sequence[str]]
@@ -1697,6 +2385,22 @@ class WorkspaceAccessPropertiesTypeDef(TypedDict):
     AccessEndpointConfig: NotRequired[AccessEndpointConfigTypeDef]
 
 
+class BatchGetAgenticConnectorResultTypeDef(TypedDict):
+    Connectors: list[AgenticConnectorTypeDef]
+    Errors: list[AgenticConnectorErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class UpdateAgenticConnectorActivationStatusResultTypeDef(TypedDict):
+    AgenticConnector: AgenticConnectorTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class GetAgenticWorkspaceConfigurationResultTypeDef(TypedDict):
+    AgenticWorkspaceConfiguration: AgenticWorkspaceConfigurationTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class DescribeApplicationAssociationsResultTypeDef(TypedDict):
     Associations: list[ApplicationResourceAssociationTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1790,6 +2494,7 @@ class WorkspaceRequestOutputTypeDef(TypedDict):
     Tags: NotRequired[list[TagTypeDef]]
     WorkspaceName: NotRequired[str]
     Ipv6Address: NotRequired[str]
+    AgenticPersonaConfigurationId: NotRequired[str]
 
 
 class WorkspaceTypeDef(TypedDict):
@@ -1813,6 +2518,7 @@ class WorkspaceTypeDef(TypedDict):
     RelatedWorkspaces: NotRequired[list[RelatedWorkspacePropertiesTypeDef]]
     DataReplicationSettings: NotRequired[DataReplicationSettingsTypeDef]
     StandbyWorkspacesProperties: NotRequired[list[StandbyWorkspacesPropertiesTypeDef]]
+    WorkspaceCategory: NotRequired[WorkspaceCategoryType]
 
 
 WorkspacePropertiesUnionTypeDef = Union[
@@ -1936,6 +2642,7 @@ class WorkspaceRequestTypeDef(TypedDict):
     Tags: NotRequired[Sequence[TagTypeDef]]
     WorkspaceName: NotRequired[str]
     Ipv6Address: NotRequired[str]
+    AgenticPersonaConfigurationId: NotRequired[str]
 
 
 class ModifyStreamingPropertiesRequestTypeDef(TypedDict):

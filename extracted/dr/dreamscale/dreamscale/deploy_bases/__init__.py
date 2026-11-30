@@ -19,6 +19,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from dreamscale_core import families as public
+
 from dreamscale import _deployment_families as manifest
 
 
@@ -226,7 +228,6 @@ class DeployBase:
     label: str
     cli: Base
     aliases: tuple[str, ...] = ()  # other names `--base` takes
-    listed_as: str | None = None  # the name `--base`'s choices offer (None: unlisted)
     # The `--base` name a refusal tells the user to create one with (default: the listed one,
     # else its name).
     creates_as: str | None = None
@@ -242,6 +243,14 @@ class DeployBase:
     rtc: Rtc = field(default_factory=Rtc)
     session: Session = field(default_factory=Session)
     upload: Upload = field(default_factory=Upload)
+
+    @property
+    def listed_as(self) -> str | None:
+        """The name `--base`'s choices offer: its family's public name once Core releases the
+        family (``dreamscale_core.families.released``), else None (unlisted)."""
+        if not public.released(self.family):
+            return None
+        return public.family(self.family).deploy.public_id
 
 
 def _load_bases() -> tuple[DeployBase, ...]:

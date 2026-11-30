@@ -13,7 +13,9 @@ SOURCE_CHECKER_MAPPING = {
     SourceType.CONTACT_IMPORT: [SourceCheckerType.CONTACT_IMPORT],
     SourceType.COEXISTENCE_ECHO: [SourceCheckerType.COEXISTENCE_ECHO],
     SourceType.META_POST: [SourceCheckerType.REFERRAL],
-    SourceType.META_AD_INFERRED: [SourceCheckerType.REFERRAL_CONVERSION]
+    SourceType.META_AD_INFERRED: [SourceCheckerType.REFERRAL_CONVERSION],
+    SourceType.INSTAGRAM_ORGANIC: [SourceCheckerType.FIRST_CONTACT],
+    SourceType.INSTAGRAM_BUSINESS_ECHO: [SourceCheckerType.COEXISTENCE_ECHO],
 }
 
 class SourceHelpers:

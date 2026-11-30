@@ -67,6 +67,26 @@ struct TensorInfo
     }
 };
 
+struct VariableTensorInfo
+{
+    GraphApi::GraphTensor *readTensor = nullptr;
+    GraphApi::GraphTensor *writeTensor = nullptr;
+    GraphApi::GraphShape shape{};
+    GraphApi::GraphDataType type = GraphApi::GraphDataType::Unknown;
+    std::string variableName;
+
+    VariableTensorInfo() = default;
+
+    VariableTensorInfo(GraphApi::GraphTensor *read, GraphApi::GraphTensor *write, const GraphApi::GraphShape &s,
+        GraphApi::GraphDataType d, const std::string &name) :
+            readTensor(read),
+            writeTensor(write), shape(s), type(d), variableName(name)
+    {
+    }
+};
+
+using TensorMap = std::unordered_map<std::string, TensorInfo>;
+using VariableTensorMap = std::unordered_map<std::string, VariableTensorInfo>;
 
 template<class TO, class FROM>
 std::enable_if_t<sizeof(TO) == sizeof(FROM) && std::is_trivially_copyable_v<FROM> && std::is_trivially_copyable_v<TO> && std::is_trivially_constructible_v<TO>, TO>
@@ -125,13 +145,22 @@ const T &SafeDeref(const T *ptr, const char *msg = nullptr)
     return ret;
 }
 
-inline const TensorInfo &SafeGetTensor(const std::unordered_map<std::string, TensorInfo> &tensors,
-    const std::vector<std::string> &inputTensors, size_t index, tosaFb::Op type = tosaFb::Op::UNKNOWN)
+inline const TensorInfo &SafeGetTensor(const TensorMap &tensors, const std::vector<std::string> &inputTensors,
+    size_t index, tosaFb::Op type = tosaFb::Op::UNKNOWN)
 {
     TosaAssert(index < inputTensors.size(), "Input tensor index out of range", ERRORIF_WrongInputList, type);
     TosaAssert(tensors.find(inputTensors[index]) != tensors.end(),
         fmt::format("Input tensor not found: {}", inputTensors[index]).c_str(), ERRORIF_WrongInputList, type);
     return tensors.at(inputTensors[index]);
+}
+
+inline const VariableTensorInfo &SafeGetTensor(const VariableTensorMap &variableTensors,
+    const std::vector<std::string> &inputTensors, size_t index, tosaFb::Op type = tosaFb::Op::UNKNOWN)
+{
+    TosaAssert(index < inputTensors.size(), "Input tensor index out of range", ERRORIF_WrongInputList, type);
+    TosaAssert(variableTensors.find(inputTensors[index]) != variableTensors.end(),
+        fmt::format("Input tensor not found: {}", inputTensors[index]).c_str(), ERRORIF_WrongInputList, type);
+    return variableTensors.at(inputTensors[index]);
 }
 
 template<GraphApi::GraphDataType = GraphApi::GraphDataType::Int32, typename ARG>
@@ -284,7 +313,10 @@ GraphApi::GraphTensor *CreateParamTensor(const ::flatbuffers::Vector<FB_TYPE> *a
 const tosaFb::TosaGraph *LoadModel(const void *input, size_t size)
 {
     const uint8_t *buffer = static_cast<const uint8_t *>(input);
-    flatbuffers::Verifier verifier(buffer, size);
+    flatbuffers::Verifier::Options options;
+    // No need to verify the entire buffer, just the part below the max size.
+    // Any data beyond the max size should be constant buffer data, appended after the flatbuffer data.
+    flatbuffers::Verifier verifier(buffer, std::min(size, options.max_size - 1), options);
 
     TosaAssert(tosaFb::VerifyTosaGraphBuffer(verifier));
     return tosaFb::GetTosaGraph(buffer);
@@ -413,10 +445,11 @@ TOSA_REGISTER_OP(CONST_SHAPE,             ConstShapeAttribute,           );
 
 }  // namespace
 
-void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuilder> &builders)
+void TosaReader::LoadGraphs(const void *input, size_t size, std::list<GraphBuilder> &builders)
 {
     using GraphApi::OpAttr;
 
+    const tosaFb::TosaGraph *model = LoadModel(input, size);
     TosaAssert(model, "No model");
     const auto &version = SafeDeref(model->version(), "Could not find version");
     const uint32_t ver_word = (uint32_t(version._major()) << 24) | (uint32_t(version._minor()) << 8) | uint32_t(version._patch());
@@ -432,8 +465,10 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
 
             TosaAssert(builder->RequireSyntaxVersion(ver_word, GraphApi::PROFILE_INT), "Tosa version mismatch");
 
-            std::unordered_map<std::string, TensorInfo> tensors;
+            TensorMap tensors;
             tensors.reserve(SafeDeref(tosaBasicBlock->tensors(), "No tensors").size());
+            VariableTensorMap variableTensors;
+            variableTensors.reserve(SafeDeref(tosaBasicBlock->tensors(), "No tensors").size());
 
             // Vector to API shape
             static auto ToApiShape = [](const ::flatbuffers::Vector<int32_t> *in) -> GraphApi::GraphShape
@@ -468,27 +503,100 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
                 const bool isUnranked = tosaTensor->is_unranked();
                 TosaAssert(!isUnranked, "Unranked tensors not supported");
 
-                const auto &tensorData = tosaTensor->data();
-                if ( tensorData && tensorData->size() )
-                {
-                    GraphApi::BufferMapping mapping = GraphApi::BufferMapping::Alias;
-                    if ( reinterpret_cast<uintptr_t>(tensorData->Data()) % 8 != 0 )
-                    {
-                        LOG_DEBUG("{} tensor buffer is not 8 byte aligned\n", name);
-                        mapping = GraphApi::BufferMapping::Allocate;
-                    }
-                    buffer = builder->CreateBuffer(tensorData->size(), mapping, tensorData->Data());
-                    BuilderAssert(buffer, "Failed to create buffer");
-                }
-
                 auto tosaShape = ToApiShape(tosaTensor->shape());
-                auto tensor = builder->CreateTensor(name, tosaShape, GraphApi::GraphTensorLayout::Linear, type, buffer);
-                BuilderAssert(tensor, "Failed to create tensor");
+                if ( variable )
+                {
+                    // Split every variable tensor in a read tensor and a write tensor. Later, all consumers of this
+                    // variable tensor will be updated to use the read tensor, and all producers of the variable tensor
+                    // will be updated to use the write tensor. We need to do that to avoid building a cyclic graph.
+                    // Even later on, these two tensors will be merged and allocated to the same address.
 
-                tensors.emplace(std::string(name), TensorInfo(tensor, tosaShape, type, buffer != nullptr));
+                    const std::string variableName = tosaTensor->variable_name() ? tosaTensor->variable_name()->str() : name;
 
-                builder->SetAxisStrides(tensor, nullptr);  // Autocalculate
-                if ( variable ) builder->AddPersistent(tensor);
+                    // Initial data is set on the read tensor, which is marked as having initial data in AddPersistent
+                    const auto &tensorData = tosaTensor->data();
+                    const uint8_t *initialData = nullptr;
+                    size_t initialDataSize = 0;
+                    if ( tosaTensor->size() > 0 && tosaTensor->offset() > 1 )
+                    {
+                        TosaAssert(tosaTensor->offset() < size, "Tensor data out of bounds");
+                        TosaAssert(tosaTensor->size() <= size - tosaTensor->offset(), "Tensor data out of bounds");
+                        initialData = static_cast<const uint8_t *>(input) + tosaTensor->offset();
+                        initialDataSize = tosaTensor->size();
+                    }
+                    else if ( tensorData && tensorData->size() )
+                    {
+                        initialData = tensorData->Data();
+                        initialDataSize = tensorData->size();
+                    }
+                    if ( initialData )
+                    {
+                        GraphApi::BufferMapping mapping = GraphApi::BufferMapping::Alias;
+                        if ( reinterpret_cast<uintptr_t>(initialData) % 8 != 0 )
+                        {
+                            LOG_DEBUG("{} tensor buffer is not 8 byte aligned\n", name);
+                            mapping = GraphApi::BufferMapping::Allocate;
+                        }
+                        buffer = builder->CreateBuffer(initialDataSize, mapping, initialData);
+                        BuilderAssert(buffer, "Failed to create buffer");
+                    }
+
+                    // Create read tensor
+                    auto readTensor = builder->CreateTensor(
+                        variableName.c_str(), tosaShape, GraphApi::GraphTensorLayout::Linear, type, buffer);
+                    BuilderAssert(readTensor, "Failed to create variable read tensor");
+                    builder->SetAxisStrides(readTensor, nullptr);  // Autocalculate
+                    builder->AddPersistent(readTensor);
+
+                    // Create write tensor
+                    auto writeTensor = builder->CreateTensor(
+                        variableName.c_str(), tosaShape, GraphApi::GraphTensorLayout::Linear, type, nullptr);
+                    BuilderAssert(writeTensor, "Failed to create variable write tensor");
+                    builder->SetAxisStrides(writeTensor, nullptr);  // Autocalculate
+                    builder->AddPersistent(writeTensor);
+                    builder->AddOutput(writeTensor);
+
+                    auto insertedTensor = variableTensors.emplace(
+                        std::string(name), VariableTensorInfo(readTensor, writeTensor, tosaShape, type, variableName));
+                    TosaAssert(insertedTensor.second, fmt::format("Duplicate variable tensor '{}'", name).c_str());
+                }
+                else
+                {
+                    const auto &tensorData = tosaTensor->data();
+                    if ( tosaTensor->size() > 0 && tosaTensor->offset() > 1 )
+                    {
+                        TosaAssert(tosaTensor->offset() < size, "Tensor data out of bounds");
+                        TosaAssert(tosaTensor->size() <= size - tosaTensor->offset(), "Tensor data out of bounds");
+                        GraphApi::BufferMapping mapping = GraphApi::BufferMapping::Alias;
+                        const auto data = static_cast<const uint8_t *>(input) + tosaTensor->offset();
+                        if ( reinterpret_cast<uintptr_t>(data) % 8 != 0 )
+                        {
+                            LOG_DEBUG("{} tensor buffer is not 8 byte aligned\n", name);
+                            mapping = GraphApi::BufferMapping::Allocate;
+                        }
+                        buffer = builder->CreateBuffer(tosaTensor->size(), mapping, data);
+                        BuilderAssert(buffer, "Failed to create buffer");
+                    }
+                    else if ( tensorData && tensorData->size() )
+                    {
+                        GraphApi::BufferMapping mapping = GraphApi::BufferMapping::Alias;
+                        if ( reinterpret_cast<uintptr_t>(tensorData->Data()) % 8 != 0 )
+                        {
+                            LOG_DEBUG("{} tensor buffer is not 8 byte aligned\n", name);
+                            mapping = GraphApi::BufferMapping::Allocate;
+                        }
+                        buffer = builder->CreateBuffer(tensorData->size(), mapping, tensorData->Data());
+                        BuilderAssert(buffer, "Failed to create buffer");
+                    }
+
+                    // Create tensor
+                    auto tensor = builder->CreateTensor(name, tosaShape, GraphApi::GraphTensorLayout::Linear, type, buffer);
+                    BuilderAssert(tensor, "Failed to create tensor");
+                    builder->SetAxisStrides(tensor, nullptr);  // Autocalculate
+
+                    auto insertedTensor = tensors.emplace(std::string(name), TensorInfo(tensor, tosaShape, type, buffer != nullptr));
+                    TosaAssert(insertedTensor.second, fmt::format("Duplicate tensor '{}'", name).c_str());
+                }
             }
 
             // Decode shape objects as tensors
@@ -522,7 +630,7 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
                     auto tensor = builder->CreateTensor(name, shape, GraphApi::GraphTensorLayout::Linear, type, buffer);
                     BuilderAssert(tensor, "Failed to create tensor");
 
-                    TosaAssert(tensors.count(name) == 0, "Shape and Tensor name collision");
+                    TosaAssert(tensors.count(name) == 0 && variableTensors.count(name) == 0, "Shape and Tensor name collision");
                     tensors.emplace(name, TensorInfo(tensor, shape, type, buffer != nullptr));
                 }
             }
@@ -542,7 +650,14 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
                     for ( const auto &ten : inputTensorsFb )
                         inputTensors.push_back(SafeDeref(ten, "Invalid tensor name").str());
                 }
-                const auto &outputTensors = SafeDeref(tosaOperator.outputs(), "No outputs");
+                std::vector<std::string> outputTensors;
+                if ( tosaOperator.outputs() )
+                {
+                    const auto &outputTensorsFb = SafeDeref(tosaOperator.outputs(), "No outputs");
+                    outputTensors.reserve(outputTensorsFb.size());
+                    for ( const auto &ten : outputTensorsFb )
+                        outputTensors.push_back(SafeDeref(ten, "Invalid tensor name").str());
+                }
                 if ( outputTensors.empty() )
                 {
                     auto message = fmt::format("WARNING: Operator: {} at index {} does not output to any tensor.\n",
@@ -741,6 +856,13 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
                 }
                 auto opType = TosaMapping::FBOpToOp(fbOp);
                 TosaAssert(opType != tosa::Op::UNKNOWN, "Unknown operator type");
+                // In the TOSA flatbuffer schema, EXT-VARIABLE uses IDENTITY ops with VariableWrite/VariableRead
+                // attributes. Here we rewrite the IDENTITY ops to VARIABLE_WRITE and VARIABLE_READ to simplify lowering
+                // later on.
+                if ( opType == tosa::Op::IDENTITY && tosaOperator.attribute_type() == tosaFb::Attribute::VariableWriteAttribute )
+                    opType = tosa::Op::VARIABLE_WRITE;
+                else if ( opType == tosa::Op::IDENTITY && tosaOperator.attribute_type() == tosaFb::Attribute::VariableReadAttribute )
+                    opType = tosa::Op::VARIABLE_READ;
                 auto op = builder->CreateOp(opType, kernelPtr);
                 BuilderAssert(op, fmt::format("Failed to create {} operation", tosaFb::EnumNameOp(fbOp)));
                 builder->SetExternalId(op, tosaOpIndex);
@@ -878,6 +1000,20 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
                             fmt::format("Shift tensor {} needs to have rank 1.", inputTensors[2]).c_str(), ERRORIF_InputRank1WrongRank, fbOp);
                     }
                     break;
+                    case tosaFb::Op::VARIABLE_READ:
+                    {
+                        const auto &variableTensor = SafeGetTensor(variableTensors, inputTensors, 0, fbOp);
+                        BuilderAssert(builder->Set(op, OpAttr::VARIABLE_NAME, variableTensor.variableName.c_str()),
+                            "Failed to set NAME attribute on VARIABLE_READ");
+                    }
+                    break;
+                    case tosaFb::Op::VARIABLE_WRITE:
+                    {
+                        const auto &variableTensor = SafeGetTensor(variableTensors, outputTensors, 0, fbOp);
+                        BuilderAssert(builder->Set(op, OpAttr::VARIABLE_NAME, variableTensor.variableName.c_str()),
+                            "Failed to set NAME attribute on VARIBLE_WRITE");
+                    }
+                    break;
                     default:
                         break;
                 }
@@ -902,9 +1038,14 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
                 for ( int i = 0; i < int(inputTensors.size()); i++ )
                 {
                     const auto &ten = inputTensors[i];
-                    TosaAssert(tensors.count(ten), fmt::format("Input tensor '{}' not found", ten).c_str(), ERRORIF_WrongInputList, fbOp);
-                    auto usage = usages[i];
-                    auto tensor = tensors.at(ten).tensor;
+                    auto variableTensor = variableTensors.find(ten);
+                    const bool useVariableTensor =
+                        (fbOp == tosaFb::Op::VARIABLE_READ || tosaOperator.attribute_type() == tosaFb::Attribute::VariableReadAttribute) &&
+                        variableTensor != variableTensors.end();
+                    TosaAssert(tensors.count(ten) || useVariableTensor,
+                        fmt::format("Input tensor '{}' not found", ten).c_str(), ERRORIF_WrongInputList, fbOp);
+                    auto tensor = useVariableTensor ? variableTensor->second.readTensor : tensors.at(ten).tensor;
+                    const auto usage = usages[i];
 
                     // Axis order
                     if ( usage == GraphApi::GraphTensorUsage::Weights )
@@ -924,11 +1065,17 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
                 // Add outputs
                 for ( int i = 0; i < int(outputTensors.size()); i++ )
                 {
-                    const auto &ten = SafeDeref(outputTensors[i], "Invalid output tensor name");
-                    GraphApi::GraphTensorUsage usage = GraphApi::MakeTensorUsage(GraphApi::GraphTensorUsage::OFM, i);
-                    TosaAssert(tensors.count(ten.str()), fmt::format("Output tensor '{}' not found", ten.str()).c_str(),
-                        ERRORIF_WrongOutputList, fbOp);
-                    builder->AddOutput(op, usage, tensors.at(ten.str()).tensor);
+                    const auto &ten = outputTensors[i];
+                    auto variableTensor = variableTensors.find(ten);
+                    const bool useVariableTensor =
+                        (fbOp == tosaFb::Op::VARIABLE_WRITE || tosaOperator.attribute_type() == tosaFb::Attribute::VariableWriteAttribute) &&
+                        variableTensor != variableTensors.end();
+                    TosaAssert(tensors.count(ten) || useVariableTensor,
+                        fmt::format("Output tensor '{}' not found", ten).c_str(), ERRORIF_WrongOutputList, fbOp);
+                    auto tensor = useVariableTensor ? variableTensor->second.writeTensor : tensors.at(ten).tensor;
+                    const auto usage = GraphApi::MakeTensorUsage(GraphApi::GraphTensorUsage::OFM, i);
+
+                    builder->AddOutput(op, usage, tensor);
                 }
             }
 
@@ -954,11 +1101,5 @@ void TosaReader::LoadGraphs(const tosaFb::TosaGraph *model, std::list<GraphBuild
         }
     }
 }
-
-void TosaReader::LoadGraphs(const void *input, size_t size, std::list<GraphBuilder> &builders)
-{
-    LoadGraphs(LoadModel(input, size), builders);
-}
-
 
 }  // namespace regor

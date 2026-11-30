@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-modelcluster
-Version: 6.5
+Version: 6.5.1
 Summary: Django extension to allow working with 'clusters' of models as a single unit, independently of the database
 Author-email: Matthew Westcott <matthew.westcott@torchbox.com>, Wagtail Team <hello@wagtail.org>
 License-Expression: BSD-3-Clause
@@ -19,6 +19,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Description-Content-Type: text/x-rst
 License-File: LICENSE

@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from abc import ABC
 
-from pydantic import Field, field_validator
+from pydantic import Field
 
 from tidy3d.components.types.base import discriminated_union
-from tidy3d.exceptions import SetupError
 
 from .base import Tidy3dBaseModel
 from .types import BoxSurface
@@ -18,7 +17,12 @@ class AbstractBCPlacement(ABC, Tidy3dBaseModel):
 
 
 class StructureBoundary(AbstractBCPlacement):
-    """Placement of boundary conditions on the structure's boundary.
+    """Placement of boundary conditions on the boundary of a structure.
+
+    Notes
+    -----
+    In a charge simulation, a contact placed on a :class:`.ChargeConductorMedium` structure
+    covers every face where the metal meets a semiconductor or an insulator.
 
     Example
     -------
@@ -32,7 +36,11 @@ class StructureBoundary(AbstractBCPlacement):
 
 
 class StructureStructureInterface(AbstractBCPlacement):
-    """Placement of boundary conditions between two structures.
+    """Placement of boundary conditions on the interface between two structures.
+
+    Notes
+    -----
+    The order of the two names does not matter.
 
     Example
     -------
@@ -44,23 +52,18 @@ class StructureStructureInterface(AbstractBCPlacement):
         description="Names of two structures.",
     )
 
-    @field_validator("structures")
-    @classmethod
-    def unique_names(cls, val: tuple[str, str]) -> tuple[str, str]:
-        """Error if the same structure is provided twice"""
-        if val[0] == val[1]:
-            raise SetupError(
-                "The same structure is provided twice in 'StructureStructureInterface'."
-            )
-        return val
-
 
 class MediumMediumInterface(AbstractBCPlacement):
-    """Placement of boundary conditions between two mediums.
+    """Placement of boundary conditions on every interface between two mediums.
+
+    Notes
+    -----
+    The order of the two names does not matter. The background ``medium`` of the simulation
+    may be one of them.
 
     Example
     -------
-    >>> bc_placement = MediumMediumInterface(mediums=["dieletric", "metal"])
+    >>> bc_placement = MediumMediumInterface(mediums=["dielectric", "metal"])
     """
 
     mediums: tuple[str, str] = Field(
@@ -68,17 +71,9 @@ class MediumMediumInterface(AbstractBCPlacement):
         description="Names of two mediums.",
     )
 
-    @field_validator("mediums")
-    @classmethod
-    def unique_names(cls, val: tuple[str, str]) -> tuple[str, str]:
-        """Error if the same structure is provided twice"""
-        if val[0] == val[1]:
-            raise SetupError("The same medium is provided twice in 'MediumMediumInterface'.")
-        return val
-
 
 class SimulationBoundary(AbstractBCPlacement):
-    """Placement of boundary conditions on the simulation box boundary.
+    """Placement of boundary conditions on the faces of the simulation domain.
 
     Example
     -------
@@ -86,14 +81,15 @@ class SimulationBoundary(AbstractBCPlacement):
     """
 
     surfaces: tuple[BoxSurface, ...] = Field(
-        ("x-", "x+", "y-", "y+", "z-", "z+"),
+        default=("x-", "x+", "y-", "y+", "z-", "z+"),
         title="Surfaces",
         description="Surfaces of simulation domain where to apply boundary conditions.",
     )
 
 
 class StructureSimulationBoundary(AbstractBCPlacement):
-    """Placement of boundary conditions on the simulation box boundary covered by the structure.
+    """Placement of boundary conditions on the part of the simulation domain faces covered by
+    a structure.
 
     Example
     -------
@@ -106,7 +102,7 @@ class StructureSimulationBoundary(AbstractBCPlacement):
     )
 
     surfaces: tuple[BoxSurface, ...] = Field(
-        ("x-", "x+", "y-", "y+", "z-", "z+"),
+        default=("x-", "x+", "y-", "y+", "z-", "z+"),
         title="Surfaces",
         description="Surfaces of simulation domain where to apply boundary conditions.",
     )

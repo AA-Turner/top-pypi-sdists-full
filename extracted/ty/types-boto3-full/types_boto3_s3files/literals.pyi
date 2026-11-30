@@ -29,6 +29,7 @@ __all__ = (
     "ListFileSystemsPaginatorName",
     "ListMountTargetsPaginatorName",
     "ListTagsForResourcePaginatorName",
+    "NetworkOriginType",
     "PaginatorName",
     "ResourceServiceName",
     "S3FilesServiceName",
@@ -44,6 +45,7 @@ ListAccessPointsPaginatorName = Literal["list_access_points"]
 ListFileSystemsPaginatorName = Literal["list_file_systems"]
 ListMountTargetsPaginatorName = Literal["list_mount_targets"]
 ListTagsForResourcePaginatorName = Literal["list_tags_for_resource"]
+NetworkOriginType = Literal["AWS_NETWORK", "EXTERNAL_NETWORK"]
 S3FilesServiceName = Literal["s3files"]
 ServiceName = Literal[
     "abuse-signal",
@@ -66,6 +68,7 @@ ServiceName = Literal[
     "apigatewayv2",
     "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -75,6 +78,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -87,6 +91,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -119,6 +124,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -162,6 +168,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",

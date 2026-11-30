@@ -44,7 +44,6 @@ const ShowMode = {
 	UPDATE: "Update",
 	MISSING: "Missing",
 	FAVORITES: "Favorites",
-	ALTERNATIVES: "Alternatives",
 	IN_WORKFLOW: "In Workflow",
 };
 
@@ -288,10 +287,6 @@ export class CustomNodesManager {
 		}, {
 			label: "Favorites",
 			value: ShowMode.FAVORITES,
-			hasData: false
-		}, {
-			label: "Alternatives of A1111",
-			value: ShowMode.ALTERNATIVES,
 			hasData: false
 		}];
 		this.filterList = filterList;
@@ -607,7 +602,7 @@ export class CustomNodesManager {
 			bindContainerResize: true,
 
 			cellResizeObserver: (rowItem, columnItem) => {
-				const autoHeightColumns = ['title', 'action', 'description', "alternatives"];
+				const autoHeightColumns = ['title', 'action', 'description'];
 				return autoHeightColumns.includes(columnItem.id)
 			},
 
@@ -625,9 +620,6 @@ export class CustomNodesManager {
 			rowFilter: (rowItem) => {
 
 				const searchableColumns = ["title", "author", "description"];
-				if (this.hasAlternatives()) {
-					searchableColumns.push("alternatives");
-				}
 
 				let shouldShown = grid.highlightKeywordsFilter(rowItem, searchableColumns, this.keywords);
 
@@ -740,10 +732,6 @@ export class CustomNodesManager {
 		distance += 1 - stars / 10000;
 		// score
 		return 1 / distance;
-	}
-
-	hasAlternatives() {
-		return this.filter === ShowMode.ALTERNATIVES
 	}
 
 	async handleImportFail(rowItem) {
@@ -899,13 +887,6 @@ export class CustomNodesManager {
 				return list.join("");
 			}
 		}, {
-			id: "alternatives",
-			name: "Alternatives",
-			width: 400,
-			maxWidth: 5000,
-			invisible: !this.hasAlternatives(),
-			classMap: 'cn-pack-desc'  // composed HTML; tags are escaped in getAlternatives
-		}, {
 			id: 'description',
 			name: 'Description',
 			width: 400,
@@ -989,11 +970,6 @@ export class CustomNodesManager {
 	updateGrid() {
 		if (this.grid) {
 			this.grid.update();
-			if (this.hasAlternatives()) {
-				this.grid.showColumn("alternatives");
-			} else {
-				this.grid.hideColumn("alternatives");
-			}
 		}
 	}
 
@@ -1655,7 +1631,8 @@ export class CustomNodesManager {
 			}
 		}
 
-		this.install_context = {btn: btn, targets: target_items};
+		const context = {btn: btn, targets: target_items};
+		this.install_context = context;
 
 		if(errorMsg) {
 			this.showError(errorMsg);
@@ -1713,6 +1690,7 @@ export class CustomNodesManager {
 				return;
 			}
 
+			context.queued = true;
 			this.showStop();
 		}
 	}
@@ -1791,6 +1769,37 @@ export class CustomNodesManager {
 		else if(event.detail.status == 'batch-done' && event.detail.batch_id == self.batch_id) {
 			self.hideStop();
 			self.onQueueCompleted(event.detail);
+		}
+		else if(event.detail.status == 'all-done') {
+			self.endDroppedInstall();
+		}
+	}
+
+	// The end of the queue was reported and the install did not get the end of its batch: Stop dropped
+	// the batch. The report can also be that of a queue that ran before the batch was added, so the
+	// install is ended only if the queue is not running now.
+	async endDroppedInstall() {
+		const context = this.install_context;
+		if(!context?.queued) {
+			return;
+		}
+
+		// Without an answer the queue may still be running.
+		const { data } = await fetchData('/v2/manager/queue/status');
+		if(!data || data.is_processing) {
+			return;
+		}
+
+		context.btn.target.classList.remove("cn-btn-loading");
+		for(const item of context.targets) {
+			this.grid.updateCell(item, "action");
+		}
+		this.hideStop();
+		this.install_context = undefined;
+
+		if(context.targets.some(item => item.restart)) {
+			this.showRestart();
+			this.showMessage(`To apply the installed/updated/disabled/enabled custom node, please restart ComfyUI. And refresh browser.`, "red");
 		}
 	}
 
@@ -1884,6 +1893,21 @@ export class CustomNodesManager {
 		return allUsedNodes;
 	}
 
+	getNodepackByCnrId(cnr_id) {
+		let item = this.custom_nodes[cnr_id];
+		// comfy-core is ComfyUI itself, not a nodepack that is named so in another case
+		if(item || cnr_id == 'comfy-core') {
+			return item;
+		}
+
+		const normalized_id = String(cnr_id).toLowerCase();
+		for(let k in this.custom_nodes) {
+			if(k.toLowerCase() == normalized_id) {
+				return this.custom_nodes[k];
+			}
+		}
+	}
+
 	async getMissingNodes() {
 		let unresolved_missing_nodes = new Set();
 		let hashMap = {};
@@ -1908,7 +1932,7 @@ export class CustomNodesManager {
 						outdated_comfyui = true;
 					}
 
-					let item = this.custom_nodes[node.properties.cnr_id];
+					let item = this.getNodepackByCnrId(node.properties.cnr_id);
 					if(item) {
 						hashMap[item.hash] = true;
 					}
@@ -2078,7 +2102,7 @@ export class CustomNodesManager {
 		for(let k in allUsedNodes) {
 			var item;
 			if(allUsedNodes[k].properties.cnr_id) {
-				item = this.custom_nodes[allUsedNodes[k].properties.cnr_id];
+				item = this.getNodepackByCnrId(allUsedNodes[k].properties.cnr_id);
 			}
 			else if(allUsedNodes[k].properties.aux_id) {
 				item = aux_id_to_pack[allUsedNodes[k].properties.aux_id];
@@ -2088,40 +2112,6 @@ export class CustomNodesManager {
 			    hashMap[item.hash] = true;
 		}
 
-		return hashMap;
-	}
-
-	async getAlternatives() {
-		const mode = manager_instance.datasrc_combo.value;
-		this.showStatus(`Loading alternatives (${mode}) ...`);
-		const res = await fetchData(`/v2/customnode/alternatives?mode=${mode}`);
-		if (res.error) {
-			this.showError(`Failed to get alternatives: ${sanitizeHTML(String(res.error))}`);
-			return [];
-		}
-
-		const hashMap = {};
-		const items = res.data;
-
-		for(let i in items) {
-			let item = items[i];
-			let custom_node = this.custom_nodes[i];
-
-			if (!custom_node) {
-				console.log(`Not found custom node: ${item.id}`);
-				continue;
-			}
-
-			const tags = `${item.tags}`.split(",").map(tag => {
-				return `<div>${sanitizeHTML(tag.trim())}</div>`;
-			}).join("");
-
-			hashMap[custom_node.hash] = {
-				alternatives: `<div class="cn-tag-list">${tags}</div> ${item.description}`
-			}
-
-		}
-	
 		return hashMap;
 	}
 
@@ -2201,8 +2191,6 @@ export class CustomNodesManager {
 				}
 			} else if(this.show_mode == ShowMode.MISSING) {
 				hashMap = await this.getMissingNodes();
-			} else if(this.show_mode == ShowMode.ALTERNATIVES) {
-				hashMap = await this.getAlternatives();
 			} else if(this.show_mode == ShowMode.FAVORITES) {
 				hashMap = await this.getFavorites();
 			} else if(this.show_mode == ShowMode.IN_WORKFLOW) {
@@ -2248,9 +2236,6 @@ export class CustomNodesManager {
 						}
 						if (value === ShowMode.MISSING) {
 							nodeItem['missing-node'] = "true";
-						}
-						if (typeof hashData === "object") {
-							Object.assign(nodeItem, hashData);
 						}
 					}
 				} else {

@@ -1,11 +1,20 @@
-name: In pull request
+name: Tests
 
 on:
   pull_request:
+  merge_group:
+  push:
+    branches: [main]
 
+permissions:
+  contents: read
+
+# A new push to a PR replaces its run. On main and in the merge queue the
+# group is the commit, so runs never wait for or replace each other and every
+# commit gets a result.
 concurrency:
-  group: pr-${{ github.ref }}
-  cancel-in-progress: true
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test_compatibility:
@@ -102,3 +111,23 @@ jobs:
       - name: Run Tests
         run: |
           pytest
+
+  # The one check name that the ruleset on main requires. The names of the
+  # matrix jobs change when the matrix does.
+  tests:
+    name: Tests
+    needs: test_compatibility
+    # Without always(), a failed matrix job skips this job, and a skipped
+    # required check reports as passing.
+    if: always()
+    runs-on: ubuntu-slim
+    permissions: {}
+    steps:
+      - name: Require every matrix job to pass
+        env:
+          RESULT: ${{ needs.test_compatibility.result }}
+        run: |
+          if [ "$RESULT" != "success" ]; then
+            echo "Test Package Compatibility finished with: $RESULT"
+            exit 1
+          fi

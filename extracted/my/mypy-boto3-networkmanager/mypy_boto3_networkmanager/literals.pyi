@@ -57,6 +57,7 @@ __all__ = (
     "GetNetworkRoutesPaginatorName",
     "GetNetworkTelemetryPaginatorName",
     "GetSitesPaginatorName",
+    "GetSseConnectRoutesPaginatorName",
     "GetTransitGatewayConnectPeerAssociationsPaginatorName",
     "GetTransitGatewayRegistrationsPaginatorName",
     "GlobalNetworkStateType",
@@ -75,6 +76,9 @@ __all__ = (
     "ListCoreNetworkRoutingInformationPaginatorName",
     "ListCoreNetworksPaginatorName",
     "ListPeeringsPaginatorName",
+    "ListSSERegionsPaginatorName",
+    "ListSseConnectTransitGatewayAttachmentsPaginatorName",
+    "ListSseConnectsPaginatorName",
     "MultipathResilienceModeType",
     "NatGatewaySupportStateType",
     "NatGatewaySupportValueType",
@@ -96,6 +100,14 @@ __all__ = (
     "SendViaModeType",
     "ServiceName",
     "SiteStateType",
+    "SseConnectPartnerLinkStatusType",
+    "SseConnectPeerHealthStatusType",
+    "SseConnectRouteSourceType",
+    "SseConnectStateType",
+    "SseConnectTransitGatewayAttachmentStateReasonCodeType",
+    "SseConnectTransitGatewayAttachmentStateType",
+    "SseLicenseModelType",
+    "SseRouteTypeType",
     "TransitGatewayConnectPeerAssociationStateType",
     "TransitGatewayRegistrationStateType",
     "TunnelProtocolType",
@@ -199,6 +211,7 @@ GetNetworkResourcesPaginatorName = Literal["get_network_resources"]
 GetNetworkRoutesPaginatorName = Literal["get_network_routes"]
 GetNetworkTelemetryPaginatorName = Literal["get_network_telemetry"]
 GetSitesPaginatorName = Literal["get_sites"]
+GetSseConnectRoutesPaginatorName = Literal["get_sse_connect_routes"]
 GetTransitGatewayConnectPeerAssociationsPaginatorName = Literal[
     "get_transit_gateway_connect_peer_associations"
 ]
@@ -223,6 +236,11 @@ ListCoreNetworkPrefixListAssociationsPaginatorName = Literal[
 ListCoreNetworkRoutingInformationPaginatorName = Literal["list_core_network_routing_information"]
 ListCoreNetworksPaginatorName = Literal["list_core_networks"]
 ListPeeringsPaginatorName = Literal["list_peerings"]
+ListSSERegionsPaginatorName = Literal["list_sse_regions"]
+ListSseConnectTransitGatewayAttachmentsPaginatorName = Literal[
+    "list_sse_connect_transit_gateway_attachments"
+]
+ListSseConnectsPaginatorName = Literal["list_sse_connects"]
 MultipathResilienceModeType = Literal["best-effort", "disabled"]
 NatGatewaySupportStateType = Literal[
     "DISABLED", "DISABLING", "ENABLED", "ENABLING", "PENDING_ATTACHMENT_ACCEPTANCE"
@@ -276,6 +294,23 @@ RoutingPolicyDirectionType = Literal["inbound", "outbound"]
 SegmentActionServiceInsertionType = Literal["send-to", "send-via"]
 SendViaModeType = Literal["dual-hop", "single-hop"]
 SiteStateType = Literal["AVAILABLE", "DELETING", "PENDING", "UPDATING"]
+SseConnectPartnerLinkStatusType = Literal["LINKED", "NOT_LINKED", "PENDING"]
+SseConnectPeerHealthStatusType = Literal["HEALTHY", "UNHEALTHY"]
+SseConnectRouteSourceType = Literal["ATTACHED_NETWORK", "SSE"]
+SseConnectStateType = Literal["AVAILABLE", "CREATING", "DELETED", "DELETING", "FAILED", "UPDATING"]
+SseConnectTransitGatewayAttachmentStateReasonCodeType = Literal["TRANSIT_GATEWAY_OWNER_REJECTED"]
+SseConnectTransitGatewayAttachmentStateType = Literal[
+    "AVAILABLE",
+    "CREATING",
+    "DELETED",
+    "DELETING",
+    "FAILED",
+    "PENDING_ATTACHMENT_ACCEPTANCE",
+    "REJECTED",
+    "UPDATING",
+]
+SseLicenseModelType = Literal["AWS_MARKETPLACE", "BRING_YOUR_OWN_LICENSE"]
+SseRouteTypeType = Literal["DEFAULT", "SNAT"]
 TransitGatewayConnectPeerAssociationStateType = Literal[
     "AVAILABLE", "DELETED", "DELETING", "PENDING"
 ]
@@ -285,12 +320,14 @@ TransitGatewayRegistrationStateType = Literal[
 TunnelProtocolType = Literal["GRE", "NO_ENCAP"]
 NetworkManagerServiceName = Literal["networkmanager"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
@@ -301,7 +338,9 @@ ServiceName = Literal[
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -311,6 +350,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -323,6 +363,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -355,6 +396,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -398,6 +440,8 @@ ServiceName = Literal[
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -435,6 +479,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -586,10 +631,12 @@ ServiceName = Literal[
     "partnercentral-account",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -645,6 +692,7 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
     "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
@@ -743,6 +791,7 @@ PaginatorName = Literal[
     "get_network_routes",
     "get_network_telemetry",
     "get_sites",
+    "get_sse_connect_routes",
     "get_transit_gateway_connect_peer_associations",
     "get_transit_gateway_registrations",
     "list_attachment_nat_configurations",
@@ -758,4 +807,7 @@ PaginatorName = Literal[
     "list_core_network_routing_information",
     "list_core_networks",
     "list_peerings",
+    "list_sse_connect_transit_gateway_attachments",
+    "list_sse_connects",
+    "list_sse_regions",
 ]

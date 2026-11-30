@@ -108,18 +108,16 @@ class EthosU85OpGroup : public ArchitectureOpGroup
     friend class ArchEthosU85;
     friend class EthosU85RCSGenerator;
 
-    using OpInfo = ArchitectureOpGroupQuery;
-
-    struct InternalOpInfo
+    struct OpInfo : ArchitectureOpGroupQuery
     {
-        std::vector<int> dependsOn;
+        bool fused;
+        std::vector<UniqueId> dependsOn;
     };
 
 private:
     ArchEthosU85 *_arch;
     Flags<Requirement> _requirements = Requirement::None;
     std::array<OpInfo, 8> _ops = {};
-    std::array<InternalOpInfo, 8> _opsInternal;
     std::unordered_map<UniqueId, int> _tensorCbMap;
     std::unordered_set<UniqueId> _fusedTensors;
     const int _maxChainLength = 4;
@@ -135,11 +133,12 @@ private:
 
 public:
     EthosU85OpGroup(ArchEthosU85 *arch) : _arch(arch){};
-    int Add(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn = {}) override;
+    Result Add(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn = {}) override;
     bool NeedsAllocation(UniqueId tensorUID) override;
     Flags<Requirement> Requirements() override { return _requirements; };
     const OpInfo *begin() { return _ops.data(); }
     const OpInfo *end() { return _ops.data() + _opsCount; }
+    bool IsPrimary(UniqueId opId) const { return (_opsCount > 0) && _ops.front().opId == opId; };
 
 protected:
     int ChainingBuffer(UniqueId tensorUID);
@@ -147,11 +146,11 @@ protected:
     bool IsFused(UniqueId tensorUID);
 
 private:
-    int KeyToOpIndex(int key);
+    int OpIDToIndex(UniqueId opUID);
     int ExternalIfms(const ArchitectureOpGroupQuery &op);
     bool CanStartChain(const ArchitectureOpGroupQuery &op);
-    bool Chain(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn, int externalInputs);
-    bool Fuse(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn);
+    bool Chain(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn, int externalInputs);
+    bool Fuse(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn);
 };
 
 /// <summary>
@@ -217,7 +216,7 @@ public:
     bool ParseConfig(IniReader *reader) override;
 
     std::unique_ptr<ArchitectureOpConfig> GetOpConfig(OpType opType, const ArchitectureConfigQuery &query) override;
-    std::unique_ptr<ArchitectureOpGroup> CreateOpGroup(const ArchitectureOpGroupQuery &op) override;
+    std::unique_ptr<ArchitectureOpGroup> CreateOpGroup() override;
     class WeightEncoder *WeightEncoder() override { return _weightEncoder.get(); }
     IRegisterCommandStreamGenerator *RegisterCommandStreamGenerator() override { return _rcsGenerator.get(); }
     IArchitectureConstraints *Constraints() override { return _constraints.get(); }

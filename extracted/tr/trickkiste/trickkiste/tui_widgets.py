@@ -34,7 +34,9 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import textwrap
 from collections.abc import Sequence
 from contextlib import suppress
@@ -760,6 +762,31 @@ class FramedApp(App[None]):
 
     TOOL: ClassVar[str] = ""
     FEEDBACK_WAYS: ClassVar[Sequence[FeedbackWay]] = ()
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding(
+            "ctrl+z",
+            "suspend_process",
+            "Suspend",
+            tooltip="Into the background, `fg` brings it back",
+            priority=True,
+        ),
+    ]
+
+    def action_suspend_process(self) -> None:
+        """Ctrl-Z: restores the terminal, then stops the whole process group
+        - Textual's `os.kill` stops Python only and freezes the terminal when
+        `uv run`/`uvx` is the parent. SIGSTOP, not SIGTSTP: uv would stop at
+        once and Python, still restoring the terminal, get SIGTTOU and never
+        come back with `fg`. A no-op where the driver can't suspend
+        (Windows, web, headless), as in Textual.
+        """
+        if (
+            sys.platform != "win32"
+            and self._driver is not None
+            and self._driver.can_suspend
+        ):
+            with self.suspend():
+                os.killpg(0, signal.SIGSTOP)
 
     @on(events.Mount)
     def _frame_mounted(self) -> None:

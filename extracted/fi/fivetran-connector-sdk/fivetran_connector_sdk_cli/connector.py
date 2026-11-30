@@ -9,6 +9,7 @@ import faulthandler
 import os
 import sys
 import traceback
+from pathlib import Path
 from typing import Optional
 
 from types import GeneratorType
@@ -26,6 +27,9 @@ from fivetran_connector_sdk_cli.regression_test.fixture_helper import (
     scenario_root)
 from fivetran_connector_sdk_cli.regression_test.replayer import (
     ReplayError, Replayer, assert_fixture_exists, assert_recording_complete, compare_state_files, prepare_replay)
+from fivetran_connector_sdk_cli.regression_test.configuration_fixture import (
+    read_configuration, select_configuration,
+    stored_configuration_path, write_configuration)
 from fivetran_connector_sdk_cli.regression_test.max_record_helper import (
     DEFAULT_MAX_RECORDS, MaxRecordHandler, MaxRecordsReached)
 from fivetran_connector_sdk_cli.regression_test.recorder import (
@@ -178,7 +182,9 @@ class Connector:
     def _run_locally(self, verb, project_path, configuration, state, naming, log_level, destination, state_path,
                      record=None, max_records=None, prompt_mode=PromptMode.INTERACTIVE, replay=None):
         constants.DEBUGGING = True
-        validate_configuration(configuration)
+        # A replay can run from the configuration stored with its recording, so _replay checks for one itself.
+        if replay is None:
+            validate_configuration(configuration)
 
         check_newer_version(__version__)
 
@@ -201,6 +207,10 @@ class Connector:
 
         exit_check(project_path)
 
+        # A replay with no configuration is fine when its recording stores one.
+        if replay is not None and configuration is None and not stored_configuration_path(
+                scenario_root(project_path, replay)).is_file():
+            validate_configuration(configuration)
         self.configuration = check_dict(configuration, True)
         self.state = check_dict(state)
 
@@ -224,18 +234,32 @@ class Connector:
             decorator_helper.set_recording(False)
             decorator_helper.set_replaying(False)
 
+    def _stored_configuration(self, stored_path: Path, scenario: str) -> dict:
+        """The configuration the recording kept, used as it is. A required field it lacks fails in the connector."""
+        stored = read_configuration(stored_path)
+        print_library_log(f"replaying with the configuration stored in the fixture for the scenario '{scenario}'",
+                          log_icon=Logging.LogIcon.INFO)
+        return stored
+
     def _replay(self, project_path: str, scenario: str, naming: str = None):
         """Runs the connector with @action calls answered from fixtures/<scenario>/, then checks the final state.
+
+        The configuration is the one given (--configuration, configuration.json, FIVETRAN_CONFIGURATION, or the
+        configuration passed to debug()). When none is given, the one stored with the recording is used, if there is one.
 
         The run happens in .fixtures_replay/<scenario>/, recreated from record_start/, so the project's files/
         and the recording are never touched. It starts from record_start/state.json and must end with the same
         state.json as the recording's record_end/. The recorded --max-records cap is applied again.
         """
         scenario_path = scenario_root(project_path, scenario)
-        fixture_path = assert_fixture_exists(scenario_path, scenario)
-        assert_recording_complete(scenario_path, scenario)
         # Held for the whole run so a parallel replay, or a record run, of the same scenario cannot wipe the replay folder.
+        # The recording is read under the lock too, so every input comes from the same snapshot.
         with scenario_lock(scenario_path):
+            fixture_path = assert_fixture_exists(scenario_path, scenario)
+            assert_recording_complete(scenario_path, scenario)
+            stored_path = stored_configuration_path(scenario_path)
+            if stored_path.is_file() and not self.configuration:
+                self.configuration = self._stored_configuration(stored_path, scenario)
             replay_dir = prepare_replay(project_path, scenario, scenario_path)
             start_state = read_state(scenario_path / RECORD_START_DIR)
             if self.state and self.state != start_state:
@@ -282,17 +306,28 @@ class Connector:
         """Runs the connector while recording @action calls into fixtures/<scenario>/.
 
         Steps:
-            1. Ask before overwriting an existing recording of this scenario.
-            2. Reset the scenario folder, snapshot files/ into record_start/ and seed record_end/ from it.
-            3. Start the Recorder, enable recording for @action, and run the connector against record_end/, starting from
+            1. If the connector has a configuration form, pick the non-password values to keep from the configuration.
+               A missing required field stops here, before anything is changed.
+            2. Ask before overwriting an existing recording of this scenario.
+            3. Reset the scenario folder, snapshot files/ into record_start/ and seed record_end/ from it. Save the kept
+               values to record_data/configuration.json.
+            4. Start the Recorder, enable recording for @action, and run the connector against record_end/, starting from
                record_start/state.json. Each @action call is appended to record_data/fixture.jsonl.
-            4. If the run failed, discard the scenario folders so no half-recorded fixture is left behind.
+            5. If the run failed, discard the scenario folders so no half-recorded fixture is left behind.
                A run that captured no @action calls (for example a connector with no @action functions) is
                not an error: its output is kept and a warning is logged.
 
         The Recorder is always stopped afterwards, even when the run fails.
         """
         scenario_path = scenario_root(project_path, scenario)
+
+        # Checked before the overwrite prompt, so a missing required field is reported before anything is replaced.
+        try:
+            form = self.get_configuration_form()
+        except _ConnectorFailure as e:
+            raise RecordError(str(e)) from e
+        fields = None if form is None else form.fields
+        stored_configuration = None if fields is None else select_configuration(fields, self.configuration)
 
         if not confirm_overwrite(scenario_path, prompt_mode):
             raise RecordError(f"Scenario '{scenario}' already has a recording, so nothing was recorded. "
@@ -302,17 +337,20 @@ class Connector:
 
         # Held for the whole run so a parallel record of the same scenario cannot wipe or corrupt this one.
         with scenario_lock(scenario_path):
-            prepare_scenario(project_path, scenario_path)
-            start_state = read_state(scenario_path / RECORD_START_DIR)
-            if self.state and self.state != start_state:
-                print_library_log("the given state is ignored while recording. "
-                                  "Recording starts from the state in the project's files/state.json.",
-                                  Logging.Level.WARNING)
-            # run_update() prefers a non-empty self.state, so it must hold the recording's state, not the given one.
-            self.state = start_state
             # Only a failed run discards the scenario, so it never leaves a half-recorded fixture behind.
+            # Preparing the folders is inside the try too, so a failure part-way through is cleaned up as well.
             succeeded = False
             try:
+                prepare_scenario(project_path, scenario_path)
+                start_state = read_state(scenario_path / RECORD_START_DIR)
+                if self.state and self.state != start_state:
+                    print_library_log("the given state is ignored while recording. "
+                                      "Recording starts from the state in the project's files/state.json.",
+                                      Logging.Level.WARNING)
+                # run_update() prefers a non-empty self.state, so it must hold the recording's state, not the given one.
+                self.state = start_state
+                if stored_configuration is not None:
+                    write_configuration(stored_configuration_path(scenario_path), stored_configuration)
                 Recorder.start(str(fixture_path), max_records or DEFAULT_MAX_RECORDS)
                 decorator_helper.set_recording(True)
                 print_library_log(f"recording scenario '{scenario}' into {scenario_path}",

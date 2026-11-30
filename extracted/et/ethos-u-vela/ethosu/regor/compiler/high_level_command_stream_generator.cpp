@@ -81,7 +81,7 @@ static void MakeFeatureMap(TensorUsage usage, const SchedulerConnection *schedCo
     auto item = addresses.emplace(schedTens->equivalenceId, address);
     fm.address = (*item.first).second;
     fm.quantization = schedConn->quantization;
-    if ( schedTens->bufferView.HasBuffer() )
+    if ( schedTens->IsConstant() )
     {
         fm.constBuffer = schedTens->bufferView.Buffer()->shared_from_this();
     }
@@ -399,7 +399,7 @@ void HLCStreamGenerator::GenerateHLCBranchCommands(
 
         // Deal with "then" branch
         assert(attr->then_graph);
-        CompiledGraph *thenGraph = reinterpret_cast<CompiledGraph *>(attr->then_graph);
+        CompiledGraph *thenGraph = static_cast<CompiledGraph *>(attr->then_graph);
         assert(thenGraph->npuOps.size() == 1);  // Subgraph fully mapped to NPU
         assert(thenGraph->npuOps[0].first->Type() == OpType::CustomNpuOp);
         HLCStreamGenerator thenGen(_base + carveOutBase, _verbose, _addresses);
@@ -408,7 +408,7 @@ void HLCStreamGenerator::GenerateHLCBranchCommands(
 
         // Deal with "else" branch
         assert(attr->else_graph);
-        CompiledGraph *elseGraph = reinterpret_cast<CompiledGraph *>(attr->else_graph);
+        CompiledGraph *elseGraph = static_cast<CompiledGraph *>(attr->else_graph);
         assert(elseGraph->npuOps.size() == 1);  // Subgraph fully mapped to NPU
         assert(elseGraph->npuOps[0].first->Type() == OpType::CustomNpuOp);
         HLCStreamGenerator elseGen(_base + carveOutBase, _verbose, _addresses);
@@ -491,6 +491,19 @@ void HLCStreamGenerator::GenerateHLCBranchCommands(
         {
             if ( !IsIFM(ifmUsage) ) continue;
 
+            // A body graph may return an input tensor as its output. Keep that tensor in the WHILE OFM allocation
+            // after the initial IFM-to-OFM copy. The body may read it (LSTM input) or write it in place (LSTM output),
+            // and neither case needs a copy back to the WHILE IFM after each iteration.
+            assert(attr->body_graph);
+            auto *bodyGraph = static_cast<CompiledGraph *>(attr->body_graph);
+            const auto &bodyInputs = bodyGraph->newGraph->Inputs();
+            const auto &bodyOutputs = bodyGraph->newGraph->Outputs();
+            const int ifmIndex = GetUsageIndex(ifmUsage);
+            const bool isInvariant =
+                ifmIndex < int(bodyInputs.size()) && ifmIndex < int(bodyOutputs.size()) &&
+                bodyInputs[ifmIndex]->Uid() == bodyOutputs[ifmIndex]->Uid();
+            if ( isInvariant ) continue;
+
             // Find IFM and matching OFM
             const auto &ifm = ifmConn.tensor;
             assert(!ifm->IsConstant());
@@ -513,7 +526,7 @@ void HLCStreamGenerator::GenerateHLCBranchCommands(
 
         // Deal with "cond" branch
         assert(attr->cond_graph);
-        CompiledGraph *condGraph = reinterpret_cast<CompiledGraph *>(attr->cond_graph);
+        CompiledGraph *condGraph = static_cast<CompiledGraph *>(attr->cond_graph);
         assert(condGraph->npuOps.size() == 1);  // Subgraph fully mapped to NPU
         assert(condGraph->npuOps[0].first->Type() == OpType::CustomNpuOp);
         HLCStreamGenerator condGen(_base + carveOutBase, _verbose, _addresses);
@@ -522,7 +535,7 @@ void HLCStreamGenerator::GenerateHLCBranchCommands(
 
         // Deal with "body" branch
         assert(attr->body_graph);
-        CompiledGraph *bodyGraph = reinterpret_cast<CompiledGraph *>(attr->body_graph);
+        CompiledGraph *bodyGraph = static_cast<CompiledGraph *>(attr->body_graph);
         assert(bodyGraph->npuOps.size() == 1);  // Subgraph fully mapped to NPU
         assert(bodyGraph->npuOps[0].first->Type() == OpType::CustomNpuOp);
         HLCStreamGenerator bodyGen(_base + carveOutBase, _verbose, _addresses);
@@ -560,8 +573,6 @@ void HLCStreamGenerator::GenerateHLCBranchCommands(
 // Generates DMA command for Scatter/Gather
 void HLCStreamGenerator::GenerateHLCDMACommands(SchedulerOperation *op, const std::shared_ptr<HLCOperation> &hlcOp, HLCStream &cmds)
 {
-    UNUSED(op);
-
     auto opType = hlcOp->type;
     assert(opType == OpType::Scatter || opType == OpType::Gather);
 
@@ -569,21 +580,26 @@ void HLCStreamGenerator::GenerateHLCDMACommands(SchedulerOperation *op, const st
 
     if ( opType == OpType::Scatter )
     {
-        auto &ifm = hlcOp->ifm[0];  // GraphIR Scatter values_in
-        auto &ofm = hlcOp->ofm;     // GraphIR Scatter values_out
-        assert(ifm.AllocationSizeBytes() == ofm.AllocationSizeBytes());
+        const bool skipValuesCopy =
+            op->HasAttribute<internal_scatter_attr_t>() && op->Attribute<internal_scatter_attr_t>()->skip_values_copy;
+        if ( !skipValuesCopy )
+        {
+            auto &ifm = hlcOp->ifm[0];  // GraphIR Scatter values_in
+            auto &ofm = hlcOp->ofm;     // GraphIR Scatter values_out
+            assert(ifm.AllocationSizeBytes() == ofm.AllocationSizeBytes());
 
-        // Generate HLCDMA that copies values_in to values_out
-        auto dma = std::make_unique<HLCDMA>();
-        dma->srcMemArea = ifm.memArea;
-        dma->srcAddress = ifm.address;
-        dma->srcStrides = GetStrides(ifm);
-        dma->destMemArea = ofm.memArea;
-        dma->destAddress = ofm.address;
-        dma->destStrides = GetStrides(ofm);
-        dma->length = ifm.AllocationSizeBytes();
+            // Generate HLCDMA that copies values_in to values_out
+            auto dma = std::make_unique<HLCDMA>();
+            dma->srcMemArea = ifm.memArea;
+            dma->srcAddress = ifm.address;
+            dma->srcStrides = GetStrides(ifm);
+            dma->destMemArea = ofm.memArea;
+            dma->destAddress = ofm.address;
+            dma->destStrides = GetStrides(ofm);
+            dma->length = ifm.AllocationSizeBytes();
 
-        cmds.push_back(std::move(dma));
+            cmds.push_back(std::move(dma));
+        }
 
         ifmSrc = 2;
     }
@@ -963,50 +979,53 @@ void HLCStreamGenerator::GenerateHLCStripeCommands(SchedulerOperation *op, const
                 }
 
                 // Generate FM areas for sub-operations
-                assert(hlcOp->subOps.size() == op->SubOps().size());
-                for ( size_t i = 0; i < hlcOp->subOps.size(); ++i )
-                {
-                    const auto &subOp = op->SubOps()[i];
-                    HLCSubOperation &hlcSubOp = hlcOp->subOps[i];
+                size_t i = 0;
+                op->ForEachOp(
+                    [&](const SchedulerOperation *subOp)
+                    {
+                        HLCSubOperation &hlcSubOp = hlcOp->subOps.at(i);
 
-                    StripeArea hlcSubOpArea;
-                    assert(!hlcStripe->stripeAreas.empty());
-                    hlcSubOpArea.ofmArea = hlcStripe->stripeAreas[0].ofmArea;
-                    if ( hlcSubOp.ofm.slice.IsValid() )
-                    {
-                        // If the sub-op produces a slice of the ofm, move the area accordingly
-                        hlcSubOpArea.ofmArea.Move(Shape::PadAxes(hlcSubOp.ofm.slice.offset, hlcSubOpArea.ofmArea.Start().Size(), 0));
-                    }
-                    for ( const auto &subOpIfm : hlcSubOp.ifm )
-                    {
-                        if ( !IsIFM(subOpIfm.usage) ) continue;
-                        if ( subOpIfm.address == -1 )
+                        StripeArea hlcSubOpArea;
+                        assert(!hlcStripe->stripeAreas.empty());
+                        hlcSubOpArea.ofmArea = hlcStripe->stripeAreas[0].ofmArea;
+                        if ( hlcSubOp.ofm.slice.IsValid() )
                         {
-                            // Address -1 signifies that the FM is in an internal buffer
-                            hlcSubOpArea.AddIfm(hlcStripe->stripeAreas[0].ofmArea);
+                            // If the sub-op produces a slice of the ofm, move the area accordingly
+                            hlcSubOpArea.ofmArea.Move(
+                                Shape::PadAxes(hlcSubOp.ofm.slice.offset, hlcSubOpArea.ofmArea.Start().Size(), 0));
                         }
-                        else
+                        for ( const auto &subOpIfm : hlcSubOp.ifm )
                         {
-                            // Calculate the external input area based on the output area
-                            auto subOpIfmConn = subOp->Input(subOpIfm.usage);
-                            auto subOpOfmConn = subOp->Output(TensorUsage::OFM);
-                            auto subOpKernel = subOp->Kernel();
-                            HLCPadding stripePadding = {0, 0, 0, 0};
-                            Shape sliceShape = Shape::PadAxes(subOpIfmConn->SliceShape(), 4, 1);
-                            Shape sliceOffset = Shape::PadAxes(
-                                subOpIfmConn->slice.offset ? subOpIfmConn->slice.offset : sliceShape.WithZeros(), 4, 0);
-                            TensorSlice ifmSlice(sliceOffset, sliceShape);
-                            Box subOpIfmBox = CalculateIfmStripeAndPadding(ofmStripeStartOffset, ofmStripeEndOffset,
-                                ofmConn->stepXY, ifmSlice, subOpIfmConn->stepXY, subOpKernel, subOp->Type(), 1,
-                                subOpOfmConn->transpose, false, stripePadding);
-                            assert(subOpIfmBox.Intersection(Box(ifmSlice.offset, Box::Size(ifmSlice.shape))) == subOpIfmBox && "subOpIfmBox not inside the IFM slice");
-                            assert(stripePadding.top == 0 && stripePadding.bottom == 0 && stripePadding.left == 0 &&
-                                   stripePadding.right == 0 && "subOp with non-zero stripe padding.");
-                            hlcSubOpArea.AddIfm(subOpIfmBox);
+                            if ( !IsIFM(subOpIfm.usage) ) continue;
+                            if ( subOpIfm.address == -1 )
+                            {
+                                // Address -1 signifies that the FM is in an internal buffer
+                                hlcSubOpArea.AddIfm(hlcStripe->stripeAreas[0].ofmArea);
+                            }
+                            else
+                            {
+                                // Calculate the external input area based on the output area
+                                auto subOpIfmConn = subOp->Input(subOpIfm.usage);
+                                auto subOpOfmConn = subOp->Output(TensorUsage::OFM);
+                                auto subOpKernel = subOp->Kernel();
+                                HLCPadding stripePadding = {0, 0, 0, 0};
+                                Shape sliceShape = Shape::PadAxes(subOpIfmConn->SliceShape(), 4, 1);
+                                Shape sliceOffset = Shape::PadAxes(
+                                    subOpIfmConn->slice.offset ? subOpIfmConn->slice.offset : sliceShape.WithZeros(), 4, 0);
+                                TensorSlice ifmSlice(sliceOffset, sliceShape);
+                                Box subOpIfmBox = CalculateIfmStripeAndPadding(ofmStripeStartOffset, ofmStripeEndOffset,
+                                    ofmConn->stepXY, ifmSlice, subOpIfmConn->stepXY, subOpKernel, subOp->Type(), 1,
+                                    subOpOfmConn->transpose, false, stripePadding);
+                                assert(subOpIfmBox.Intersection(Box(ifmSlice.offset, Box::Size(ifmSlice.shape))) == subOpIfmBox && "subOpIfmBox not inside the IFM slice");
+                                assert(stripePadding.top == 0 && stripePadding.bottom == 0 && stripePadding.left == 0 &&
+                                       stripePadding.right == 0 && "subOp with non-zero stripe padding.");
+                                hlcSubOpArea.AddIfm(subOpIfmBox);
+                            }
                         }
-                    }
-                    hlcStripe->stripeAreas.push_back(std::move(hlcSubOpArea));
-                }
+                        hlcStripe->stripeAreas.push_back(std::move(hlcSubOpArea));
+                        i++;
+                    });
+                assert(i == hlcOp->subOps.size());
 
                 cmds.push_back(std::move(hlcStripe));
             }
@@ -1212,12 +1231,11 @@ void HLCStreamGenerator::PrintCommandStream(const NPUOperation *npuOp, std::vect
         {
             LOG_PRINT("  IFM3: {}, {}\n", op->Input(hlcOp->ifm[2].usage)->tensor->Name(), hlcOp->ifm[2].ToString());
         }
-        auto ofm = op->OFM();
+        auto ofm = op->GroupOFM();
         auto hlcOfm = hlcOp->ofm;
         if ( !op->SubOps().empty() )
         {
             // Print OFM of final sub operation in a group
-            ofm = op->SubOps().back()->OFM();
             hlcOfm = hlcOp->subOps.back().ofm;
         }
         LOG_PRINT("  OFM: {}, {}\n", ofm->tensor->Name(), hlcOfm.ToString());

@@ -1,5 +1,5 @@
 //
-// SPDX-FileCopyrightText: Copyright 2023-2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+// SPDX-FileCopyrightText: Copyright 2023-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 //
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -48,6 +48,7 @@ enum class TensorUsage : uint32_t
     LUT = 0x06,
     State = 0x07,
     Scratch = 0x08,
+    Passthrough = 0x09,  // Metadata dependency; index identifies the original tensor in the source subgraph.
     UserDefined = 0x1E,
     Last,
     TypeMask = 0x1F,

@@ -9,10 +9,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from dreamscale_core import gr00t_n17_deploy as C
+from dreamscale_core.deploy_errors import wrong_wire
 
 from dreamscale import deploy_bases
+from dreamscale.deploy_bases.preset import PresetCamera
+from dreamscale.deploy_bases.session import build_runtime_contract, parse_deployment_core
 from dreamscale.policy.deployment import PresetLayout
-from dreamscale.policy.preset_deployment import PresetCamera
 
 # Each preset's robot: its camera keys (paired with the checkpoint's cameras by role, in the
 # checkpoint's order) and its widths, rate and units.
@@ -70,22 +72,16 @@ class Gr00tN17SessionDeployment:
 
     @classmethod
     def from_json(cls, data: Any) -> Gr00tN17SessionDeployment:
-        if not isinstance(data, dict) or data.get("base_model") != C.GR00T_N17_BASE_MODEL:
-            raise ValueError("the server returned no GR00T N1.7 deployment contract")
-        try:
-            result = cls(
-                **{key: data[key] for key in (
-                    "id", "preset", "state_dim", "action_dim", "action_horizon",
-                    "executed_actions", "action_hz", "action_space", "rtc_method",
-                )},
-                cameras=tuple(PresetCamera.from_json(camera) for camera in data["cameras"]),
-                joint_unit=data.get("joint_unit"),
-                gripper_unit=data.get("gripper_unit"),
-                gripper_indices=tuple(data.get("gripper_indices") or ()),
-                rtc_max_delay=data.get("rtc_max_delay"),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError("incomplete GR00T N1.7 deployment contract") from error
+        result = cls(**parse_deployment_core(
+            data, base_model=C.GR00T_N17_BASE_MODEL, label="GR00T N1.7",
+            keys=("preset", "action_horizon", "rtc_method"), camera=PresetCamera.from_json,
+            extra=lambda data: {
+                "joint_unit": data.get("joint_unit"),
+                "gripper_unit": data.get("gripper_unit"),
+                "gripper_indices": tuple(data.get("gripper_indices") or ()),
+                "rtc_max_delay": data.get("rtc_max_delay"),
+            },
+        ))
         if result.rtc_method != "off" or result.rtc_max_delay is not None:
             raise ValueError("GR00T N1.7 deployments run RTC off")
         if (
@@ -106,14 +102,13 @@ class Gr00tN17SessionDeployment:
                    for i in result.gripper_indices)
         ):
             raise ValueError("invalid GR00T N1.7 deployment shape or action contract")
-        if result.preset in _PRESETS:
+        if isinstance(result.preset, str) and result.preset in _PRESETS:
             keys, fields = _PRESETS[result.preset]
             if set(result.camera_keys) != keys or any(
                 getattr(result, key) != (tuple(value) if isinstance(value, tuple) else value)
                 for key, value in fields.items()
             ):
-                raise ValueError(f"the server's GR00T N1.7 deployment isn't the "
-                                 f"{C.PRESET_LABELS[result.preset]} wire")
+                raise wrong_wire("GR00T N1.7", C.PRESET_LABELS[result.preset])
         elif result.preset != "custom":
             raise ValueError(f"unknown GR00T N1.7 preset {result.preset!r}")
         return result
@@ -122,28 +117,12 @@ class Gr00tN17SessionDeployment:
 def runtime_contract(resolved: Any, deployment: Any) -> Any:
     """The session's contract: the deployment's sealed one, refused where the server's
     resolved runtime differs from it."""
-    from dreamscale.policy.runtime.contract import RuntimeContract, _optional_attr
-
     if not isinstance(deployment, Gr00tN17SessionDeployment):
         deployment = Gr00tN17SessionDeployment.from_json(deployment)
-    hold = "current_position" if deployment.joints else "wait"
-    expected = {
-        "backend": "pytorch", "rtc": "off", "rtc_contract": None,
-        "action_hz": deployment.action_hz, "chunk_size": deployment.executed_actions,
-        "action_dim": deployment.action_dim, "action_space": deployment.action_space,
-        "hold_behavior": hold,
-    }
-    if any(_optional_attr(resolved, key) != value for key, value in expected.items()):
-        raise ValueError("GR00T N1.7 runtime differs from the deployment's sealed contract")
     layout = deployment.layout
-    return RuntimeContract(
-        action_hz=float(deployment.action_hz),
-        chunk_size=deployment.executed_actions,
-        action_dim=deployment.action_dim,
-        action_space=deployment.action_space,
-        hold_behavior=hold,
-        fixed_rate=True,
-        execution_horizon=deployment.executed_actions,
+    return build_runtime_contract(
+        resolved, deployment, label="GR00T N1.7", rtc_contract=None,
+        hold_behavior="current_position" if deployment.joints else "wait",
         joint_unit=deployment.joint_unit,
         normalized_gripper_indices=deployment.normalized_gripper_indices,
         **({"joint_groups": layout.joint_groups, "gripper_indices": layout.gripper_indices,

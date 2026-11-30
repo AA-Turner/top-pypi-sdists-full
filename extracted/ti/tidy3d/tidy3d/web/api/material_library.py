@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import Field, TypeAdapter, field_validator
 
-from tidy3d.components.medium import MediumType
+from tidy3d.components.medium import PublicMediumType
 from tidy3d.web.core.http_util import http
 from tidy3d.web.core.types import Queryable
 
@@ -26,20 +26,20 @@ class MaterialLibrary(Queryable):
         title="Material Library Name",
         description="Material Library Name",
     )
-    medium: MediumType | None = Field(
-        None,
+    medium: PublicMediumType | None = Field(
+        default=None,
         title="medium",
         description="medium",
         alias="calcResult",
     )
     medium_type: str | None = Field(
-        None,
+        default=None,
         title="medium type",
         description="medium type",
         alias="mediumType",
     )
     json_input: dict | None = Field(
-        None,
+        default=None,
         title="json input",
         description="original input",
         alias="jsonInput",

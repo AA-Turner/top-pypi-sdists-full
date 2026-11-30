@@ -46,10 +46,9 @@ from ..common.enums import NetworkMode, SecurityLevel, DBMode
 from ..common import context
 
 
-def print(*objects, sep=" ", end="\n", file=None):
-    # rich's print with its highlighting only, so that a path, a URL or an error text is written as it is
+def print(*objects, sep=" ", end="\n", file=None, style=None):
     console = rich.get_console() if file is None else Console(file=file)
-    console.print(*objects, sep=sep, end=end, markup=False, emoji=False, soft_wrap=True)
+    console.print(*objects, sep=sep, end=end, style=style, highlight=style is None, markup=False, emoji=False, soft_wrap=True)
 
 
 try:
@@ -62,7 +61,7 @@ version_str = f"V{_raw_version}"
 
 
 DEFAULT_CHANNEL = "https://raw.githubusercontent.com/Comfy-Org/ComfyUI-Manager/main"
-DEFAULT_CHANNEL_LEGACY = "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main"
+DEFAULT_CHANNEL_URLS = {"https://raw.githubusercontent.com/Comfy-Org/ComfyUI-Manager/main", "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main"}
 
 # SSH git URL pattern (e.g., git@github.com:user/repo.git)
 SSH_URL_PATTERN = re.compile(r"^(.+@|ssh://).+:.+$")
@@ -172,21 +171,16 @@ comfy_ui_revision = "Unknown"
 comfy_ui_commit_datetime = datetime(1900, 1, 1, 0, 0, 0)
 
 channel_dict = None
-valid_channels = {'default', 'local', DEFAULT_CHANNEL, DEFAULT_CHANNEL_LEGACY}
+valid_channels = {'default', 'local', DEFAULT_CHANNEL}
 channel_list = None
-
-
-def remap_pip_package(pkg):
-    if pkg in cm_global.pip_overrides:
-        res = cm_global.pip_overrides[pkg]
-        print(f"[ComfyUI-Manager] '{pkg}' is remapped to '{res}'")
-        return res
-    else:
-        return pkg
 
 
 def is_blacklisted(name):
     return manager_util.pip_block_reason(name, cm_global.pip_blacklist, cm_global.pip_downgrade_blacklist) is not None
+
+
+def normalize_channel_url(url):
+    return DEFAULT_CHANNEL if url in DEFAULT_CHANNEL_URLS else url
 
 
 def normalize_channel(channel):
@@ -195,7 +189,7 @@ def normalize_channel(channel):
     elif channel is None:
         return None
     elif channel.startswith('https://'):
-        return channel
+        return normalize_channel_url(channel)
     elif channel.startswith('http://') and get_config()['http_channel_enabled'] == True:
         return channel
 
@@ -373,11 +367,12 @@ class UnifiedManager:
 
                 if latest is not None:
                     version_spec = str(latest[0])
+                elif node_name in self.nightly_inactive_nodes:
+                    version_spec = "nightly"
+                elif node_name in self.unknown_inactive_nodes:
+                    version_spec = "unknown"
                 else:
-                    if node_name in self.nightly_inactive_nodes:
-                        version_spec = "nightly"
-                    else:
-                        version_spec = "unknown"
+                    return None
 
             elif node_name in self.unknown_inactive_nodes:
                 version_spec = "unknown"
@@ -415,7 +410,8 @@ class UnifiedManager:
 
         spec = node_name.split('@')
 
-        if len(spec) == 2:
+        # 'latest' names no installed version: with a guess mode the installed one is guessed, as for a bare name
+        if len(spec) == 2 and (spec[1] != 'latest' or guess_mode is None):
             node_name = spec[0]
             version_spec = spec[1]
 
@@ -425,6 +421,11 @@ class UnifiedManager:
                     return None
                 else:
                     version_spec = self.cnr_map[node_name]['latest_version']['version']
+
+            if guess_mode == 'active' and not self.is_enabled(node_name, version_spec):
+                return None
+            elif guess_mode == 'inactive' and not self.is_disabled(node_name, version_spec):
+                return None
 
         elif guess_mode in ['active', 'inactive']:
             node_name = spec[0]
@@ -646,13 +647,8 @@ class UnifiedManager:
 
         latest = None
         for k, v in ver_map.items():
-            if latest is None:
-                latest = self.safe_version(k), v
-                continue
-
-            cur_ver = self.safe_version(k)
-            if cur_ver > latest[0]:
-                latest = cur_ver, v
+            if latest is None or self.safe_version(k) > self.safe_version(latest[0]):
+                latest = k, v
 
         return latest
 
@@ -798,11 +794,14 @@ class UnifiedManager:
                 # a fix is held back by what the same fix has done, and not by an install or another fix of the session
                 done = self.processed_install if fixed is None else fixed
                 for line in lines:
-                    package_name = remap_pip_package(line.strip())
-                    if package_name and not package_name.startswith('#') and package_name not in done:
-                        install_cmd = manager_util.make_pip_cmd(["install", package_name]) if fixed is None else manager_util.fix_cmd(package_name)
-                        if package_name.strip() != "" and not package_name.startswith('#'):
-                            res = res and try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
+                    install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
+                    package_name = ' '.join(install_args)
+                    names_a_path = any(os.path.exists(os.path.join(repo_path, re.split(r'[\[;]', arg)[0].strip())) for arg in install_args)
+                    if names_a_path:
+                        package_name = f'{repo_path}: {package_name}'
+                    if install_args and package_name not in done:
+                        install_cmd = manager_util.make_pip_cmd(["install", *install_args]) if fixed is None else manager_util.fix_cmd(install_args)
+                        res = res and try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
                         if res:
                             self.processed_install.add(package_name)
                             done.add(package_name)
@@ -940,6 +939,22 @@ class UnifiedManager:
 
         return result
 
+    def disable_for_replacement(self, node_id, to_path):
+        """
+        Disable the enabled version of node_id, for another version that goes to to_path.
+        Fails with nothing changed when anything but the folder of the enabled version is at to_path.
+        """
+        result = ManagedResult('disable')
+        enabled = self.active_nodes.get(node_id)
+        on_disk = enabled is not None and os.path.exists(enabled[1])
+        if os.path.lexists(to_path) and not (on_disk and os.path.samestat(os.lstat(enabled[1]), os.lstat(to_path))):
+            return result.fail(f'Destination already exists: {to_path}')
+
+        if on_disk:
+            return self.unified_disable(node_id, False)
+
+        return result
+
     def unified_enable(self, node_id: str, version_spec=None):
         """
         priority if version_spec == None
@@ -978,14 +993,12 @@ class UnifiedManager:
             base_path = extract_base_custom_nodes_dir(from_path)
             to_path = os.path.join(base_path, node_id)
         elif version_spec == 'nightly':
-            self.unified_disable(node_id, False)
             from_path = self.nightly_inactive_nodes.get(node_id)
             if from_path is None:
                 return result.fail(f'Specified inactive node not exists: {node_id}@nightly')
             base_path = extract_base_custom_nodes_dir(from_path)
             to_path = os.path.join(base_path, node_id)
         elif version_spec is not None:
-            self.unified_disable(node_id, False)
             cnr_info = self.cnr_inactive_nodes.get(node_id)
 
             if cnr_info is None or len(cnr_info) == 0:
@@ -1003,6 +1016,14 @@ class UnifiedManager:
 
         if from_path is None or not os.path.exists(from_path):
             return result.fail(f'Specified inactive node path not exists: {from_path}')
+
+        if version_spec == 'unknown':
+            if os.path.lexists(to_path):
+                return result.fail(f'Destination already exists: {to_path}')
+        else:
+            res = self.disable_for_replacement(node_id, to_path)
+            if not res.result:
+                return res
 
         # move from disk
         shutil.move(from_path, to_path)
@@ -1046,6 +1067,8 @@ class UnifiedManager:
 
             base_path = extract_base_custom_nodes_dir(repo_and_path[1])
             to_path = os.path.join(base_path, '.disabled', node_id)
+            if os.path.lexists(to_path):
+                return result.fail(f'Destination already exists: {to_path}')
 
             shutil.move(repo_and_path[1], to_path)
             result.append((repo_and_path[1], to_path))
@@ -1065,6 +1088,9 @@ class UnifiedManager:
 
         # NOTE: A disabled node may have multiple versions, so preserve it using the `@ suffix`.
         to_path = os.path.join(base_path, '.disabled', f"{node_id}@{ver_and_path[0].replace('.', '_')}")
+        if os.path.lexists(to_path):
+            return result.fail(f'Destination already exists: {to_path}')
+
         shutil.move(ver_and_path[1], to_path)
         result.append((ver_and_path[1], to_path))
 
@@ -1394,7 +1420,7 @@ class UnifiedManager:
 
         if version_spec in ('unknown', 'nightly'):
             try:
-                repo_url = await self._get_git_install_url(node_id, version_spec, channel, mode)
+                repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
             except InvalidChannel as exc:
                 return ManagedResult('fail').fail(f'Invalid channel is used: {exc.channel}')
             except LookupError as exc:
@@ -1417,21 +1443,25 @@ class UnifiedManager:
         if node_info is None or not node_info.download_url:
             return ManagedResult('install-cnr').fail(f'not available node: {node_id}@{version_spec}')
 
-        if self.is_enabled(node_id, 'nightly'):
-            # disable nightly nodes
-            self.unified_disable(node_id, False)  # NOTE: don't return from here
-
         if self.is_disabled(node_id, version_spec):
             # enable and return if specified version is disabled
             return self.unified_enable(node_id, version_spec)
 
         if self.is_disabled(node_id, "cnr"):
             # enable and switch version if cnr is disabled (not specified version)
-            self.unified_enable(node_id, "cnr")
+            res = self.unified_enable(node_id, "cnr")
+            if not res.result:
+                return res
             return self._cnr_switch_version(node_id, node_info, instant_execution, no_deps, return_postinstall)
 
         if self.is_enabled(node_id, "cnr"):
             return self._cnr_switch_version(node_id, node_info, instant_execution, no_deps, return_postinstall)
+
+        if self.is_enabled(node_id, 'nightly'):
+            # disable nightly nodes
+            res = self.disable_for_replacement(node_id, os.path.join(get_default_custom_nodes_path(), node_id))
+            if not res.result:
+                return res
 
         res = self._cnr_install(node_id, node_info, instant_execution, no_deps, return_postinstall)
         if res.result:
@@ -1439,7 +1469,7 @@ class UnifiedManager:
 
         return res
 
-    async def _get_git_install_url(self, node_id, version_spec, channel, mode):
+    async def get_git_install_url(self, node_id, version_spec, channel, mode):
         custom_nodes = await self.get_custom_nodes(channel, mode)
         node = custom_nodes.get(node_id)
         if node is not None:
@@ -1469,7 +1499,9 @@ class UnifiedManager:
         if version_spec == 'nightly':
             # disable cnr nodes
             if self.is_enabled(node_id, 'cnr'):
-                self.unified_disable(node_id, False)
+                res = self.disable_for_replacement(node_id, to_path)
+                if not res.result:
+                    return res
 
         res = self.repo_install(repo_url, to_path, instant_execution=instant_execution, no_deps=no_deps, return_postinstall=return_postinstall)
         if res.result:
@@ -1490,7 +1522,7 @@ class UnifiedManager:
         if version_spec in ('unknown', 'nightly'):
             if repo_url is None:
                 try:
-                    repo_url = await self._get_git_install_url(node_id, version_spec, channel, mode)
+                    repo_url = await self.get_git_install_url(node_id, version_spec, channel, mode)
                 except InvalidChannel as exc:
                     return ManagedResult('fail').fail(f'Invalid channel is used: {exc.channel}')
                 except LookupError as exc:
@@ -1570,7 +1602,7 @@ def identify_node_pack_from_path(fullpath):
         # cnr
         cnr = cnr_utils.read_cnr_info(fullpath)
         if cnr is not None:
-            return module_name, cnr['version'], cnr['id'], None
+            return module_name, cnr['version'], cnr['original_name'], None
 
         return None
     else:
@@ -1746,8 +1778,9 @@ def get_channel_dict():
             for x in channels.split('\n'):
                 channel_info = x.split("::")
                 if len(channel_info) == 2:
-                    channel_dict[channel_info[0]] = channel_info[1]
-                    valid_channels.add(channel_info[1])
+                    channel_url = normalize_channel_url(channel_info[1])
+                    channel_dict[channel_info[0]] = channel_url
+                    valid_channels.add(channel_url)
 
     return channel_dict
 
@@ -1832,7 +1865,7 @@ def read_config():
                     # read as written: a path of Windows may hold a `%`, which the parser takes as the start of a reference
                     'git_exe': default_conf.get('git_exe', '', raw=True),
                     'use_uv': get_bool('use_uv', True),
-                    'channel_url': default_conf.get('channel_url', DEFAULT_CHANNEL),
+                    'channel_url': normalize_channel_url(default_conf.get('channel_url', DEFAULT_CHANNEL)),
                     'default_cache_as_channel_url': get_bool('default_cache_as_channel_url', False),
                     'share_option': default_conf.get('share_option', 'all').lower(),
                     'bypass_ssl': get_bool('bypass_ssl', False),
@@ -2089,25 +2122,9 @@ def execute_install_script(url, repo_path, lazy_mode=False, instant_execution=Fa
             pip_fixer = manager_util.PIPFixer(manager_util.get_installed_packages(), context.comfy_path, context.manager_files_path)
             with open(requirements_path, "r") as requirements_file:
                 for line in requirements_file:
-                    #handle comments
-                    if '#' in line:
-                        if line.strip()[0] == '#':
-                            print("Line is comment...skipping")
-                            continue
-                        else:
-                            line = line.split('#')[0].strip()
-
-                    package_name = remap_pip_package(line.strip())
-
-                    if package_name and not package_name.startswith('#'):
-                        if '--index-url' in package_name:
-                            s = package_name.split('--index-url')
-                            install_cmd = manager_util.make_pip_cmd(["install", s[0].strip(), '--index-url', s[1].strip()])
-                        else:
-                            install_cmd = manager_util.make_pip_cmd(["install", package_name])
-
-                        if package_name.strip() != "" and not package_name.startswith('#'):
-                            try_install_script(url, repo_path, install_cmd, instant_execution=instant_execution)
+                    install_args = manager_util.pip_install_args(line, cm_global.pip_overrides)
+                    if install_args:
+                        try_install_script(url, repo_path, manager_util.make_pip_cmd(["install", *install_args]), instant_execution=instant_execution)
             pip_fixer.fix_broken()
 
         if os.path.exists(install_script_path):
@@ -2123,6 +2140,10 @@ def install_manager_requirements(repo_path):
     Install packages from manager_requirements.txt if it exists.
     This is specifically for ComfyUI's manager_requirements.txt.
     """
+    if os.environ.get("COMFYUI_MANAGER_SKIP_MANAGER_REQUIREMENTS", "").lower() in ("1", "true", "yes"):
+        logging.info("[ComfyUI-Manager] Skipping manager_requirements.txt install (COMFYUI_MANAGER_SKIP_MANAGER_REQUIREMENTS set)")
+        return
+
     manager_requirements_path = os.path.join(repo_path, "manager_requirements.txt")
     if not os.path.exists(manager_requirements_path):
         return
@@ -2130,13 +2151,9 @@ def install_manager_requirements(repo_path):
     logging.info("[ComfyUI-Manager] Installing manager_requirements.txt")
     with open(manager_requirements_path, "r") as f:
         for line in f:
-            line = line.strip()
-            if line and not line.startswith('#'):
-                if '#' in line:
-                    line = line.split('#')[0].strip()
-                if line:
-                    install_cmd = manager_util.make_pip_cmd(["install", line])
-                    subprocess.run(install_cmd)
+            install_args = manager_util.pip_install_args(line, {})
+            if install_args:
+                subprocess.run(manager_util.make_pip_cmd(["install", *install_args]))
 
 
 def git_repo_update_check_with(path):
@@ -2347,19 +2364,14 @@ def git_pull(path):
 
 
 async def get_data_by_mode(mode, filename, channel_url=None):
-    if channel_url in get_channel_dict():
-        channel_url = get_channel_dict()[channel_url]
-
     try:
         local_uri = os.path.join(manager_util.comfyui_manager_path, filename)
 
         if mode == "local":
             json_obj = await manager_util.get_data(local_uri)
         else:
-            if channel_url is None:
-                uri = get_config()['channel_url'] + '/' + filename
-            else:
-                uri = channel_url + '/' + filename
+            channel_url = normalize_channel(channel_url) or get_config()['channel_url']
+            uri = channel_url + '/' + filename
 
             cache_uri = str(manager_util.simple_hash(uri))+'_'+filename
             cache_uri = os.path.join(manager_util.cache_dir, cache_uri)
@@ -2484,70 +2496,6 @@ def gitclone_uninstall(files):
             return False
 
     print("Uninstallation was successful.")
-    return True
-
-
-def gitclone_set_active(files, is_disable):
-    import os
-
-    if is_disable:
-        action_name = "Disable"
-    else:
-        action_name = "Enable"
-
-    print(f"{action_name}: {files}")
-    for url in files:
-        if url.endswith("/"):
-            url = url[:-1]
-        try:
-            for custom_nodes_dir in get_custom_nodes_paths():
-                dir_name:str = os.path.splitext(os.path.basename(url))[0].replace(".git", "")
-                dir_path = os.path.join(custom_nodes_dir, dir_name)
-
-                # safety check
-                if dir_path == '/' or dir_path[1:] == ":/" or dir_path == '':
-                    print(f"{action_name}(git-clone) error: invalid path '{dir_path}' for '{url}'")
-                    return False
-
-                if is_disable:
-                    current_path = dir_path
-                    base_path = extract_base_custom_nodes_dir(current_path)
-                    new_path = os.path.join(base_path, ".disabled", dir_name)
-
-                    if not os.path.exists(current_path):
-                        continue
-                else:
-                    current_path1 = os.path.join(get_default_custom_nodes_path(), ".disabled", dir_name)
-                    current_path2 = dir_path + ".disabled"
-
-                    if os.path.exists(current_path1):
-                        current_path = current_path1
-                    elif os.path.exists(current_path2):
-                        current_path = current_path2
-                    else:
-                        continue
-
-                    base_path = extract_base_custom_nodes_dir(current_path)
-                    new_path = os.path.join(base_path, dir_name)
-
-                shutil.move(current_path, new_path)
-
-                if is_disable:
-                    if os.path.exists(os.path.join(new_path, "disable.py")):
-                        disable_script = [sys.executable, "disable.py"]
-                        try_install_script(url, new_path, disable_script)
-                else:
-                    if os.path.exists(os.path.join(new_path, "enable.py")):
-                        enable_script = [sys.executable, "enable.py"]
-                        try_install_script(url, new_path, enable_script)
-
-                break  # for safety
-
-        except Exception as e:
-            print(f"{action_name}(git-clone) error: {url} / {e}", file=sys.stderr)
-            return False
-
-    print(f"{action_name} was successful.")
     return True
 
 
@@ -2720,11 +2668,11 @@ def lookup_installed_custom_nodes_legacy(repo_name):
 
 
 def simple_check_custom_node(url):
-    dir_name = os.path.splitext(os.path.basename(url))[0].replace(".git", "")
-    dir_path = os.path.join(get_default_custom_nodes_path(), dir_name)
-    if os.path.exists(dir_path):
+    cnr = unified_manager.get_cnr_by_repo(url)
+    node_id = cnr['id'] if cnr else unknown_node_id(url)
+    if unified_manager.is_enabled(node_id):
         return 'installed'
-    elif os.path.exists(dir_path+'.disabled'):
+    elif unified_manager.installed_folders_of(node_id):
         return 'disabled'
 
     return 'not-installed'
@@ -2824,6 +2772,9 @@ async def get_current_snapshot(custom_nodes_only = False):
                     else:
                         commit_hash = git_utils.get_commit_hash(fullpath)
                         url = git_utils.git_url(fullpath)
+                        # of two clones of a repository, the enabled one is what a restore brings back
+                        if is_disabled and url in git_custom_nodes:
+                            continue
                         git_custom_nodes[url] = dict(hash=commit_hash, disabled=is_disabled)
                 except Exception:
                     print(f"Failed to extract snapshots for the custom node '{path}'.")
@@ -3311,10 +3262,14 @@ async def restore_snapshot(snapshot_path, git_helper_extras=None):
 
             norm_k = git_utils.normalize_url(k)
 
-            # a node pack saved at a version of the registry has the clone it keeps disabled as a git entry
+            # a clone saved as disabled is left out: the restore then disables it, leaves it disabled or does not clone it.
+            # A nodepack saved at a version of the registry has such a clone, which is restored when that version could not be
             cnr = unified_manager.repo_cnr_map.get(norm_k)
             version = (cnr_info or {}).get(cnr['id']) if cnr is not None else None
-            if version is not None and unified_manager.is_enabled(cnr['id'], 'cnr') and f"{cnr['id']}@{version}" not in failed:
+            if version is None:
+                if v.get('disabled'):
+                    continue
+            elif unified_manager.is_enabled(cnr['id'], 'cnr') and f"{cnr['id']}@{version}" not in failed:
                 continue
 
             git_info[norm_k] = v

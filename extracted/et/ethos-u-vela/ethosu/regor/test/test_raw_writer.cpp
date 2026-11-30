@@ -18,9 +18,12 @@
 
 #include "common/common.hpp"
 
+#include "compiler/graph_builder.hpp"
 #include "compiler/quantization.hpp"
 #include "compiler/raw_writer.hpp"
+#include "include/regor_interface.hpp"
 #include "tflite/tflite_schema_generated.hpp"
+#include "util.hpp"
 
 #include <flatbuffers/flatbuffers.h>
 #include <catch_all.hpp>
@@ -56,6 +59,9 @@ TEST_CASE("raw_writer - metadata")
     const auto inputNoQuant = std::make_shared<Tensor>("input_2", DataType::Int8, Shape({2, 3, 4, 5, 6, 7}));
     const auto output = std::make_shared<Tensor>("output_1", DataType::Int8, Shape({3, 4, 5, 6, 7, 8}));
     const auto variable = std::make_shared<Tensor>("variable_1", DataType::Int8, Shape({4, 5, 6, 7, 8, 9}));
+    std::vector<uint8_t> variableData(variable->StorageShape().Elements(), 1);
+    variable->SetBuffer(std::make_shared<Buffer>(std::vector<uint8_t>(variableData)));
+    variable->SetHasInitialData(true);
     REQUIRE_FALSE(input->IsConstant());
     REQUIRE_FALSE(inputNoQuant->IsConstant());
     REQUIRE_FALSE(output->IsConstant());
@@ -324,6 +330,7 @@ TEST_CASE("raw_writer - metadata")
         std::copy_n(data.get(), sizeof(header), reinterpret_cast<uint8_t *>(&header));
         REQUIRE(header.type == regor_raw_tensor_header_t::RAW_TENSOR_TYPE_VARIABLE);
         REQUIRE((header.flags & REGOR_RAW_TENSOR_FLAG_HAS_QUANTIZATION) != 0);
+        REQUIRE((header.flags & REGOR_RAW_TENSOR_FLAG_HAS_DATA) != 0);
         REQUIRE(header.tensor.variable.size == 4 * 5 * 6 * 7 * 8 * 9);
         REQUIRE(header.tensor.variable.region == 1);
         REQUIRE(header.tensor.variable.address == 111);
@@ -344,7 +351,203 @@ TEST_CASE("raw_writer - metadata")
         const auto *zeroPoints = reinterpret_cast<const int32_t *>(scales + count);
         REQUIRE(scales[0] == Catch::Approx(5.0f));
         REQUIRE(zeroPoints[0] == 0);
+
+        // Initial data follows the quantization payload
+        const size_t dataOffset = sizeof(regor_raw_tensor_header_t) + expectedQuantBytes(count);
+        REQUIRE(blobs[7].second == dataOffset + variableData.size());
+        REQUIRE(std::equal(variableData.begin(), variableData.end(), data.get() + dataOffset));
     }
+}
+
+using RawBlobs = std::vector<std::pair<std::unique_ptr<const uint8_t[]>, size_t>>;
+
+static RawBlobs SerialiseVariables(const std::vector<std::pair<std::shared_ptr<Tensor>, MemUsageAddress>> &variables)
+{
+    std::vector<uint8_t> commandStreamData = {'C', 'O', 'P', '1'};
+    const auto commandStream = std::make_shared<Tensor>(
+        "command_stream", DataType::Int8, Shape(4), std::make_shared<Buffer>(std::move(commandStreamData)));
+    std::vector<uint8_t> readOnlyData = {1};
+    const auto readOnly = std::make_shared<Tensor>("read_only", DataType::Int8, Shape(1), std::make_shared<Buffer>(std::move(readOnlyData)));
+    const auto scratch = std::make_shared<Tensor>("scratch", DataType::Int8, Shape(1, 6));
+    const auto scratchFast = std::make_shared<Tensor>("scratch_fast", DataType::Int8, Shape(1, 7));
+
+    auto op = std::make_shared<Operation>(OpType::CustomNpuOp);
+    op->ConnectInput(MakeTensorUsage(TensorUsage::Params, 0), commandStream);
+    op->ConnectInput(MakeTensorUsage(TensorUsage::Params, 1), readOnly);
+    op->ConnectInput(MakeTensorUsage(TensorUsage::State, 0), scratch);
+    op->ConnectInput(MakeTensorUsage(TensorUsage::State, 1), scratchFast);
+
+    std::vector<std::unique_ptr<Graph>> graphs;
+    graphs.push_back(std::make_unique<Graph>(GraphNotation::TFLite));
+    std::vector<TensorAddressMap> addresses(1);
+    addresses[0][commandStream->Uid()] = {{MemUsage::None}, 0};
+    addresses[0][readOnly->Uid()] = {{MemUsage::ReadOnly}, 0};
+    addresses[0][scratch->Uid()] = {{MemUsage::FeatureMap}, 0};
+    addresses[0][scratchFast->Uid()] = {{MemUsage::Staging}, 0};
+    for ( size_t i = 0; i < variables.size(); i++ )
+    {
+        const auto &[variable, address] = variables[i];
+        op->ConnectOutput(MakeTensorUsage(TensorUsage::OFM, int(i)), variable);
+        graphs[0]->AddOutput(variable);
+        graphs[0]->AddPersistent(variable);
+        addresses[0][variable->Uid()] = address;
+    }
+
+    RawWriter writer;
+    return writer.Serialise(graphs, addresses);
+}
+
+static std::shared_ptr<Tensor> CreateVariable(const char *name, int elements, std::vector<uint8_t> initialData = {})
+{
+    auto tensor = std::make_shared<Tensor>(name, DataType::Int8, Shape(elements));
+    if ( !initialData.empty() )
+    {
+        tensor->SetBuffer(std::make_shared<Buffer>(std::move(initialData)));
+        tensor->SetHasInitialData(true);
+    }
+    return tensor;
+}
+
+static std::vector<const regor_raw_tensor_header_t *> FindVariables(const RawBlobs &blobs)
+{
+    std::vector<const regor_raw_tensor_header_t *> variables;
+    for ( const auto &blob : blobs )
+    {
+        const auto *header = reinterpret_cast<const regor_raw_tensor_header_t *>(blob.first.get());
+        if ( header->type == regor_raw_tensor_header_t::RAW_TENSOR_TYPE_VARIABLE ) variables.push_back(header);
+    }
+    return variables;
+}
+
+// Tests that each variable carries its own initial data, in either region
+TEST_CASE("raw_writer - variable initial data")
+{
+    const bool separate = GENERATE(false, true);
+    const MemUsage usage = separate ? MemUsage::Persistent : MemUsage::FeatureMap;
+    const auto stateA = CreateVariable("state_a", 4, {0xF0, 0xF1, 0xF2, 0xF3});
+    const auto stateB = CreateVariable("state_b", 2);
+
+    auto blobs = SerialiseVariables({{stateA, {{usage}, 0}}, {stateB, {{usage}, 8}}});
+    const auto variables = FindVariables(blobs);
+    REQUIRE(variables.size() == 2);
+    REQUIRE(blobs.size() == 6);
+
+    const auto *a = variables[0];
+    REQUIRE((a->flags & REGOR_RAW_TENSOR_FLAG_HAS_DATA) != 0);
+    REQUIRE((a->flags & REGOR_RAW_TENSOR_FLAG_HAS_QUANTIZATION) == 0);
+    REQUIRE(a->tensor.variable.region == (separate ? 5 : 1));
+    REQUIRE(a->tensor.variable.address == 0);
+    REQUIRE(a->tensor.variable.size == 4);
+    REQUIRE(blobs[4].second == sizeof(regor_raw_tensor_header_t) + 4);
+    const auto *data = reinterpret_cast<const uint8_t *>(a) + sizeof(regor_raw_tensor_header_t);
+    REQUIRE(std::vector<uint8_t>(data, data + 4) == std::vector<uint8_t>{0xF0, 0xF1, 0xF2, 0xF3});
+
+    const auto *b = variables[1];
+    REQUIRE((b->flags & REGOR_RAW_TENSOR_FLAG_HAS_DATA) == 0);
+    REQUIRE(b->tensor.variable.region == (separate ? 5 : 1));
+    REQUIRE(b->tensor.variable.address == 8);
+    REQUIRE(blobs[5].second == sizeof(regor_raw_tensor_header_t));
+}
+
+TEST_CASE("raw_writer - variable initial data larger than the tensor is truncated")
+{
+    const auto state = CreateVariable("state", 4, {1, 2, 3, 4, 5, 6, 7, 8});
+    auto blobs = SerialiseVariables({{state, {{MemUsage::Persistent}, 0}}});
+    const auto variables = FindVariables(blobs);
+    REQUIRE(variables.size() == 1);
+    REQUIRE(variables[0]->tensor.variable.size == 4);
+    REQUIRE(blobs.back().second == sizeof(regor_raw_tensor_header_t) + 4);
+    const auto *data = reinterpret_cast<const uint8_t *>(variables[0]) + sizeof(regor_raw_tensor_header_t);
+    REQUIRE(std::vector<uint8_t>(data, data + 4) == std::vector<uint8_t>{1, 2, 3, 4});
+}
+
+TEST_CASE("raw_writer - variable initial data smaller than the tensor is rejected")
+{
+    const auto state = CreateVariable("state", 4, {1, 2});
+    REQUIRE_THROWS_AS(SerialiseVariables({{state, {{MemUsage::Persistent}, 0}}}), std::invalid_argument);
+}
+
+// Compiles y = var; var = x through the public API, as the TOSA reader builds it
+TEST_CASE("raw_writer - variable initial data end to end")
+{
+    const bool separate = GENERATE(false, true);
+    regor_context_t ctx;
+    REQUIRE(regor_create(&ctx, REGOR_ARCH_ETHOSU85) == 1);
+    const std::string system = TestConfig(256);
+    REQUIRE(regor_set_system_config(ctx, system.c_str(), system.size()) == 1);
+    std::string options = "[compiler]\noutput_format=Raw\n";
+    if ( separate ) options += "[scheduler]\nseparate_persistent_region=true\n";
+    REQUIRE(regor_set_compiler_options(ctx, options.c_str(), options.size()) == 1);
+
+    auto *builder = static_cast<GraphBuilder *>(regor_get_graph_builder(ctx, "main"));
+    REQUIRE(builder);
+    REQUIRE(builder->RequireSyntaxVersion(GraphApi::VERSION_TOSA_1_00, GraphApi::PROFILE_INT));
+    const GraphApi::GraphShape shape{2, {1, 4}};
+    const auto layout = GraphApi::GraphTensorLayout::Linear;
+    const auto type = GraphApi::GraphDataType::Int8;
+    const int8_t initial[4] = {1, 2, 3, 4};
+    auto *buffer = builder->CreateBuffer(sizeof(initial), GraphApi::BufferMapping::Allocate, initial);
+    auto *varRead = builder->CreateTensor("var", shape, layout, type, buffer);
+    builder->AddPersistent(varRead);
+    auto *varWrite = builder->CreateTensor("var", shape, layout, type, nullptr);
+    builder->AddPersistent(varWrite);
+    builder->AddOutput(varWrite);
+    auto *x = builder->CreateTensor("x", shape, layout, type, nullptr);
+    auto *y = builder->CreateTensor("y", shape, layout, type, nullptr);
+
+    auto *read = builder->CreateOp(tosa::Op::VARIABLE_READ, nullptr);
+    builder->Set(read, GraphApi::OpAttr::VARIABLE_NAME, "var");
+    builder->AddInput(read, GraphApi::GraphTensorUsage::IFM, varRead);
+    builder->AddOutput(read, GraphApi::GraphTensorUsage::OFM, y);
+    auto *write = builder->CreateOp(tosa::Op::VARIABLE_WRITE, nullptr);
+    builder->Set(write, GraphApi::OpAttr::VARIABLE_NAME, "var");
+    builder->AddInput(write, GraphApi::GraphTensorUsage::IFM, x);
+    builder->AddOutput(write, GraphApi::GraphTensorUsage::OFM, varWrite);
+    builder->AddInput(x);
+    builder->AddOutput(y);
+
+    const int compiled = regor_compile(ctx, REGOR_INPUTFORMAT_GRAPHAPI, nullptr, 0, nullptr);
+    if ( !compiled )
+    {
+        char error[512];
+        size_t length = sizeof(error);
+        regor_get_error(ctx, error, &length);
+        FAIL(error);
+    }
+
+    // The read and write tensors of the variable each get a record, only the read tensor carries the initial data
+    std::vector<regor_raw_tensor_header_t> variables;
+    regor::IRegorBlob *blob = nullptr;
+    while ( regor_get_output(ctx, &blob) && blob )
+    {
+        int64_t size = 0;
+        const auto *data = static_cast<const uint8_t *>(blob->Map(size));
+        regor_raw_tensor_header_t header;
+        std::copy_n(data, sizeof(header), reinterpret_cast<uint8_t *>(&header));
+        if ( header.type == regor_raw_tensor_header_t::RAW_TENSOR_TYPE_VARIABLE )
+        {
+            REQUIRE(header.tensor.variable.region == (separate ? 5 : 1));
+            REQUIRE((header.flags & REGOR_RAW_TENSOR_FLAG_HAS_QUANTIZATION) == 0);
+            if ( variables.empty() )
+            {
+                REQUIRE((header.flags & REGOR_RAW_TENSOR_FLAG_HAS_DATA) != 0);
+                REQUIRE(size_t(size) == sizeof(header) + sizeof(initial));
+                REQUIRE(std::memcmp(data + sizeof(header), initial, sizeof(initial)) == 0);
+            }
+            else
+            {
+                REQUIRE((header.flags & REGOR_RAW_TENSOR_FLAG_HAS_DATA) == 0);
+                REQUIRE(size_t(size) == sizeof(header));
+            }
+            variables.push_back(header);
+        }
+        blob->Unmap(const_cast<uint8_t *>(data));
+        blob->Release();
+    }
+    regor_destroy(ctx);
+
+    REQUIRE(variables.size() == 2);
+    REQUIRE(variables[1].tensor.variable.address == variables[0].tensor.variable.address);
 }
 
 // Tests that we fail with a meaningful error message when raw writer encounters a passthrough op

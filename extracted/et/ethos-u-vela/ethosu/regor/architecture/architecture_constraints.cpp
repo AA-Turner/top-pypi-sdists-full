@@ -1,5 +1,5 @@
 //
-// SPDX-FileCopyrightText: Copyright 2025 Arm Limited and/or its affiliates <open-source-office@arm.com>
+// SPDX-FileCopyrightText: Copyright 2025-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 //
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -25,6 +25,11 @@ BEGIN_ENUM_TABLE(regor::ArchRequirement)
     ADD_ENUM_NAME(Tensor)
     ADD_ENUM_NAME(OpSubstitution)
     ADD_ENUM_NAME(Decompose)
+END_ENUM_TABLE()
+
+BEGIN_ENUM_TABLE(regor::ArchOptimisation)
+    ADD_ENUM_NAME(None)
+    ADD_ENUM_NAME(RemoveKernelStride)
 END_ENUM_TABLE()
 
 BEGIN_ENUM_TABLE(regor::ArchProperty)

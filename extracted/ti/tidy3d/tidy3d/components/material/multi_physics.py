@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pydantic import Field
 
@@ -13,9 +13,6 @@ from tidy3d.components.material.solver_types import (
 )
 from tidy3d.components.types.base import TYPE_TAG_STR
 from tidy3d.exceptions import AdjointError
-
-if TYPE_CHECKING:
-    from tidy3d.components.autograd.path_utils import AutogradRoute
 
 
 class MultiPhysicsMedium(Tidy3dBaseModel):
@@ -45,7 +42,7 @@ class MultiPhysicsMedium(Tidy3dBaseModel):
     ...         E_g=td.ConstantEnergyBandGap(eg=1.11),
     ...         mobility_n=td.CaugheyThomasMobility(
     ...             mu_min=52.2,
-    ...             mu=1471.0,
+    ...             mu=1417.0,
     ...             ref_N=9.68e16,
     ...             exp_N=0.68,
     ...             exp_1=-0.57,
@@ -88,10 +85,10 @@ class MultiPhysicsMedium(Tidy3dBaseModel):
     ... )
     """
 
-    name: str | None = Field(None, title="Name", description="Medium name")
+    name: str | None = Field(default=None, title="Name", description="Medium name")
 
     optical: OpticalMediumType | None = Field(
-        None,
+        default=None,
         title="Optical properties",
         description="Specifies optical properties.",
         discriminator=TYPE_TAG_STR,
@@ -104,20 +101,20 @@ class MultiPhysicsMedium(Tidy3dBaseModel):
     # )
 
     heat: HeatMediumType | None = Field(
-        None,
+        default=None,
         title="Heat properties",
         description="Specifies properties for Heat simulations.",
         discriminator=TYPE_TAG_STR,
     )
 
     charge: ChargeMediumType | None = Field(
-        None,
+        default=None,
         title="Charge properties",
         description="Specifies properties for Charge simulations.",
         discriminator=TYPE_TAG_STR,
     )
 
-    def _resolve_autograd_route(self, field_path: tuple[Any, ...]) -> AutogradRoute:
+    def _resolve_autograd_route(self, field_path: tuple[Any, ...]) -> None:
         """Reject native autograd routes through multiphysics media."""
         parameter = format_traced_path(tuple(field_path))
         raise AdjointError(
@@ -186,12 +183,12 @@ class MultiPhysicsMedium(Tidy3dBaseModel):
             "eps_model": self.optical,
             "n_cfl": self.optical,
             "allow_gain": self.optical,
+            "surface_impedance": self.optical,
         }
 
         if name == "_has_incompatibilities":
-            return (self.optical and self.optical._has_incompatibilities) or (
-                self.charge and self.charge._has_incompatibilities
-            )
+            # incompatibilities are optical properties; other media have none
+            return self.optical is not None and self.optical._has_incompatibilities
 
         if name in DELEGATED_ATTRIBUTES:
             sub = DELEGATED_ATTRIBUTES[name]

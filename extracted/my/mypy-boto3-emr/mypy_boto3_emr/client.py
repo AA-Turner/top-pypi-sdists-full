@@ -93,6 +93,8 @@ from .type_defs import (
     GetSessionOutputTypeDef,
     GetStudioSessionMappingInputTypeDef,
     GetStudioSessionMappingOutputTypeDef,
+    GetSystemTablesConfigurationInputTypeDef,
+    GetSystemTablesConfigurationOutputTypeDef,
     ListBootstrapActionsInputTypeDef,
     ListBootstrapActionsOutputTypeDef,
     ListClustersInputTypeDef,
@@ -128,6 +130,8 @@ from .type_defs import (
     PutAutoTerminationPolicyInputTypeDef,
     PutBlockPublicAccessConfigurationInputTypeDef,
     PutManagedScalingPolicyInputTypeDef,
+    PutSystemTablesConfigurationInputTypeDef,
+    PutSystemTablesConfigurationOutputTypeDef,
     RemoveAutoScalingPolicyInputTypeDef,
     RemoveAutoTerminationPolicyInputTypeDef,
     RemoveManagedScalingPolicyInputTypeDef,
@@ -161,10 +165,14 @@ __all__ = ("EMRClient",)
 
 
 class Exceptions(BaseClientExceptions):
+    AccessDeniedException: type[BotocoreClientError]
     ClientError: type[BotocoreClientError]
+    ConflictException: type[BotocoreClientError]
     InternalServerError: type[BotocoreClientError]
     InternalServerException: type[BotocoreClientError]
     InvalidRequestException: type[BotocoreClientError]
+    ThrottlingException: type[BotocoreClientError]
+    ValidationException: type[BotocoreClientError]
 
 
 class EMRClient(BaseClient):
@@ -499,6 +507,16 @@ class EMRClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_emr/client/#get_studio_session_mapping)
         """
 
+    def get_system_tables_configuration(
+        self, **kwargs: Unpack[GetSystemTablesConfigurationInputTypeDef]
+    ) -> GetSystemTablesConfigurationOutputTypeDef:
+        """
+        Returns the system tables configuration of your account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/emr/client/get_system_tables_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_emr/client/#get_system_tables_configuration)
+        """
+
     def list_bootstrap_actions(
         self, **kwargs: Unpack[ListBootstrapActionsInputTypeDef]
     ) -> ListBootstrapActionsOutputTypeDef:
@@ -705,6 +723,17 @@ class EMRClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/emr/client/put_managed_scaling_policy.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_emr/client/#put_managed_scaling_policy)
+        """
+
+    def put_system_tables_configuration(
+        self, **kwargs: Unpack[PutSystemTablesConfigurationInputTypeDef]
+    ) -> PutSystemTablesConfigurationOutputTypeDef:
+        """
+        Enables or disables system tables for one or more Amazon EMR platforms in your
+        account in the current Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/emr/client/put_system_tables_configuration.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_emr/client/#put_system_tables_configuration)
         """
 
     def remove_auto_scaling_policy(

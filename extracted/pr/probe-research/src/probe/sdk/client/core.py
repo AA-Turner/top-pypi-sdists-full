@@ -21,7 +21,7 @@ from ..session_marker import SIGN_IN_HINT
 from ..delivery.outbox.drain.credentials import (
     CredentialSource,
     credential_fingerprint)
-from ..delivery.journal.journal import Journal
+from ..delivery.journal.journal import Journal, warn_if_on_network_drive
 from ..delivery.status_fields import StatusField
 from ..delivery.outbox.drainer import export_interval_from_env, pick_drainer
 
@@ -240,6 +240,10 @@ class CoreMixin:
             override = (os.environ.get("PROBE_OUTBOX_PRODUCER_ID") or "").strip()
             if override:
                 producer_id = override
+            if surface == Surface.SDK.value:
+                # A training process only: the drainer and the CLI stay quiet (R3 of #6098). Before
+                # registering, which waits on a held lock: a start stalled on NFS says why.
+                warn_if_on_network_drive(self.journal.dir)
             try:
                 self.journal.register_producer(producer_id, role=surface)
             except Exception:  # noqa: BLE001 -- accounting must never block writes

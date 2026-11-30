@@ -3363,7 +3363,8 @@ class RepositoriesApi:
         branch: Optional[StrictStr] = None,
         scanner: Optional[List[ScanLogScannerType]] = None,
         status: Optional[List[ScanLogStatus]] = None,
-        triggered_by: Optional[StrictStr] = None,
+        triggered_by_user_ids: Optional[List[StrictStr]] = None,
+        triggered_by_token_ids: Optional[List[StrictStr]] = None,
         var_from: Optional[datetime] = None,
         to: Optional[datetime] = None,
         page_number: Optional[Annotated[int, Field(le=2147483647, strict=True, ge=1)]] = None,
@@ -3383,7 +3384,7 @@ class RepositoriesApi:
     ) -> ScanNowHistoryPage:
         """Get repository scan history
 
-        Requires trigger:scan_now, Scan now enabled for the tenant, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. Request status, including completed results, remains available without Scan Log access.
+        Requires trigger:scan_now, Scan Now enabled, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name. triggeredByUserIds matches both UI and token-triggered scans; triggeredByTokenIds matches tokens. IDs match exactly, ignoring case and surrounding whitespace. Values within a list are ORed; supplying both lists requires both to match (AND).
 
         :param repository_id: (required)
         :type repository_id: str
@@ -3393,8 +3394,10 @@ class RepositoriesApi:
         :type scanner: List[ScanLogScannerType]
         :param status:
         :type status: List[ScanLogStatus]
-        :param triggered_by:
-        :type triggered_by: str
+        :param triggered_by_user_ids:
+        :type triggered_by_user_ids: List[str]
+        :param triggered_by_token_ids:
+        :type triggered_by_token_ids: List[str]
         :param var_from:
         :type var_from: datetime
         :param to:
@@ -3430,7 +3433,8 @@ class RepositoriesApi:
             branch=branch,
             scanner=scanner,
             status=status,
-            triggered_by=triggered_by,
+            triggered_by_user_ids=triggered_by_user_ids,
+            triggered_by_token_ids=triggered_by_token_ids,
             var_from=var_from,
             to=to,
             page_number=page_number,
@@ -3465,7 +3469,8 @@ class RepositoriesApi:
         branch: Optional[StrictStr] = None,
         scanner: Optional[List[ScanLogScannerType]] = None,
         status: Optional[List[ScanLogStatus]] = None,
-        triggered_by: Optional[StrictStr] = None,
+        triggered_by_user_ids: Optional[List[StrictStr]] = None,
+        triggered_by_token_ids: Optional[List[StrictStr]] = None,
         var_from: Optional[datetime] = None,
         to: Optional[datetime] = None,
         page_number: Optional[Annotated[int, Field(le=2147483647, strict=True, ge=1)]] = None,
@@ -3485,7 +3490,7 @@ class RepositoriesApi:
     ) -> ApiResponse[ScanNowHistoryPage]:
         """Get repository scan history
 
-        Requires trigger:scan_now, Scan now enabled for the tenant, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. Request status, including completed results, remains available without Scan Log access.
+        Requires trigger:scan_now, Scan Now enabled, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name. triggeredByUserIds matches both UI and token-triggered scans; triggeredByTokenIds matches tokens. IDs match exactly, ignoring case and surrounding whitespace. Values within a list are ORed; supplying both lists requires both to match (AND).
 
         :param repository_id: (required)
         :type repository_id: str
@@ -3495,8 +3500,10 @@ class RepositoriesApi:
         :type scanner: List[ScanLogScannerType]
         :param status:
         :type status: List[ScanLogStatus]
-        :param triggered_by:
-        :type triggered_by: str
+        :param triggered_by_user_ids:
+        :type triggered_by_user_ids: List[str]
+        :param triggered_by_token_ids:
+        :type triggered_by_token_ids: List[str]
         :param var_from:
         :type var_from: datetime
         :param to:
@@ -3532,7 +3539,8 @@ class RepositoriesApi:
             branch=branch,
             scanner=scanner,
             status=status,
-            triggered_by=triggered_by,
+            triggered_by_user_ids=triggered_by_user_ids,
+            triggered_by_token_ids=triggered_by_token_ids,
             var_from=var_from,
             to=to,
             page_number=page_number,
@@ -3567,7 +3575,8 @@ class RepositoriesApi:
         branch: Optional[StrictStr] = None,
         scanner: Optional[List[ScanLogScannerType]] = None,
         status: Optional[List[ScanLogStatus]] = None,
-        triggered_by: Optional[StrictStr] = None,
+        triggered_by_user_ids: Optional[List[StrictStr]] = None,
+        triggered_by_token_ids: Optional[List[StrictStr]] = None,
         var_from: Optional[datetime] = None,
         to: Optional[datetime] = None,
         page_number: Optional[Annotated[int, Field(le=2147483647, strict=True, ge=1)]] = None,
@@ -3587,7 +3596,7 @@ class RepositoriesApi:
     ) -> RESTResponseType:
         """Get repository scan history
 
-        Requires trigger:scan_now, Scan now enabled for the tenant, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. Request status, including completed results, remains available without Scan Log access.
+        Requires trigger:scan_now, Scan Now enabled, and Scan Log enabled for the caller. Returns 403 when either feature is disabled. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name. triggeredByUserIds matches both UI and token-triggered scans; triggeredByTokenIds matches tokens. IDs match exactly, ignoring case and surrounding whitespace. Values within a list are ORed; supplying both lists requires both to match (AND).
 
         :param repository_id: (required)
         :type repository_id: str
@@ -3597,8 +3606,10 @@ class RepositoriesApi:
         :type scanner: List[ScanLogScannerType]
         :param status:
         :type status: List[ScanLogStatus]
-        :param triggered_by:
-        :type triggered_by: str
+        :param triggered_by_user_ids:
+        :type triggered_by_user_ids: List[str]
+        :param triggered_by_token_ids:
+        :type triggered_by_token_ids: List[str]
         :param var_from:
         :type var_from: datetime
         :param to:
@@ -3634,7 +3645,8 @@ class RepositoriesApi:
             branch=branch,
             scanner=scanner,
             status=status,
-            triggered_by=triggered_by,
+            triggered_by_user_ids=triggered_by_user_ids,
+            triggered_by_token_ids=triggered_by_token_ids,
             var_from=var_from,
             to=to,
             page_number=page_number,
@@ -3664,7 +3676,8 @@ class RepositoriesApi:
         branch,
         scanner,
         status,
-        triggered_by,
+        triggered_by_user_ids,
+        triggered_by_token_ids,
         var_from,
         to,
         page_number,
@@ -3680,6 +3693,8 @@ class RepositoriesApi:
         _collection_formats: Dict[str, str] = {
             'scanner': 'multi',
             'status': 'multi',
+            'triggeredByUserIds': 'multi',
+            'triggeredByTokenIds': 'multi',
         }
 
         _path_params: Dict[str, str] = {}
@@ -3707,9 +3722,13 @@ class RepositoriesApi:
             
             _query_params.append(('status', status))
             
-        if triggered_by is not None:
+        if triggered_by_user_ids is not None:
             
-            _query_params.append(('triggeredBy', triggered_by))
+            _query_params.append(('triggeredByUserIds', triggered_by_user_ids))
+            
+        if triggered_by_token_ids is not None:
+            
+            _query_params.append(('triggeredByTokenIds', triggered_by_token_ids))
             
         if var_from is not None:
             if isinstance(var_from, datetime):
@@ -3803,7 +3822,7 @@ class RepositoriesApi:
     ) -> ScanNowRequestResponse:
         """Request a repository scan
 
-        Requires trigger:scan_now and the tenant Scan now flag. Scans idle enabled, licensed targets, including tracked branches; targets already running are skipped. Returns 202 for a new request with skippedTargets (entity ID, entity type, branch, reason AlreadyRunning), or 200 with alreadyRunning for an existing request whose original skipped targets are unavailable (skippedTargets is null). A release gate must check the new trigger response for skipped targets before polling; Completed only covers submitted targets. Returns 409 with reason NoIdleTargets and unchanged limits when every eligible target is busy; no request or quota charge is created. Defaults: 10 requests per repository and 500 per tenant per UTC day. Trigger responses include X-ScanNow-Limit, X-ScanNow-Remaining and X-ScanNow-Reset (Unix seconds); 429 also includes Retry-After (seconds). Temporary active-target lookup failures are retried up to three attempts (3 seconds per attempt); exhaustion returns 503 with reason ScanStateUnavailable, null scanRequestId and Retry-After (seconds), without a quota charge. Non-transient lookup failures return 500 with reason InternalError and null scanRequestId. Poll the returned request ID every 30 seconds or more after a release. Quota is refunded only when every target is confirmed unpublished or all requested scanners were rejected or covered. Partial publication failures and uncertain delivery remain charged. Publication errors return 500 with reason InternalError and scanRequestId; accepted or uncertain targets can still be polled using that ID. A timeout alone does not refund quota.
+        Requires trigger:scan_now and Scan Now enabled. Scans idle enabled, licensed targets, including tracked branches. Returns 202 with status Pending for a new request, 200 with alreadyRunning, the existing request ID, repository, actor, request time and limits (without execution status or targets), or 409 if all targets are busy. A 409 creates no request and consumes no quota. Check skippedTargets: completion covers submitted targets only. Poll status no more often than every 30 seconds. Quota-bearing trigger responses include X-ScanNow-Limit and X-ScanNow-Remaining for the binding repository or tenant quota, and X-ScanNow-Reset as a Unix timestamp. Limits are configurable; use the response values. A 429 includes Retry-After until quota resets. A temporary 503 (ScanStateUnavailable) means scan state could not be checked; retry the trigger after the delay in Retry-After. If a 500 response contains scanRequestId, poll that request because some targets may have been submitted. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name.
 
         :param repository_id: (required)
         :type repository_id: str
@@ -3879,7 +3898,7 @@ class RepositoriesApi:
     ) -> ApiResponse[ScanNowRequestResponse]:
         """Request a repository scan
 
-        Requires trigger:scan_now and the tenant Scan now flag. Scans idle enabled, licensed targets, including tracked branches; targets already running are skipped. Returns 202 for a new request with skippedTargets (entity ID, entity type, branch, reason AlreadyRunning), or 200 with alreadyRunning for an existing request whose original skipped targets are unavailable (skippedTargets is null). A release gate must check the new trigger response for skipped targets before polling; Completed only covers submitted targets. Returns 409 with reason NoIdleTargets and unchanged limits when every eligible target is busy; no request or quota charge is created. Defaults: 10 requests per repository and 500 per tenant per UTC day. Trigger responses include X-ScanNow-Limit, X-ScanNow-Remaining and X-ScanNow-Reset (Unix seconds); 429 also includes Retry-After (seconds). Temporary active-target lookup failures are retried up to three attempts (3 seconds per attempt); exhaustion returns 503 with reason ScanStateUnavailable, null scanRequestId and Retry-After (seconds), without a quota charge. Non-transient lookup failures return 500 with reason InternalError and null scanRequestId. Poll the returned request ID every 30 seconds or more after a release. Quota is refunded only when every target is confirmed unpublished or all requested scanners were rejected or covered. Partial publication failures and uncertain delivery remain charged. Publication errors return 500 with reason InternalError and scanRequestId; accepted or uncertain targets can still be polled using that ID. A timeout alone does not refund quota.
+        Requires trigger:scan_now and Scan Now enabled. Scans idle enabled, licensed targets, including tracked branches. Returns 202 with status Pending for a new request, 200 with alreadyRunning, the existing request ID, repository, actor, request time and limits (without execution status or targets), or 409 if all targets are busy. A 409 creates no request and consumes no quota. Check skippedTargets: completion covers submitted targets only. Poll status no more often than every 30 seconds. Quota-bearing trigger responses include X-ScanNow-Limit and X-ScanNow-Remaining for the binding repository or tenant quota, and X-ScanNow-Reset as a Unix timestamp. Limits are configurable; use the response values. A 429 includes Retry-After until quota resets. A temporary 503 (ScanStateUnavailable) means scan state could not be checked; retry the trigger after the delay in Retry-After. If a 500 response contains scanRequestId, poll that request because some targets may have been submitted. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name.
 
         :param repository_id: (required)
         :type repository_id: str
@@ -3955,7 +3974,7 @@ class RepositoriesApi:
     ) -> RESTResponseType:
         """Request a repository scan
 
-        Requires trigger:scan_now and the tenant Scan now flag. Scans idle enabled, licensed targets, including tracked branches; targets already running are skipped. Returns 202 for a new request with skippedTargets (entity ID, entity type, branch, reason AlreadyRunning), or 200 with alreadyRunning for an existing request whose original skipped targets are unavailable (skippedTargets is null). A release gate must check the new trigger response for skipped targets before polling; Completed only covers submitted targets. Returns 409 with reason NoIdleTargets and unchanged limits when every eligible target is busy; no request or quota charge is created. Defaults: 10 requests per repository and 500 per tenant per UTC day. Trigger responses include X-ScanNow-Limit, X-ScanNow-Remaining and X-ScanNow-Reset (Unix seconds); 429 also includes Retry-After (seconds). Temporary active-target lookup failures are retried up to three attempts (3 seconds per attempt); exhaustion returns 503 with reason ScanStateUnavailable, null scanRequestId and Retry-After (seconds), without a quota charge. Non-transient lookup failures return 500 with reason InternalError and null scanRequestId. Poll the returned request ID every 30 seconds or more after a release. Quota is refunded only when every target is confirmed unpublished or all requested scanners were rejected or covered. Partial publication failures and uncertain delivery remain charged. Publication errors return 500 with reason InternalError and scanRequestId; accepted or uncertain targets can still be polled using that ID. A timeout alone does not refund quota.
+        Requires trigger:scan_now and Scan Now enabled. Scans idle enabled, licensed targets, including tracked branches. Returns 202 with status Pending for a new request, 200 with alreadyRunning, the existing request ID, repository, actor, request time and limits (without execution status or targets), or 409 if all targets are busy. A 409 creates no request and consumes no quota. Check skippedTargets: completion covers submitted targets only. Poll status no more often than every 30 seconds. Quota-bearing trigger responses include X-ScanNow-Limit and X-ScanNow-Remaining for the binding repository or tenant quota, and X-ScanNow-Reset as a Unix timestamp. Limits are configurable; use the response values. A 429 includes Retry-After until quota resets. A temporary 503 (ScanStateUnavailable) means scan state could not be checked; retry the trigger after the delay in Retry-After. If a 500 response contains scanRequestId, poll that request because some targets may have been submitted. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name.
 
         :param repository_id: (required)
         :type repository_id: str
@@ -4617,6 +4636,7 @@ class RepositoriesApi:
     ) -> ScanNowStatus:
         """Get a scan request
 
+        Returns Pending, InProgress, Completed, CompletedWithFailures, or Failed. Poll while Pending or InProgress. Request status does not require Scan Log access. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name.
 
         :param scan_request_id: (required)
         :type scan_request_id: UUID
@@ -4686,6 +4706,7 @@ class RepositoriesApi:
     ) -> ApiResponse[ScanNowStatus]:
         """Get a scan request
 
+        Returns Pending, InProgress, Completed, CompletedWithFailures, or Failed. Poll while Pending or InProgress. Request status does not require Scan Log access. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name.
 
         :param scan_request_id: (required)
         :type scan_request_id: UUID
@@ -4755,6 +4776,7 @@ class RepositoriesApi:
     ) -> RESTResponseType:
         """Get a scan request
 
+        Returns Pending, InProgress, Completed, CompletedWithFailures, or Failed. Poll while Pending or InProgress. Request status does not require Scan Log access. triggeredBy.name is the current user name, or null if unresolved. For ApiToken, triggeredBy.id is the token ID and name is the token owner's name, not the token name.
 
         :param scan_request_id: (required)
         :type scan_request_id: UUID

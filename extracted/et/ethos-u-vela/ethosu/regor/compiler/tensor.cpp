@@ -56,7 +56,7 @@ BufferView Tensor::View() const
 
 bool Tensor::IsConstant() const
 {
-    return _buffer && _buffer->Size();
+    return _buffer && _buffer->Size() && !_hasInitialData;
 }
 
 void Tensor::Reshape(const Shape &shape)

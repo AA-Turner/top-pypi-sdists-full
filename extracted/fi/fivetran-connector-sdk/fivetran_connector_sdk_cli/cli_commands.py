@@ -94,8 +94,8 @@ def _deploy_connector(project_path: Optional[str], deploy_key: str, group: str, 
     """
     options = options or DeployOptions()
     (configuration, config_path, python_version, prompt_mode, naming, proxy_id, proxy_host_config_key,
-     target_package_id) = (options.configuration, options.config_path, options.python_version, options.prompt_mode,
-                            options.naming, options.proxy_id, options.proxy_host_config_key, options.target_package_id)
+     target_package_id, start_sync) = (options.configuration, options.config_path, options.python_version, options.prompt_mode,
+                            options.naming, options.proxy_id, options.proxy_host_config_key, options.target_package_id, options.start_sync)
     constants.EXECUTED_VIA_CLI = True
     print_library_log("executing deploy:")
     deploy_cmd = f"fivetran deploy --destination {group} --connection {connection} --api-key {deploy_key[0:8]}******** "
@@ -113,6 +113,8 @@ def _deploy_connector(project_path: Optional[str], deploy_key: str, group: str, 
         deploy_cmd += f"--naming {format_naming_for_display(naming)} "
     if target_package_id:
         deploy_cmd += f"--package-id {target_package_id} "
+    if start_sync:
+        deploy_cmd += "--start-sync "
     if prompt_mode.value:
         deploy_cmd += prompt_mode.value
     print_library_log(deploy_cmd)
@@ -196,9 +198,11 @@ def _deploy_connector(project_path: Optional[str], deploy_key: str, group: str, 
             else:
                 print_library_log(f"updating connection {connection} in group {group_name}", log_icon=Logging.LogIcon.STEP)
             package_id = target_package_id or package_project(project_path, deploy_key, configuration_form_method)
-            response = update_connection(connection_id, connection, group_name, connection_config, package_id, deploy_key, hd_agent_id, proxy_id)
+            # None leaves the existing pause state unchanged (PATCH omits the field); start_sync activates it
+            response = update_connection(connection_id, connection, group_name, connection_config, package_id, deploy_key, hd_agent_id, proxy_id, paused=False if start_sync else None)
             handle_connection_response(response, package_id, deploy_key, HTTPStatus.OK.value, is_new_connection=False,
-                                       connection_id=connection_id, cleanup_package_on_failure=not bool(target_package_id))
+                                       connection_id=connection_id, cleanup_package_on_failure=not bool(target_package_id),
+                                       start_sync=start_sync)
             if target_package_id and left_shared_package_group:
                 print_library_log(
                     f"connection '{connection}' left previous package group '{current_package_id}'",
@@ -214,9 +218,9 @@ def _deploy_connector(project_path: Optional[str], deploy_key: str, group: str, 
             print_library_log(
                 "set --python-version <version> in the deploy command or update it in your Fivetran dashboard")
         package_id = target_package_id or package_project(project_path, deploy_key, configuration_form_method)
-        response = create_connection(deploy_key, group_id, connection_config, hd_agent_id, package_id, naming, proxy_id)
+        response = create_connection(deploy_key, group_id, connection_config, hd_agent_id, package_id, naming, proxy_id, paused=not start_sync)
         handle_connection_response(response, package_id, deploy_key, HTTPStatus.CREATED.value, is_new_connection=True,
-                                   cleanup_package_on_failure=not bool(target_package_id))
+                                   cleanup_package_on_failure=not bool(target_package_id), start_sync=start_sync)
 
 def print_version():
     print_library_log("fivetran_connector_sdk " + __version__)
@@ -257,6 +261,7 @@ def _run_deploy_command(args, prompt_mode: PromptMode) -> None:
     get_state(args)
     naming = resolved["naming"]
     target_package_id = resolved["package_id"]
+    start_sync = args.start_sync
 
     connector_object = None
     if not target_package_id:
@@ -273,7 +278,7 @@ def _run_deploy_command(args, prompt_mode: PromptMode) -> None:
     options = DeployOptions(
         configuration=configuration, config_path=config_path, python_version=python_version,
         prompt_mode=prompt_mode, naming=naming, proxy_id=proxy_id, proxy_host_config_key=proxy_host_config_key,
-        target_package_id=target_package_id)
+        target_package_id=target_package_id, start_sync=start_sync)
 
     try:
         if target_package_id:

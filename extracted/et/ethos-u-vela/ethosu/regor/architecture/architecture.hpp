@@ -90,7 +90,7 @@ public:
     int ReadLatency() const { return _readLatencyCycles; }
     int WriteLatency() const { return _writeLatencyCycles; }
     Address SizeBytes() const { return _sizeBytes; }
-    int MaxBurstLength() const { return _maxBurstLengthBytes; }
+    int MaxBurstLengthBytes() const { return _maxBurstLengthBytes; }
     int PortsUsed() const { return _portsUsed; }
     int MaxReads() const { return _maxReads; }
     int MaxWrites() const { return _maxWrites; }
@@ -153,13 +153,14 @@ struct ArchitectureOpGroupQuery
 {
     struct TensorInfo
     {
-        UniqueId key;
-        DataType type;
+        UniqueId key = 0;
+        DataType type = DataType::None;
         Shape shape;
         TransposeType transpose;
         ReverseType reverse;
         bool isConst;
         bool isSliced;
+        bool IsSet() const { return type != DataType::None; }
     };
 
     OpType type;
@@ -176,6 +177,12 @@ struct ArchitectureOpGroupQuery
 class ArchitectureOpGroup
 {
 public:
+    enum class Result
+    {
+        Rejected = 0,
+        Added = 1,
+        Fused = 2,
+    };
     enum class Requirement
     {
         None = 0,
@@ -183,7 +190,7 @@ public:
     };
 
     virtual ~ArchitectureOpGroup() = default;
-    virtual int Add(const ArchitectureOpGroupQuery &op, const std::vector<int> &dependsOn = {}) = 0;
+    virtual Result Add(const ArchitectureOpGroupQuery &op, const std::vector<UniqueId> &dependsOn = {}) = 0;
     virtual bool NeedsAllocation(UniqueId tensorUID) = 0;
     virtual Flags<Requirement> Requirements() = 0;
 };
@@ -243,20 +250,6 @@ struct ElementAccess
     int64_t tmpRead = 0, tmpWrite = 0;
 };
 
-/// <summary>
-/// Information about feature maps which need to be accesses from memory
-/// </summary>
-struct FeatureMapRecord
-{
-    UniqueId opId;
-    TensorUsage usage;
-    Shape shape;
-    TensorFormat format;
-    ArchitectureMemory *memory;
-    ElementAccess *access = nullptr;
-};
-
-
 class Quantization;
 
 /// <summary>
@@ -273,6 +266,17 @@ struct ArchFM
 struct ArchPerfFM : public ArchFM
 {
     const ArchitectureMemory *memory = nullptr;
+};
+
+/// <summary>
+/// Information about feature maps which need to be accesses from memory
+/// </summary>
+struct FeatureMapRecord
+{
+    UniqueId opId;
+    TensorUsage usage;
+    ArchPerfFM fm;
+    ElementAccess *access = nullptr;
 };
 
 /// <summary>
@@ -370,13 +374,14 @@ protected:
     ArchitectureMemory *_featuremapMemory = nullptr;
     ArchitectureMemory *_lutMemory = nullptr;
     ArchitectureMemory *_stagingMemory = nullptr;
+    int _beatSize = 0;
 
 public:
     virtual ~Architecture() = default;
     virtual bool ParseConfig(IniReader *reader) = 0;
     virtual bool CheckConfiguration(std::string &error);
     virtual std::unique_ptr<ArchitectureOpConfig> GetOpConfig(OpType opType, const ArchitectureConfigQuery &query) = 0;
-    virtual std::unique_ptr<ArchitectureOpGroup> CreateOpGroup(const ArchitectureOpGroupQuery &op) = 0;
+    virtual std::unique_ptr<ArchitectureOpGroup> CreateOpGroup() = 0;
     virtual class WeightEncoder *WeightEncoder() = 0;
     virtual ArchitecturePerformance *Performance() = 0;
     virtual IRegisterCommandStreamGenerator *RegisterCommandStreamGenerator() = 0;
@@ -399,8 +404,11 @@ public:
     MemArea InputFeatureMapMemory();
     MemArea OutputFeatureMapMemory();
     MemArea CPUMemory();
+    MemArea PersistentMemory();
 
     IniParseResult ParseSection(const std::string &section, IniReader *reader);
+
+    double EffectiveBandwidth(const ArchitectureMemory *mem, bool write, unsigned bufferSizeBytes, int averageBurstBytes = 0);
 
 private:
     ArchitectureMemory *FindMemory(const std::string &name);

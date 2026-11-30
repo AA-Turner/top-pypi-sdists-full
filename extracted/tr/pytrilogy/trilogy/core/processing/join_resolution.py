@@ -56,6 +56,7 @@ from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_utility import (
     decompose_condition,
     is_scalar_condition,
+    zero_rejections,
 )
 from trilogy.core.processing.join_key_groups import axis_member_keys
 from trilogy.core.processing.null_provenance import (
@@ -1642,37 +1643,8 @@ def resolve_join_order_v2(facts: JoinFacts) -> list[JoinOrderOutput]:
         facts.demanded_domains,
         {node: side.grain for node, side in facts.sides.items()},
     )
-    if facts.gated_covered:
-        _narrow_late_gated(output, facts)
     restore_full_join_providers(output)
     return output
-
-
-def _narrow_late_gated(joins: list[JoinOrderOutput], facts: JoinFacts) -> None:
-    """`_narrow_gated` with a witness an INNER walked after the join: on every
-    row that INNER keeps, the key is the witness's. Only in a stream nothing
-    pads (no RIGHT or FULL join, no LEFT onto the rows), where a row the
-    narrowed join drops would reach every later join only to fail the WHERE.
-    Only a LEFT no widening made and no later join reads: narrowing it leaves
-    every other join's type as `ensure_content_preservation` decided."""
-    if any(j.type in PADS_LEFT_JOIN_TYPES for j in joins):
-        return
-    for join in joins:
-        if join.type != JoinType.LEFT_OUTER or join.own_type or len(join.keys) != 1:
-            continue
-        ((rows, keys),) = join.keys.items()
-        if any(
-            join.right in j.lefts or j.right == rows and j.type in PADS_RIGHT_JOIN_TYPES
-            for j in joins
-            if j is not join
-        ):
-            continue
-        if _gated_keys(rows, join.right, keys, True, joins, facts):
-            if plan_trace.active():
-                _trace_join_type(
-                    rows, join.right, keys, facts, [], JoinType.INNER, "gated_late"
-                )
-            join.type = JoinType.INNER
 
 
 def _stitched(facts: JoinFacts, sides: Iterable[str], walked: set[str]) -> list[str]:
@@ -3547,8 +3519,10 @@ def _covered_keys(
                     key not in sub_facts.partials
                     and sub_concept.address == sup_concept.address
                 ):
-                    if _twins(key, sub, sup, sides, carries, related) or _within_stream(
-                        key, sub, sup, sides, carries
+                    if (
+                        _twins(key, sub, sup, sides, carries, related)
+                        or _within_stream(key, sub, sup, sides, carries)
+                        or _joined_within(key, sub, sup, sides, carries)
                     ):
                         out.add((sub, sup, key))
                     elif _gated_twins(key, sub, sup, sides, carries):
@@ -3697,6 +3671,85 @@ def _within_stream(
     )
 
 
+def _joined_within(
+    key: str, sub: str, sup: str, sides: Mapping[str, SideFacts], carries: _Carries
+) -> bool:
+    """`sub`'s rows are a merge's past row filters and groups (`_merged_rows`),
+    and that merge joined `sup` itself INNER on `key`, padding no row in
+    after: each `sub` key is one a `sup` row matched. Its key reads a side
+    the INNER equated with `sup` (`_equated_on`). A NULL group was matched
+    only null-safely, so it pairs only where this pair is null-safe too
+    (`_nulls_pair`). Law 326039: the gated rows beside the per-`tree_form`
+    count they were gated on."""
+    if key in (
+        sides[sub].rollup_padded
+        | sides[sup].rollup_padded
+        | sides[sub].partials
+        | sides[sup].partials
+    ):
+        return False
+    merge = _merged_rows(carries.nodes[sub])
+    if merge is None:
+        return False
+    address = carries.concepts[(sub, key)].address
+    target = carries.nodes[sup].identifier
+    equated = _equated_on(merge, address, target)
+    providers = merge.source_map.get(address, set())
+    if not equated or not providers:
+        return False
+    return all(
+        not isinstance(p, UnnestJoin) and p.identifier in equated for p in providers
+    ) and _nulls_pair(key, sub, sup, sides, carries)
+
+
+def _merged_rows(ds: DataSource) -> QueryDatasource | None:
+    """The merge `ds` reads its rows off through wrappers that only drop or
+    group rows (a filter, a group, a limit), else None."""
+    while isinstance(ds, QueryDatasource):
+        if ds.source_type in (SourceType.UNION, SourceType.RECURSIVE):
+            return None
+        if ds.joins:
+            return ds if ds.source_type == SourceType.MERGE else None
+        if len(ds.datasources) != 1:
+            return None
+        ds = ds.datasources[0]
+    return None
+
+
+def _equated_on(merge: QueryDatasource, address: str, target: str) -> frozenset[str]:
+    """The sides of `merge` an INNER join equated with `target` on `address`,
+    `target` included, when it was so joined and no join after padded rows
+    of the stream in; empty otherwise."""
+    edges: list[set[str]] = []
+    joined = False
+    for join in merge.joins:
+        if not isinstance(join, Join):
+            return frozenset()
+        if joined and join.join_type in PADS_LEFT_JOIN_TYPES:
+            return frozenset()
+        if join.join_type != JoinType.INNER or join.condition:
+            continue
+        nodes = {
+            p.node.identifier
+            for p in join.pairs
+            if p.left.address == address and p.right.address == address
+        }
+        if nodes:
+            edges.append(nodes | {join.right.identifier})
+            joined = joined or join.right.identifier == target
+    if not joined:
+        return frozenset()
+    equated = {target}
+    grown = True
+    while grown:
+        grown = False
+        for edge in edges:
+            if edge & equated and not edge <= equated:
+                equated |= edge
+                grown = True
+    return frozenset(equated)
+
+
 def _one_read(
     key: str, a: str, b: str, sides: Mapping[str, SideFacts], carries: _Carries
 ) -> bool:
@@ -3775,7 +3828,7 @@ def _gated_twins(
     }
     within = unfiltered.grain | unfiltered.determined
     if not all(map(_null_rejecting, extra)) or not all(
-        spelled.get(arg.address) in within
+        _determined_within(arg, spelled, within)
         for atom in extra
         for arg in atom.concept_arguments
     ):
@@ -3796,40 +3849,96 @@ def _gated_twins(
     return _nulls_pair(key, rows, filtered, sides, carries)
 
 
+def _determined_within(
+    arg: BuildConcept, spelled: Mapping[str, str], within: frozenset[str]
+) -> bool:
+    """`arg` is a function of columns in `within`: one of them, or an
+    aggregate by keys each of which is (`count(x) by status` beside rows of
+    `status`), whose one value per key the rows need not carry."""
+    if spelled.get(arg.address) in within:
+        return True
+    keys = arg.grain.components
+    return (
+        arg.derivation == Derivation.AGGREGATE
+        and bool(keys)
+        and all(spelled.get(k) in within for k in keys)
+    )
+
+
 def _null_rejecting(atom: BoolExpr) -> bool:
     """`atom` is false wherever an input it reads is NULL, padding included:
     a later join padding the rows INNER dropped cannot pass it (`amount is
-    null` beside an outer region would)."""
+    null` beside an outer region would). A padded COUNT reads 0, so a
+    comparison 0 fails rejects its padding too (`count(x) by k = 1`)."""
     # local import: grain_utility imports this module
     from trilogy.core.processing.grain_utility import non_null_proofs
 
-    proofs = non_null_proofs(atom)
+    proofs = non_null_proofs(atom) | zero_rejections(atom)
     return all(arg.address in proofs for arg in atom.concept_arguments)
 
 
-def _matched_kept(ds: QueryDatasource, regroups: Collection[str] = ()) -> set[str]:
+def _matched_kept(
+    ds: QueryDatasource,
+    regroups: Collection[str] = (),
+    over: Sequence[BoolExpr] = (),
+) -> set[str]:
     """`preserved_sources` on join types and the planner's own matches
     (`matched_left`/`matched_right`) alone: no partner is inferred from a
     complete binding, which a `?` key does not promise. A group of the
     source's own rows (`regroups`, `_regroups_own_rows`) keeps every row of
-    either side its caller's filters pass."""
+    either side its caller's filters pass, as does a join whose padding of
+    the other side the filters `over` this source's rows reject
+    (`_padding_rejected`)."""
     alive = {
         sub.identifier
         for sub in ds.datasources
         if sub.identifier not in joined_right_ids(ds.joins)
     }
+    joined = set(alive)
     for join in ds.joins:
         if not isinstance(join, Join):
             alive = set()
             continue
-        regroup = join.right.identifier in regroups
+        right = join.right.identifier
+        regroup = right in regroups
         if not (
-            join.matched_left or join.join_type in PADS_RIGHT_JOIN_TYPES or regroup
+            join.matched_left
+            or join.join_type in PADS_RIGHT_JOIN_TYPES
+            or regroup
+            or _padding_rejected(ds, {right}, over)
         ):
             alive = set()
-        if join.matched_right or join.join_type in PADS_LEFT_JOIN_TYPES or regroup:
-            alive.add(join.right.identifier)
+        if (
+            join.matched_right
+            or join.join_type in PADS_LEFT_JOIN_TYPES
+            or regroup
+            or _padding_rejected(ds, joined, over)
+        ):
+            alive.add(right)
+        joined.add(right)
     return alive
+
+
+def _padding_rejected(
+    ds: QueryDatasource, padded: Collection[str], over: Sequence[BoolExpr]
+) -> bool:
+    """A filter `over` `ds`'s rows is false where a column only `padded`
+    provides is NULL: a row a join drops for want of a `padded` partner
+    would hold NULL there, so the filter drops it anyway."""
+    # local import: grain_utility imports this module
+    from trilogy.core.processing.grain_utility import non_null_proofs
+
+    for atom in over:
+        for address in non_null_proofs(atom):
+            providers = ds.source_map.get(address, set())
+            if providers and all(
+                not isinstance(p, UnnestJoin)
+                and p.identifier in padded
+                and any(c.address == address for c in p.output_concepts)
+                for p in providers
+            ):
+                return True
+    return False
 
 
 def _regroups_own_rows(
@@ -3962,36 +4071,48 @@ def _inner_shape(
 
 
 def _equated_binders(
-    ds: DataSource, address: str, applied: Sequence[BoolExpr] = ()
+    ds: DataSource,
+    address: str,
+    applied: Sequence[BoolExpr] = (),
+    over: Sequence[BoolExpr] = (),
 ) -> list[frozenset[str]] | None:
     """The leaf tables under `ds` binding `address`, grouped where an INNER
     join on it equates them: every row of the source holds one value of it
     from each table of a group. None when a join drops rows of one, bar
-    rows the row filters `applied` above reject."""
-    if not isinstance(ds, QueryDatasource):
-        if any(c.address == address for c in ds.output_concepts):
-            return [frozenset({ds.identifier})]
+    rows the row filters `applied` above reject. A source not emitting it
+    binds none: its tables' values of it are no column of these rows."""
+    if not any(c.address == address for c in ds.output_concepts):
         return []
+    if not isinstance(ds, QueryDatasource):
+        return [frozenset({ds.identifier})]
     if _computes(ds, address):
         return [frozenset({ds.identifier})]
+    own: tuple[BoolExpr, ...] = ()
     if ds.condition is not None and ds.source_type != SourceType.GROUP:
-        applied = (*applied, *decompose_condition(ds.condition))
+        own = tuple(decompose_condition(ds.condition))
+        applied = (*applied, *own)
+    here = (*over, *own) if ds.source_type != SourceType.GROUP and not ds.limit else ()
     regroups = {
         join.right.identifier
         for join in ds.joins
         if isinstance(join, Join) and _regroups_own_rows(ds, join, applied)
     }
-    kept = _matched_kept(ds, regroups)
+    kept = _matched_kept(ds, regroups, here)
     padded = padded_sources(ds.joins)
     sets = set_sources(ds)
+    fed = [sub for sub in ds.datasources if sub.identifier not in sets]
+    below = here if not ds.joins and len(fed) == 1 else ()
     groups: list[list[frozenset[str]]] = []
-    for sub in ds.datasources:
+    dropped: set[int] = set()
+    for i, sub in enumerate(ds.datasources):
         if sub.identifier in sets:
             groups.append([])
             continue
-        found = _equated_binders(sub, address, applied)
-        if found is None or found and sub.identifier not in kept:
+        found = _equated_binders(sub, address, applied, below)
+        if found is None:
             return None
+        if found and sub.identifier not in kept:
+            dropped.add(i)
         if found and not _computed_unpadded(sub, frozenset().union(*found), padded):
             return None
         groups.append(found)
@@ -4017,9 +4138,16 @@ def _equated_binders(
             if left is None or right is None or left == right:
                 continue
             if len(groups[left]) == 1 and len(groups[right]) == 1:
-                groups[left] = [groups[left][0] | groups[right][0]]
+                # a side the join thins holds only values the other keeps
+                whole = [groups[i][0] for i in (left, right) if i not in dropped]
+                if not whole:
+                    continue
+                groups[left] = [frozenset().union(*whole)]
                 groups[right] = []
+                dropped.discard(left)
                 slot = {k: left if v == right else v for k, v in slot.items()}
+    if any(groups[i] for i in dropped):
+        return None
     return [group for found in groups for group in found]
 
 

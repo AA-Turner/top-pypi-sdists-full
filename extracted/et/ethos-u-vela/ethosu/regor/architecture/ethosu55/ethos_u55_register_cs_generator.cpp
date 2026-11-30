@@ -224,6 +224,11 @@ pooling_mode GetPoolingMode(OpType opType)
     return pooling_mode::AVERAGE;
 }
 
+int DecodeHwOp(uint32_t command)
+{
+    return int(command & 0x3FFF);
+}
+
 }  // namespace
 
 uint32_t EthosU55RCSGenerator::IdRegister()
@@ -439,6 +444,10 @@ uint32_t EthosU55RCSGenerator::ToRegion(const MemArea &memArea)
     else if ( memArea == _arch->LUTMemory() )
     {
         region = BasePointerIndex::Mem2Mem;
+    }
+    else if ( memArea == _arch->PersistentMemory() )
+    {
+        region = BasePointerIndex::PersistentTensor;
     }
     else
     {
@@ -1945,12 +1954,11 @@ std::vector<uint32_t> EthosU55RCSGenerator::GenerateCommandStream(
     int cmdIndex = 0;
     for ( const auto &cmd : highLevelCommandStream )
     {
-        int emitStart = _emit.Position();
-
         PrepareCommand(cmdIndex, cmd.get(), temporaries, emitted);
 
         for ( auto hlc : emitted )
         {
+            int emitStart = _emit.Position();
             if ( hlc->CommandType() == HighLevelCommandType::STRIPE )
             {
                 auto stripe = static_cast<const HLCStripe *>(hlc);
@@ -1973,12 +1981,13 @@ std::vector<uint32_t> EthosU55RCSGenerator::GenerateCommandStream(
                 }
                 GenerateDMA(dma, accesses);
             }
-        }
 
-        // Return command mapping information to the caller
-        if ( cmdRanges && cmd->CommandType() == HighLevelCommandType::STRIPE )
-        {
-            cmdRanges->emplace_back(static_cast<HLCStripe *>(cmd.get())->operation->srcId, emitStart, _emit.Position());
+            // Return command mapping information to the caller
+            if ( cmdRanges && cmd->CommandType() == HighLevelCommandType::STRIPE )
+            {
+                int hwOp = DecodeHwOp(_emit.CommandStream()[_emit.Position() - 1]);
+                cmdRanges->emplace_back(static_cast<HLCStripe *>(cmd.get())->operation->srcId, emitStart, _emit.Position(), hwOp);
+            }
         }
         cmdIndex++;
     }

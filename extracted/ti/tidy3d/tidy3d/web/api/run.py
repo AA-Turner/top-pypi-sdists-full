@@ -14,6 +14,7 @@ from tidy3d.web.api.container_utils import flatten_container, validate_mapping_k
 from tidy3d.web.api.run_options import log_deprecated_run_args
 from tidy3d.web.api.tidy3d_stub import task_type_name_of
 from tidy3d.web.api.webapi import default_data_filename
+from tidy3d.web.api.workflow_model import is_workflow_operation
 
 if TYPE_CHECKING:
     from os import PathLike
@@ -38,7 +39,7 @@ RunOutput: typing.TypeAlias = (
 def _validate_run_mapping_key(key: object) -> None:
     """Reject unhashable keys and simulation objects in run containers."""
     validate_mapping_key(key)
-    if isinstance(key, WorkflowOperationType):
+    if is_workflow_operation(key):
         raise ValueError("Dict keys must not be simulations.")
 
 
@@ -52,7 +53,7 @@ def _collect_by_hash(
         dict[str, WorkflowOperationType],
         flatten_container(
             node,
-            is_leaf=lambda value: isinstance(value, WorkflowOperationType),
+            is_leaf=is_workflow_operation,
             validate_dict_key=_validate_run_mapping_key,
             leaf_id=lambda _path, simulation: simulation._hash_self(),
         ),
@@ -69,7 +70,7 @@ def _reconstruct_by_hash(node: RunInput, h2data: dict[str, WorkflowDataType]) ->
     seen = set()
 
     def _recur(item: RunInput) -> RunOutput:
-        if isinstance(item, WorkflowOperationType):
+        if is_workflow_operation(item):
             hash_value = item._hash_self()
             data = h2data[hash_value]
             if hash_value in seen:
@@ -109,6 +110,7 @@ def run(
     lazy: bool | None = None,
     vgpu_allocation: int | None = None,
     ignore_memory_limit: bool | None = None,
+    store_preprocess_cache: bool = False,
 ) -> RunOutput:
     """
     Submit one or many simulations and return results in the same container shape.
@@ -121,8 +123,8 @@ def run(
     the input structure.
 
     **Path behavior**
-      - **Single simulation:** results are downloaded to ``f"{path}.hdf5"`` when ``path`` is
-        provided without a suffix.
+      - **Single simulation:** results are downloaded to ``f"{path}.hdf5"`` unless ``path``
+        already ends in ``.hdf5``, ``.hdf5.gz`` or ``.h5``.
       - **Multiple simulations:** ``path`` is treated as a **directory**, and each
         task will write its own results file inside that directory.
 
@@ -162,7 +164,9 @@ def run(
     simulation_type : Optional[str] = None
         Internal simulation type label; external users should leave unset.
     parent_tasks : Optional[List[str]] = None
-        Parent task IDs, if any.
+        Parent task IDs, if any. For an ordinary FDTD run, exactly one parent identifies a
+        compatible structural preprocess cache to consume. For multiple simulations, the same
+        parent IDs apply to every submitted task.
     local_gradient : Optional[bool] = None
         Compute gradients locally (more downloads; useful for experimental features).
         Defaults to ``config.adjoint.local_gradient`` when not provided. Remote gradients
@@ -183,7 +187,7 @@ def run(
         Whether to load the actual data (``lazy=False``) or return a proxy that loads
         the data when accessed (``lazy=True``).
     vgpu_allocation : Optional[int] = None
-        Number of virtual GPUs to allocate for the simulation (1, 2, 4, or 8).
+        Number of virtual GPUs to allocate for the simulation, from 1 to the license maximum.
         Only applies to vGPU license users. If not specified, uses
         ``td.config.vgpu.vgpu_allocation``.
         If that is also unset, the system
@@ -192,6 +196,8 @@ def run(
         If ``True``, allows the simulation to run even when estimated vGPU memory
         exceeds the allocation limit (up to 2x the limit). Only applies to
         vGPU license users. If ``None``, uses ``td.config.vgpu.ignore_memory_limit``.
+    store_preprocess_cache : bool = False
+        Whether an ordinary FDTD task should store its structural preprocessing for reuse.
 
     Returns
     -------
@@ -253,6 +259,18 @@ def run(
     h2sim = _collect_by_hash(simulation)
     if not h2sim:
         raise ValueError("No simulation data found in simulation input.")
+    if (
+        store_preprocess_cache
+        and len(
+            flatten_container(
+                simulation,
+                is_leaf=is_workflow_operation,
+                validate_dict_key=_validate_run_mapping_key,
+            )
+        )
+        != 1
+    ):
+        raise ValueError("'store_preprocess_cache=True' is supported only for a single simulation.")
 
     if local_gradient is None:
         local_gradient = bool(config.adjoint.local_gradient)
@@ -263,8 +281,8 @@ def run(
     key_prefix = ""
     if len(h2sim) == 1:
         if path is not None:
-            # user may submit the same simulation multiple times and not specify an extension, but dir path
-            if not Path(path).suffixes:
+            # a dot in the name (e.g. "sim_wl1.55") is not a data-file extension
+            if not Path(path).name.lower().endswith((".hdf5", ".hdf5.gz", ".h5")):
                 path = f"{path}.hdf5"
                 console = get_logging_console()
                 console.log(f"Changed output path to {path}")
@@ -286,6 +304,7 @@ def run(
                 worker_group=worker_group,
                 simulation_type=simulation_type,
                 parent_tasks=parent_tasks,
+                store_preprocess_cache=store_preprocess_cache,
                 local_gradient=local_gradient,
                 max_num_adjoint_per_fwd=max_num_adjoint_per_fwd,
                 reduce_simulation=reduce_simulation,
@@ -299,6 +318,7 @@ def run(
     else:
         key_prefix = f"{task_name}_" if task_name else ""
         sims = {f"{key_prefix}{h}": s for h, s in h2sim.items()}
+        batch_parent_tasks = dict.fromkeys(sims, parent_tasks) if parent_tasks else None
         path_dir = Path(path) if path is not None else Path(DEFAULT_DATA_DIR)
         data = run_async(
             simulations=sims,
@@ -309,7 +329,7 @@ def run(
             verbose=verbose,
             simulation_type=simulation_type,
             solver_version=solver_version,
-            parent_tasks=parent_tasks,
+            parent_tasks=batch_parent_tasks,
             local_gradient=local_gradient,
             max_num_adjoint_per_fwd=max_num_adjoint_per_fwd,
             reduce_simulation=reduce_simulation,

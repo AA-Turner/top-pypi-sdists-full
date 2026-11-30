@@ -36,6 +36,8 @@ import xarray as xr
 import yaml
 from autograd.numpy.numpy_boxes import ArrayBox
 from autograd.tracer import isbox
+from flexcompute.data.arrays.base import array_role
+from flexcompute.em.conversion.base import coerce_numpy_scalars
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from pydantic import (
     ValidationError as PydanticValidationError,
@@ -45,15 +47,16 @@ from pydantic_core import InitErrorDetails, PydanticCustomError
 from tidy3d._runtime import (
     VALIDATE_OVERRIDE,
     VALIDATION_MODES,
-    always_validate,
     fast_validation_active,
 )
+from tidy3d.em.translate.components import validate_on_construction
 from tidy3d.exceptions import FileError, Tidy3dError, format_chained_exception_message
 from tidy3d.log import log
 
 from .autograd.types import TracedDict
 from .autograd.utils import get_static
-from .data.data_array import DATA_ARRAY_MAP
+from .data.binary import OPAQUE_BINARY_DATA_TYPE, OpaqueBinaryData
+from .data.registry import DATA_ARRAY_MAP
 from .docstrings import (
     _DOCSTRING_RAW_ATTR,
     _clean_default_repr,
@@ -263,21 +266,6 @@ def _get_valid_extension(fname: PathLike) -> str:
 T = TypeVar("T", bound="Tidy3dBaseModel")
 
 
-def field_allows_scalar(field: FieldInfo) -> bool:
-    annotation = field.annotation
-
-    def allows_scalar(a: Any) -> bool:
-        origin = get_origin(a)
-        if origin in (Union, UnionType):
-            args = (arg for arg in get_args(a) if arg is not type(None))
-            return any(allows_scalar(arg) for arg in args)
-        if origin is not None:
-            return False
-        return isinstance(a, type) and issubclass(a, (float, int, np.generic))
-
-    return allows_scalar(annotation)
-
-
 def annotation_allows_none(annotation: Any) -> bool:
     """Return ``True`` if ``annotation`` accepts ``None``."""
     origin = get_origin(annotation)
@@ -346,7 +334,8 @@ def fast_validation() -> Generator[None, None, None]:
     serializer are untouched, and every validator that normalises or derives a value still
     runs, so well-formed input produces objects that dump identically to fully validated ones.
     Meant for data that was already validated, such as files accepted by the server;
-    ``validate_pre_upload`` still runs its own checks. The override is context-local
+    ``validate_pre_upload`` still runs its required checks, but skips optional port-to-PML
+    warnings. The override is context-local
     (``contextvars``), so other threads and tasks keep their own mode.
     """
     token = VALIDATE_OVERRIDE.set("fast")
@@ -460,6 +449,8 @@ class Tidy3dBaseModel(BaseModel):
         See also: https://peps.python.org/pep-0487/
         """
         tag = cls.__name__
+        # Class attribute lookup can inherit the parent's annotations after metaclass introspection.
+        cls.__annotations__ = inspect.get_annotations(cls, eval_str=False)
         cls.__annotations__[TYPE_TAG_STR] = Literal[tag]
         setattr(cls, TYPE_TAG_STR, tag)
         TYPE_TO_CLASS_MAP[tag] = cls
@@ -468,7 +459,15 @@ class Tidy3dBaseModel(BaseModel):
 
             @model_validator(mode="after")
             def __tidy3d_end_capture__(self: T) -> T:
-                if log._capture:
+                try:
+                    validate_on_construction(self)
+                except Exception:
+                    # This validator runs outside the wrap validator that aborts a failed
+                    # model's capture frame, so drop the frame here.
+                    if log._per_thread.capture:
+                        log.abort_capture()
+                    raise
+                if log._per_thread.capture:
                     log.end_capture(self)
                 return self
 
@@ -488,14 +487,14 @@ class Tidy3dBaseModel(BaseModel):
             *decorators.model_validators.values(),
         ):
             decorator.func = _skippable(decorator.func, decorator.info.mode)
-        # the outermost validator runs first, so it can return a built instance before the rest
-        validators = decorators.model_validators
-        validators["_pass_built_instance"] = validators.pop("_pass_built_instance")
 
         # add docstring once pydantic is done constructing the class
         if _DOCSTRING_RAW_ATTR not in cls.__dict__:
             setattr(cls, _DOCSTRING_RAW_ATTR, cls.__doc__ or "")
-        cls.__doc__ = cls.generate_docstring()  # pyrefly: ignore[implicitly-defined-attribute]
+        # build the docstring's default values without check validators, which would otherwise
+        # run (and import what they need) when the class is defined
+        with fast_validation():
+            cls.__doc__ = cls.generate_docstring()  # pyrefly: ignore[implicitly-defined-attribute]
 
     @classmethod
     def model_rebuild(
@@ -514,23 +513,11 @@ class Tidy3dBaseModel(BaseModel):
         )
         if _DOCSTRING_RAW_ATTR not in cls.__dict__:
             setattr(cls, _DOCSTRING_RAW_ATTR, cls.__doc__ or "")
-        cls.__doc__ = cls.generate_docstring()  # pyrefly: ignore[implicitly-defined-attribute]
+        # build the docstring's default values without check validators, which would otherwise
+        # run (and import what they need) when the class is defined
+        with fast_validation():
+            cls.__doc__ = cls.generate_docstring()  # pyrefly: ignore[implicitly-defined-attribute]
         return rebuilt
-
-    @model_validator(mode="wrap")
-    @classmethod
-    @always_validate
-    def _pass_built_instance(
-        cls: type[T],
-        data: Any,
-        handler: ModelWrapValidatorHandler[T],
-    ) -> T:
-        """In ``fast`` mode, return an already built instance (a child of a model being built)
-        without running its model validators again. They ran, and set any derived field, when it
-        was built."""
-        if isinstance(data, cls) and fast_validation_active():
-            return data
-        return handler(data)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -539,7 +526,7 @@ class Tidy3dBaseModel(BaseModel):
         data: Any,
         handler: ModelWrapValidatorHandler[T],
     ) -> T:
-        if not log._capture:
+        if not log._per_thread.capture:
             return handler(data)
 
         log.begin_capture()
@@ -670,22 +657,8 @@ class Tidy3dBaseModel(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def coerce_numpy_scalars_for_model(cls, data: Any) -> Any:
-        """
-        coerce numpy scalars / size-1 arrays to native Python
-        scalars, but only for fields whose annotations allow scalars.
-        """
-        if not isinstance(data, dict):
-            return data
-
-        for name, field in cls.model_fields.items():
-            if name not in data or not field_allows_scalar(field):
-                continue
-
-            v = data[name]
-            if isinstance(v, np.generic) or (isinstance(v, np.ndarray) and v.size == 1):
-                data[name] = v.item()
-
-        return data
+        """Convert NumPy scalar inputs while preserving array fields."""
+        return coerce_numpy_scalars(data, cls.model_fields)
 
     @classmethod
     def _get_type_value(cls, obj: dict[str, Any]) -> str:
@@ -898,6 +871,14 @@ class Tidy3dBaseModel(BaseModel):
 
         return processed
 
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """Copy without validation, clearing derived caches when fields are updated."""
+        copied = super().model_copy(update=update, deep=deep)
+        if update:
+            copied._cached_properties = {}
+            copied._has_tracers = None
+        return copied
+
     def copy(
         self,
         deep: bool = True,
@@ -930,8 +911,8 @@ class Tidy3dBaseModel(BaseModel):
             ``xr.DataArray`` and lose the tidy3d subclass
             (``ScalarFieldDataArray``, ``IndexedDataArray``, ...). Validation is
             needed to coerce them back. It is also **not safe** when the model
-            has validators that enforce business logic (e.g.
-            ``Simulation._check_normalize_index``).
+            has checks that enforce business logic (e.g. that ``Simulation.normalize_index``
+            refers to an existing source with a nonzero amplitude).
         update : Optional[Mapping[str, Any]] = None
             Optional mapping of fields to overwrite (passed straight
             through to ``model_copy(update=...)``).
@@ -1389,7 +1370,7 @@ class Tidy3dBaseModel(BaseModel):
         -------
         >>> simulation.to_json(fname='folder/sim.json') # doctest: +SKIP
         """
-        export_model = self.to_static()
+        export_model, _ = self._static_export_model()
         json_string = export_model.model_dump_json(indent=INDENT_JSON_FILE)
         self._warn_if_contains_data(json_string)
         path = Path(fname)
@@ -1454,7 +1435,7 @@ class Tidy3dBaseModel(BaseModel):
         -------
         >>> simulation.to_yaml(fname='folder/sim.yaml') # doctest: +SKIP
         """
-        export_model = self.to_static()
+        export_model, _ = self._static_export_model()
         # We intentionally round-trip through JSON to preserve the exact JSON-mode serialization
         # behavior in YAML output (notably `ser_json_inf_nan="strings"` for Infinity/-Infinity/NaN).
         json_string = export_model.model_dump_json()
@@ -1468,7 +1449,9 @@ class Tidy3dBaseModel(BaseModel):
     @staticmethod
     def _warn_if_contains_data(json_str: str) -> None:
         """Log a warning if the json string contains data, used in '.json' and '.yaml' file."""
-        if any((key in json_str for key, _ in DATA_ARRAY_MAP.items())):
+        if OPAQUE_BINARY_DATA_TYPE in json_str or any(
+            (key in json_str for key, _ in DATA_ARRAY_MAP.items())
+        ):
             log.warning(
                 "Data contents found in the model to be written to file. "
                 "Note that this data will not be included in '.json' or '.yaml' formats. "
@@ -1535,6 +1518,10 @@ class Tidy3dBaseModel(BaseModel):
             """Whether a value is supposed to be a data array based on the contents."""
             return isinstance(value, str) and value in DATA_ARRAY_MAP
 
+        def is_opaque_binary_data(value: Any) -> bool:
+            """Whether a value is an HDF5-backed opaque binary placeholder."""
+            return isinstance(value, dict) and value.get("type") == OPAQUE_BINARY_DATA_TYPE
+
         if not isinstance(fname, h5py.File):
             with h5py.File(Path(fname), "r") as f_handle:
                 cls._load_data_from_file(
@@ -1564,6 +1551,15 @@ class Tidy3dBaseModel(BaseModel):
                         key=key,
                         value=value,
                     )
+
+            value = model_dict[key]
+            if is_opaque_binary_data(value):
+                model_dict[key] = OpaqueBinaryData.from_hdf5(
+                    fname=f_handle,
+                    group_path=subpath,
+                    metadata=value,
+                )
+                continue
 
             if is_data_array(value):
                 data_array_type = DATA_ARRAY_MAP[value]
@@ -1706,13 +1702,7 @@ class Tidy3dBaseModel(BaseModel):
         >>> simulation.to_hdf5(fname='folder/sim.hdf5') # doctest: +SKIP
         """
 
-        export_model = self.to_static()
-        traced_keys_payload = export_model.attrs.get(TRACED_FIELD_KEYS_ATTR)
-
-        if traced_keys_payload is None:
-            traced_keys_payload = self.attrs.get(TRACED_FIELD_KEYS_ATTR)
-        if traced_keys_payload is None:
-            traced_keys_payload = self._serialized_traced_field_keys()
+        export_model, traced_keys_payload = self._static_export_model()
         path = Path(fname) if isinstance(fname, PathLike) else fname
         with h5py.File(path, "w") as f_handle:
             json_str = export_model.model_dump_json()
@@ -1731,6 +1721,9 @@ class Tidy3dBaseModel(BaseModel):
                     if custom_encoders:
                         for custom_encoder in custom_encoders:
                             custom_encoder(fname=f_handle, group_path=subpath, value=value)
+
+                    if isinstance(value, OpaqueBinaryData):
+                        value.to_hdf5(fname=f_handle, group_path=subpath)
 
                     # write the path to the element of the json dict where the data_array should be
                     if isinstance(value, xr.DataArray):
@@ -1887,6 +1880,10 @@ class Tidy3dBaseModel(BaseModel):
             if a is b:
                 return True
             if type(a) is not type(b):
+                if isinstance(a, xr.DataArray) and isinstance(b, xr.DataArray):
+                    # Reused public arrays and their exact core counterparts have
+                    # the same role. Do not extend this to arbitrary subclasses.
+                    return array_role(a) is array_role(b) and a.equals(b)
                 if not (isinstance(a, (list, tuple)) and isinstance(b, (list, tuple))):
                     return False
             if isinstance(a, np.ndarray):
@@ -1968,6 +1965,8 @@ class Tidy3dBaseModel(BaseModel):
             return TracedDict()
 
         field_mapping = {}
+        # leaves that can't hold tracers; not recursing into them saves a call per number
+        untraced_leaf = (str, int, float, type(None))
 
         def handle_value(x: Any, path: tuple[str, ...]) -> None:
             """recursively update ``field_mapping`` with path to the autograd data."""
@@ -1979,20 +1978,28 @@ class Tidy3dBaseModel(BaseModel):
             # for data arrays, need to be more careful as their tracers are stored in .data
             elif isinstance(x, xr.DataArray):
                 data = x.data
-                if isbox(data) or any(isbox(el) for el in np.asarray(data).ravel()):
-                    field_mapping[path] = x.data
-                elif include_untraced_data_arrays:
-                    field_mapping[path] = x.data
+                # Numeric dtypes cannot contain boxed scalar objects.
+                if (
+                    include_untraced_data_arrays
+                    or isbox(data)
+                    or (
+                        np.asarray(data).dtype.hasobject
+                        and any(isbox(el) for el in np.asarray(data).ravel())
+                    )
+                ):
+                    field_mapping[path] = data
 
             # for sequences, add (i,) to the path and handle each value individually
             elif isinstance(x, (list, tuple)):
                 for i, val in enumerate(x):
-                    handle_value(val, path=(*path, i))
+                    if not isinstance(val, untraced_leaf):
+                        handle_value(val, path=(*path, i))
 
             # for dictionaries, add the (key,) to the path and handle each value individually
             elif isinstance(x, dict):
                 for key, val in x.items():
-                    handle_value(val, path=(*path, key))
+                    if not isinstance(val, untraced_leaf):
+                        handle_value(val, path=(*path, key))
 
         # recursively parse the dictionary of this object
         self_dict = self.model_dump(round_trip=True)
@@ -2077,6 +2084,10 @@ class Tidy3dBaseModel(BaseModel):
 
         # get dictionary of all traced fields
         field_mapping = self._strip_traced_fields()
+        return self._static_copy(field_mapping)
+
+    def _static_copy(self, field_mapping: AutogradFieldMap) -> Self:
+        """Convert already extracted traced fields without scanning the model again."""
 
         # shortcut to just return self if no tracers found, for performance
         if not field_mapping:
@@ -2090,6 +2101,69 @@ class Tidy3dBaseModel(BaseModel):
         static_self = self._insert_traced_fields(field_mapping_static)
         static_self._has_tracers = False
         return static_self
+
+    def _static_export_model(self) -> tuple[Self, str | None]:
+        """Return a static export copy and its serialized differentiation keys.
+
+        Live fields take precedence over saved keys. Saved model paths must still resolve;
+        numerical-structure keys identify external parameters and are preserved separately.
+        """
+        field_mapping = self._strip_traced_fields()
+        payload = self._serialized_traced_field_keys(field_mapping)
+        export_model = self._static_copy(field_mapping)
+        saved_payload = self.attrs.get(TRACED_FIELD_KEYS_ATTR)
+        if payload is None and saved_payload is not None:
+            # TODO: remove this deferred import once TracerKeys is decoupled from Tidy3dBaseModel.
+            from tidy3d.components.autograd.field_map import TracerKeys
+
+            try:
+                saved_keys = TracerKeys.model_validate_json(saved_payload)
+            except ValueError:
+                saved_keys = TracerKeys(keys=())
+
+            def path_exists(path: tuple[Any, ...]) -> bool:
+                if (
+                    len(path) == 3
+                    and path[0] == "numerical"
+                    and all(type(index) is int and index >= 0 for index in path[1:])
+                ):
+                    return True
+                current: Any = export_model
+                for key in path:
+                    if isinstance(current, BaseModel):
+                        if not isinstance(key, str) or key not in type(current).model_fields:
+                            return False
+                        current = getattr(current, key)
+                    elif isinstance(current, dict):
+                        try:
+                            current = current[key]
+                        except (KeyError, TypeError):
+                            return False
+                    elif (
+                        isinstance(current, (list, tuple))
+                        and type(key) is int
+                        and 0 <= key < len(current)
+                    ):
+                        current = current[key]
+                    else:
+                        return False
+                return bool(path)
+
+            valid_keys = tuple(path for path in saved_keys.keys if path_exists(path))
+            if valid_keys:
+                payload = (
+                    saved_payload
+                    if valid_keys == saved_keys.keys
+                    else TracerKeys(keys=valid_keys).model_dump_json()
+                )
+
+        if payload != saved_payload:
+            attrs = dict(export_model.attrs)
+            attrs.pop(TRACED_FIELD_KEYS_ATTR, None)
+            if payload is not None:
+                attrs[TRACED_FIELD_KEYS_ATTR] = payload
+            export_model = export_model.copy(deep=False, validate=False, update={"attrs": attrs})
+        return export_model, payload
 
     @classmethod
     def generate_docstring(

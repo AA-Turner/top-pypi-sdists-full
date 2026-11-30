@@ -24,11 +24,13 @@ else:
 
 __all__ = (
     "EncryptionTypeType",
+    "IdentityContextStatusValueType",
     "ListTaskInstancesPaginatorName",
     "ListWorkflowRunsPaginatorName",
     "ListWorkflowVersionsPaginatorName",
     "ListWorkflowsPaginatorName",
     "MWAAServerlessServiceName",
+    "OnBehalfOfIdentityType",
     "PaginatorName",
     "ResourceServiceName",
     "RunTypeType",
@@ -40,10 +42,12 @@ __all__ = (
 
 
 EncryptionTypeType = Literal["AWS_MANAGED_KEY", "CUSTOMER_MANAGED_KEY"]
+IdentityContextStatusValueType = Literal["ACTIVE", "EXPIRED"]
 ListTaskInstancesPaginatorName = Literal["list_task_instances"]
 ListWorkflowRunsPaginatorName = Literal["list_workflow_runs"]
 ListWorkflowVersionsPaginatorName = Literal["list_workflow_versions"]
 ListWorkflowsPaginatorName = Literal["list_workflows"]
+OnBehalfOfIdentityType = Literal["EXECUTION_ROLE", "ORIGIN_IDENTITY"]
 RunTypeType = Literal["ON_DEMAND", "SCHEDULED"]
 TaskInstanceStatusType = Literal[
     "CANCELLED",
@@ -67,12 +71,14 @@ WorkflowRunStatusType = Literal[
 WorkflowStatusType = Literal["DELETING", "READY"]
 MWAAServerlessServiceName = Literal["mwaa-serverless"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
@@ -83,7 +89,9 @@ ServiceName = Literal[
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -93,6 +101,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -105,6 +114,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -137,6 +147,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -175,10 +186,13 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
     "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -216,6 +230,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -359,6 +374,7 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
@@ -366,10 +382,12 @@ ServiceName = Literal[
     "partnercentral-account",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -425,7 +443,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",

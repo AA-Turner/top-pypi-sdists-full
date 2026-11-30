@@ -1,13 +1,18 @@
 import asyncio
+import os
 import posixpath
-import shlex
 import stat
 import weakref
 from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime
 
 import asyncssh
-from asyncssh.sftp import SFTPOpUnsupported
+from asyncssh.sftp import (
+    SFTPFailure,
+    SFTPFileAlreadyExists,
+    SFTPFileIsADirectory,
+    SFTPOpUnsupported,
+)
 from fsspec.asyn import (
     AsyncFileSystem,
     FSTimeoutError,
@@ -32,6 +37,22 @@ async_methods.append("_mv")
 # and the rest (generally 8) for SFTP.
 _SHELL_CHANNELS = 2
 _DEFAULT_MAX_SESSIONS = 10
+
+
+def _quote(path):
+    """Quote an encoded path as a shell command's file argument."""
+    # Without "./", commands read "-r" as an option and "-" as stdin
+    if path.startswith(b"-"):
+        path = b"./" + path
+    return b"'" + path.replace(b"'", b"'\\''") + b"'"
+
+
+def _escape_tilde(path):
+    """Keep a relative path whose first element is a file named "~", as in a
+    listing of "", from meaning the home directory."""
+    if isinstance(path, str) and (path == "~" or path.startswith("~/")):
+        return "./" + path
+    return path
 
 
 class SSHFileSystem(AsyncFileSystem):
@@ -61,7 +82,7 @@ class SSHFileSystem(AsyncFileSystem):
         sftp_client_kwargs: dict | None
             Options passed to `SSHClientConnection.start_sftp_client`
             (e.g. env, send_env, path_encoding, path_errors,
-            sftp_version).
+            sftp_version). path_errors defaults to "surrogateescape".
 
         Notes
         -----
@@ -69,10 +90,22 @@ class SSHFileSystem(AsyncFileSystem):
         SSH connection. The host, username, and port in string URLs are
         ignored; operations use only the path on the connected server.
 
+        The path in a URL is absolute, as in curl's sftp URLs:
+        ``ssh://host/data/file`` is ``/data/file``. A leading ``~`` means the
+        home directory, both in URLs (``ssh://host/~/file``) and in relative
+        paths (``~/file``), while ``/~/file`` is a file in a directory named
+        ``~`` at the root. OpenSSH's sftp and scp resolve URL paths against
+        the home directory instead.
+
+        File names that aren't valid UTF-8 are returned as str with
+        surrogate escapes, the way ``os.listdir`` returns them, and such a
+        str names the same file when it is passed back. For a server whose
+        names use another encoding, set ``path_encoding``.
+
         Bytes paths (and path-likes whose ``__fspath__`` returns bytes) are sent
         to the server unchanged: protocol prefixes are not stripped and trailing
         slashes are kept. With ``sftp_client_kwargs={"path_encoding": None}``,
-        paths must be bytes.
+        paths must be bytes, and only some methods support them.
         """
 
         super().__init__(self, **kwargs)
@@ -85,10 +118,19 @@ class SSHFileSystem(AsyncFileSystem):
             )
         _client_args = kwargs.copy()
         _client_args.setdefault("known_hosts", None)
-        sftp_client_kwargs = sftp_client_kwargs or {}
+        sftp_client_kwargs = {
+            "path_errors": "surrogateescape",
+            **(sftp_client_kwargs or {}),
+        }
+        # Shell commands encode paths the same way as the SFTP client
+        self._path_encoding = (
+            sftp_client_kwargs.get("path_encoding") or "utf-8"
+        )
+        self._path_errors = sftp_client_kwargs["path_errors"]
 
         self._stack = AsyncExitStack()
         self.active_executors = 0
+        self._system = None
         self._client, self._pool = self.connect(
             host,
             pool_type,
@@ -119,6 +161,18 @@ class SSHFileSystem(AsyncFileSystem):
         # resolve against the home directory.
         if not stripped and inferred_path.startswith("/"):
             return "/"
+        # "~" as the first element means the home directory, as in curl's
+        # sftp URLs (ssh://host/~/file) and fsspec's local paths (~/file).
+        # It becomes ".", which servers resolve to the home directory, so a
+        # "~" element left after it stays a file named "~". A plain /~ path
+        # is a file named "~" at the root: only a URL's path starts with "/"
+        # before the "~".
+        relative = (
+            stripped.removeprefix("/") if inferred_path != path else stripped
+        )
+        if relative == "~" or relative.startswith("~/"):
+            rest = relative[2:].lstrip("/")
+            return posixpath.join(".", rest) if rest else "."
         return stripped
 
     @staticmethod
@@ -138,6 +192,7 @@ class SSHFileSystem(AsyncFileSystem):
         sftp_client_kwargs,
     ):
         self._client_lock = asyncio.Semaphore(_SHELL_CHANNELS)
+        self._system_lock = asyncio.Lock()
 
         _raw_client = asyncssh.connect(host, **connect_args)
         client = await self._stack.enter_async_context(_raw_client)
@@ -212,13 +267,15 @@ class SSHFileSystem(AsyncFileSystem):
     async def _info(self, path, **kwargs):
         path = self._strip_protocol(path)
         async with self._pool.get() as channel:
-            attributes = await channel.stat(path)
+            # "" is the home directory, which servers know as "."
+            attributes = await channel.stat(path or ".")
 
         info = self._decode_attributes(attributes)
-        path = path.rstrip("/")
-        if info["type"] == "directory":
-            path += "/"
-        info["name"] = path
+        name = path.rstrip("/")
+        # The home directory keeps the name "", so it isn't confused with "/"
+        if info["type"] == "directory" and path:
+            name += "/"
+        info["name"] = name
         return info
 
     @wrap_exceptions
@@ -236,11 +293,15 @@ class SSHFileSystem(AsyncFileSystem):
             with suppress(SFTPOpUnsupported):
                 return await channel.posix_rename(lpath, rpath)
 
-        # Some systems doesn't natively support posix_rename
-        # which is an extension to the original SFTP protocol.
-        # In that case we are going to copy the file and delete
-        # it.
+            # posix_rename is an extension to the SFTP protocol, but plain
+            # rename is in the base protocol. Servers refuse it when rpath
+            # already exists, which SFTP v3 reports as a generic failure, so
+            # those failures fall back to the copy below.
+            with suppress(SFTPFailure, SFTPFileAlreadyExists):
+                return await channel.rename(lpath, rpath)
 
+        # Copy the file and delete the original. This runs `cp` over SSH,
+        # which servers that only allow SFTP reject.
         await self._cp_file(lpath, rpath)
         await self._rm_file(lpath)
 
@@ -254,8 +315,8 @@ class SSHFileSystem(AsyncFileSystem):
         **kwargs,
     ):
         rpath = self._strip_protocol(rpath)
-        await self._makedirs(self._parent(rpath), exist_ok=True)
-        async with self._pool.get() as channel:
+
+        async def put(channel):
             await channel.put(
                 lpath,
                 rpath,
@@ -263,38 +324,48 @@ class SSHFileSystem(AsyncFileSystem):
                 progress_handler=as_progress_handler(callback),
             )
 
+        await self._upload(rpath, put)
+
     @wrap_exceptions
     async def _get_file(
         self, lpath, rpath, block_size=READ_BLOCK_SIZE, callback=None, **kwargs
     ):
         lpath = self._strip_protocol(lpath)
         async with self._pool.get() as channel:
-            await channel.get(
-                lpath,
-                rpath,
-                block_size=block_size,
-                progress_handler=as_progress_handler(callback),
-            )
+            try:
+                await channel.get(
+                    lpath,
+                    rpath,
+                    block_size=block_size,
+                    progress_handler=as_progress_handler(callback),
+                )
+            except (SFTPFailure, SFTPFileIsADirectory):
+                # fsspec's recursive get passes directories too
+                if not await channel.isdir(lpath):
+                    raise
+                os.makedirs(rpath, exist_ok=True)
 
     @wrap_exceptions
     async def _cp_file(self, lpath, rpath, **kwargs):
         lpath = self._strip_protocol(lpath)
         rpath = self._strip_protocol(rpath)
-        cmd = f"cp {shlex.quote(lpath)} {shlex.quote(rpath)}"
-        await self._execute(cmd)
+        await self._execute_with_paths(b"cp", lpath, rpath)
 
     @wrap_exceptions
     async def _ls(self, path, detail=True, **kwargs):
         path = self._strip_protocol(path)
         async with self._pool.get() as channel:
-            file_attrs = await channel.readdir(path)
+            # "" is the home directory, which servers know as "."
+            file_attrs = await channel.readdir(path or ".")
 
         infos = []
         for file_attr in file_attrs:
             if file_attr.filename in ["", ".", ".."]:
                 continue
             info = self._decode_attributes(file_attr.attrs)
-            info["name"] = posixpath.join(path, file_attr.filename)
+            # A file named "~" in the home directory isn't the home directory
+            name = posixpath.join(path, file_attr.filename)
+            info["name"] = _escape_tilde(name)
             infos.append(info)
 
         # TODO: listings cache
@@ -320,6 +391,10 @@ class SSHFileSystem(AsyncFileSystem):
         self, path, *, exist_ok=False, permissions=511, **kwargs
     ):
         path = self._strip_protocol(path)
+        # The home directory ("" or ".") and the root always exist. asyncssh
+        # would send mkdir(""), which the server rejects.
+        if exist_ok and path in ("", ".", "/"):
+            return
         attrs = asyncssh.SFTPAttrs(permissions=permissions)
         async with self._pool.get() as channel:
             await channel.makedirs(path, exist_ok=exist_ok, attrs=attrs)
@@ -351,6 +426,8 @@ class SSHFileSystem(AsyncFileSystem):
             else:
                 await channel.rmdir(path)
 
+    rmdir = sync_wrapper(_rmdir)
+
     async def _rm(self, path, recursive=False, **kwargs):
         path = self._strip_protocol(path)
         if isinstance(path, (str, bytes)):
@@ -369,30 +446,46 @@ class SSHFileSystem(AsyncFileSystem):
     @wrap_exceptions
     async def _checksum(self, path):
         path = self._strip_protocol(path)
-        system = await self._get_system()
+        try:
+            system = await self._get_system()
+        except (
+            asyncssh.ChannelOpenError,
+            asyncssh.ProcessError,
+            FileNotFoundError,
+        ):
+            # Servers that allow only some commands can refuse uname and
+            # still run md5sum. wrap_exceptions turns a ProcessError that ends
+            # in "No such file or directory" into FileNotFoundError. The
+            # failure isn't cached, because it can be temporary.
+            system = "Linux"
         if system == "Linux":
-            command = "md5sum"
+            program = b"md5sum"
             part = 0
         elif system == "Darwin":
-            command = "md5"
+            program = b"md5"
             part = -1
         else:
             raise ValueError(f"{system!r} doesn't support checksum operation")
 
-        cmd = f"{command} {shlex.quote(path)}"
-        result = await self._execute(cmd)
+        result = await self._execute_with_paths(program, path)
 
         parts = result.stdout.strip().split()
         assert len(parts) >= 1
 
-        checksum = parts[part]
+        # md5sum starts the line with a backslash when it escapes the name
+        checksum = parts[part].removeprefix("\\")
         assert len(checksum) == 32
         return checksum
 
     @wrap_exceptions
     async def _get_system(self):
-        result = await self._execute("uname")
-        return result.stdout.strip()
+        # The server's OS can't change while the filesystem is connected.
+        # The lock makes concurrent first calls wait for one uname.
+        async with self._system_lock:
+            if self._system is None:
+                result = await self._execute("uname")
+                self._system = result.stdout.strip()
+        return self._system
 
     checksum = sync_wrapper(_checksum)
     get_system = sync_wrapper(_get_system)
@@ -405,6 +498,32 @@ class SSHFileSystem(AsyncFileSystem):
             return await self.client.run(*args, **kwargs)
 
     execute = sync_wrapper(_execute)
+
+    async def _execute_with_paths(self, program, *paths):
+        """Run a program with remote paths as its arguments."""
+        # The paths are encoded the same way as for the SFTP client, before
+        # quoting, since some encodings produce quote characters. asyncssh
+        # would encode a str command as strict UTF-8 instead.
+        paths = [
+            p.encode(self._path_encoding, self._path_errors) for p in paths
+        ]
+        command = b" ".join([program, *map(_quote, paths)])
+        # The output can include those names, and failing to decode it
+        # strictly closes the SSH connection.
+        return await self._execute(command, errors="replace")
+
+    def get_mapper(self, root="", *args, **kwargs):
+        """Create a key/value store at root, as in fsspec, where a key named
+        "~" is a file and not the home directory.
+
+        A mapper of the home directory ("") is rooted at ".", so its keys
+        become ./key paths. ``fsspec.get_mapper("ssh://host")`` builds the
+        mapper without this method, so a key named "~" there still means the
+        home directory.
+        """
+        if not self._strip_protocol(root):
+            root = "."
+        return super().get_mapper(root, *args, **kwargs)
 
     def _open(self, path, *args, **kwargs):
         path = self._strip_protocol(path)
@@ -422,12 +541,28 @@ class SSHFileSystem(AsyncFileSystem):
     async def _pipe_file(self, path, data, chunksize=50 * 2**20, **kwargs):
         """Asynchronously writes the given data to a remote file in chunks."""
         path = self._strip_protocol(path)
-        await self._makedirs(self._parent(path), exist_ok=True)
 
-        async with self._pool.get() as channel:
+        async def pipe(channel):
             async with channel.open(path, "wb") as f:
                 for i in range(0, len(data), chunksize):
                     chunk = data[i : i + chunksize]
                     await f.write(chunk)
 
+        await self._upload(path, pipe)
         self.invalidate_cache(path)
+
+    async def _upload(self, path, upload):
+        """Run upload(channel), creating the parent directories of path
+        only if it fails because they're missing."""
+        try:
+            async with self._pool.get() as channel:
+                return await upload(channel)
+        except (asyncssh.SFTPNoSuchFile, asyncssh.SFTPNoSuchPath):
+            # Servers report a missing parent as either, depending on the
+            # SFTP version. "" and "." mean the parent is the root or the home
+            # directory, which exist, so a missing parent isn't the problem.
+            if (parent := self._parent(path)) in ("", "."):
+                raise
+        await self._makedirs(parent, exist_ok=True)
+        async with self._pool.get() as channel:
+            return await upload(channel)

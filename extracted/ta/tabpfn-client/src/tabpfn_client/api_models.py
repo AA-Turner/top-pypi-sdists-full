@@ -237,6 +237,7 @@ class ModelVersion(str, Enum):
     V3 = "v3"
     V3_5 = "v3.5"
     V3_5_FAST = "v3.5-fast"
+    V4 = "v4"
 
 
 class QuotaOperation(str, Enum):
@@ -742,6 +743,10 @@ class PrepareTestSetUploadResponse(BaseModel):
 class PrepareTrainSetUploadRequest(BaseModel):
     x_train_info: FileInfo
     y_train_info: FileInfo
+    row_weights_info: FileInfo | None = Field(
+        default=None,
+        description="Optional per-row weights for the fit: a table with one row per train-set row and a `sample_weight` column, a `label_reliability` column, or both.",
+    )
     description: str | None = None
     force_reupload: bool | None = Field(
         default=None,
@@ -753,6 +758,7 @@ class PrepareTrainSetUploadResponse(BaseModel):
     train_set_upload_id: UUID
     x_train_info: FileUploadInfo
     y_train_info: FileUploadInfo
+    row_weights_info: FileUploadInfo | None = None
 
 
 class SubmitCrossValidateRequest(BaseModel):

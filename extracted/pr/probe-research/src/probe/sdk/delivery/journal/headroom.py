@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import time
 
-from probe.foundation.durable.durable import file_lock
+from probe.foundation.durable.durable import AppendLockBusy
 from probe.sdk.delivery.status_fields import StatusField
 
 
@@ -152,10 +152,13 @@ class HeadroomMixin:
             count = sum(1 for name in os.listdir(self.ops_dir) if name.endswith(".json"))
         except FileNotFoundError:
             count = 0
-        with file_lock(self.append_lock):
+        try:
             # Store it, or the next append's delta would rebuild the stale number from status.json
-            # and refuse again.
-            self._write_status_locked(recount=False, set_pending=count)
+            # and refuse again. Bounded: this runs on the `log()` path; a busy lock skips the store.
+            with self._lock_append_bounded():
+                self._write_status_locked(recount=False, set_pending=count)
+        except AppendLockBusy:
+            pass
         self._pending_estimate = count
         return count
 

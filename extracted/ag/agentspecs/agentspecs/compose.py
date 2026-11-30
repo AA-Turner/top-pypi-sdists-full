@@ -27,12 +27,14 @@ here so that the package that documents the rules also applies them.
 
 from __future__ import annotations
 
+import json
 from typing import Any, Iterable, Optional
 
 #: How deep an inheritance chain may go before it stops being readable.
 MAX_EXTENDS_DEPTH = 3
 
-#: Fields merged by appending, deduplicated, rather than replaced.
+#: List fields every agent spec has. Every list a spec says is cumulative, these
+#: and any other (`ui`…): its parent's entries, then its own (`merge_lists`).
 LIST_FIELDS = (
     "tags",
     "backend_tools",
@@ -68,8 +70,11 @@ def merge_lists(parent: list[Any], child: list[Any]) -> list[Any]:
     """Append the child's entries to the parent's, honouring the markers.
 
     Append rather than replace, because the common case is "the parent's tools
-    plus mine". `!replace` starts from nothing; `!remove x` drops one thing the
-    parent granted — which a least-privilege specialist needs to be able to say.
+    plus mine": the parent's entries first, then the child's, each once, the
+    child's entry for the same one (`_identity`) replacing the parent's in its
+    place (`merge_onto`). `!replace` starts from nothing; `!remove x` drops one
+    thing the parent granted — which a least-privilege specialist needs to be
+    able to say.
     """
     if REPLACE_MARKER in child:
         remaining = [c for c in child if c != REPLACE_MARKER]
@@ -85,16 +90,8 @@ def merge_lists(parent: list[Any], child: list[Any]) -> list[Any]:
         for entry in child
         if not (isinstance(entry, str) and entry.startswith(REMOVE_PREFIX))
     ]
-
-    merged: list[Any] = []
-    seen: set[str] = set()
-    for entry in [*parent, *additions]:
-        key = _key_of(entry)
-        if key in removals or key in seen:
-            continue
-        seen.add(key)
-        merged.append(entry)
-    return merged
+    merged = merge_onto(list(parent), additions)
+    return [entry for entry in merged if _identity(entry)[1] not in removals or _identity(entry)[0] == "value"]
 
 
 def merge_keyed(parent: list[Any], child: list[Any], key: str) -> list[Any]:
@@ -112,17 +109,25 @@ def merge_keyed(parent: list[Any], child: list[Any], key: str) -> list[Any]:
 
 
 def merge_spec(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:
-    """Merge a child spec onto its parent."""
+    """Merge a child spec onto its parent, by the rule an application is said
+    over its agent (`merge_onto`): a list cumulative (`merge_lists`, its
+    markers honoured), a mapping merged, a scalar the child's unless it is an
+    empty text, and an explicit `null` resetting what the parent said."""
     merged = dict(parent)
 
     for field, value in child.items():
         if field in ("extends", "includes"):
             continue
-        if field in LIST_FIELDS and isinstance(value, list):
-            merged[field] = merge_lists(list(parent.get(field) or []), value)
+        inherited = parent.get(field)
+        if value is None:
+            merged.pop(field, None)
         elif field in KEYED_FIELDS and isinstance(value, list):
             merged[field] = merge_keyed(
-                list(parent.get(field) or []), value, KEYED_FIELDS[field]
+                list(inherited or []), value, KEYED_FIELDS[field]
+            )
+        elif isinstance(value, list):
+            merged[field] = merge_lists(
+                list(inherited) if isinstance(inherited, list) else [], value
             )
         elif field == "system_prompt_prepend":
             merged["system_prompt"] = (
@@ -133,8 +138,7 @@ def merge_spec(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:
                 f"{parent.get('system_prompt', '')}\n\n{value}".strip()
             )
         else:
-            # Scalars, and anything unlisted: the child wins.
-            merged[field] = value
+            merged[field] = merge_onto(inherited, value) if field in parent else value
 
     return merged
 
@@ -206,16 +210,14 @@ def resolve_spec(
         # the parent consumed those markers; they are read again from the
         # chain as it is written.
         replaced, removed = _list_directives(parent, specs, fragments)
-        for field in LIST_FIELDS:
-            if field not in resolved:
-                continue
+        for field in [key for key, value in resolved.items() if isinstance(value, list)]:
             if field in replaced:
                 del resolved[field]
             elif removed.get(field):
                 resolved[field] = [
                     entry
                     for entry in resolved[field]
-                    if _key_of(entry) not in removed[field]
+                    if _identity(entry)[1] not in removed[field] or _identity(entry)[0] == "value"
                 ]
         resolved = merge_spec(resolved, parent_resolved)
 
@@ -239,8 +241,7 @@ def _list_directives(
     removed: dict[str, set[str]] = {}
 
     def read(source: dict[str, Any]) -> None:
-        for field in LIST_FIELDS:
-            entries = source.get(field)
+        for field, entries in source.items():
             if not isinstance(entries, list):
                 continue
             if REPLACE_MARKER in entries:
@@ -269,6 +270,88 @@ def _list_directives(
             else None
         )
     return replaced, removed
+
+
+#: What names an object in a list, the first of these it has: an application's
+#: version of an object its agent's list has under the same name replaces it.
+IDENTITY_KEYS = ("id", "plugin", "name", "tool", "server")
+
+
+def _identity(entry: Any) -> Any:
+    """What an entry of a list is known by: its reference without its version
+    (`crawl` for `crawl:0.0.1`), the first of `IDENTITY_KEYS` an object has,
+    else the entry itself."""
+    if isinstance(entry, str):
+        return ("ref", _key_of(entry))
+    if isinstance(entry, dict):
+        for key in IDENTITY_KEYS:
+            if entry.get(key) not in (None, ""):
+                return (key, _key_of(str(entry[key])))
+    return ("value", json.dumps(entry, sort_keys=True, default=str))
+
+
+def _unsaid(value: Any) -> bool:
+    """A value that says nothing: an empty text. An explicit `null` says
+    something — reset what the base said — and an empty list adds nothing."""
+    return isinstance(value, str) and not value.strip()
+
+
+def merge_onto(base: Any, over: Any) -> Any:
+    """One value said over another: what an application says over its agent.
+
+    Lists are cumulative: the base's entries first, then the other's, each
+    once — the other's version of an entry known by the same identity
+    (`_identity`) replacing the base's, whole, in its place; an empty list
+    adds nothing. Mappings merge key by key with the same rule; a key only one
+    of them has is kept, and a key the other says `null` (YAML `null`, `~`) is
+    reset: the base's value is removed. Anything else — a scalar, or two values
+    of different shapes — is the other's, unless the other is an empty text,
+    when the base's is kept.
+    """
+    if isinstance(base, list) and isinstance(over, list):
+        merged: list[Any] = []
+        where: dict[Any, int] = {}
+        for entry in base:
+            identity = _identity(entry)
+            if identity in where:
+                continue
+            where[identity] = len(merged)
+            merged.append(entry)
+        for entry in over:
+            identity = _identity(entry)
+            if identity in where:
+                merged[where[identity]] = entry
+            else:
+                where[identity] = len(merged)
+                merged.append(entry)
+        return merged
+    if isinstance(base, dict) and isinstance(over, dict):
+        result = dict(base)
+        for key, value in over.items():
+            if value is None:
+                # An explicit `null` resets what the base said.
+                result.pop(key, None)
+            else:
+                result[key] = merge_onto(base[key], value) if key in base else value
+        return result
+    return base if _unsaid(over) else over
+
+
+def merge_app_onto_agent(agent: dict[str, Any], app: dict[str, Any]) -> dict[str, Any]:
+    """What an application is, said over the agent it names (`agent:`).
+
+    Every attribute both say under the same name is `merge_onto` the agent's:
+    the agent's `ui` plugins and then the application's, its skills and
+    backend tools and the application's, its tags and the application's;
+    their mappings merged; the application's scalar over the agent's, unless
+    it is an empty text. An attribute only one of them says is kept as it says
+    it; one the application says `null` is reset — the agent's removed. agent-runtimes'
+    `mergeAppOntoAgent` (`src/apps/apps/appspec.ts`) is the same function:
+    both are held to `agent_runtimes/tests/fixtures/app_over_agent.json`.
+    """
+    merged = merge_onto(dict(agent), dict(app))
+    assert isinstance(merged, dict)
+    return merged
 
 
 def resolve_all(

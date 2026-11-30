@@ -37,6 +37,7 @@ use crate::api::_helpers::resources::{
     person_operations::check_adhoc,
     person_operations::cancel_run,
     person_operations::rerun,
+    person_operations::retry_member,
     person_operations::change_trigger,
     person_operations::recent_runs,
     person_operations::acknowledge,
@@ -45,6 +46,7 @@ use crate::api::_helpers::resources::{
     person_operations::dismiss_skipped_event,
     person_operations::attention_acknowledgements,
     person_reads::run_nodes,
+    person_reads::run_edges,
     person_reads::nodes,
     person_reads::node_states,
     person_reads::node_runs,
@@ -70,6 +72,7 @@ use crate::api::_helpers::resources::{
     person_reads::providers,
     person_reads::triggers,
     person_reads::ticks,
+    person_reads::target_ticks,
     person_reads::trigger_changes,
     person_reads::sensor_state,
     person_reads::sensor_events,
@@ -182,6 +185,14 @@ pub(crate) struct ReadQuery {
     pub(crate) limit: Option<u32>,
 }
 
+/// A target's ticks scheduled at or after `since`, at most `limit`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TargetTicksQuery {
+    pub(crate) since: chrono::DateTime<chrono::Utc>,
+    pub(crate) limit: Option<u32>,
+}
+
 /// A cost read's window in days (default 7, at most 90) and, for history, its row limit.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -284,11 +295,6 @@ pub(crate) enum ReadResource {
 #[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct MutationResponse {
     pub applied: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct HeartbeatResponse {
-    pub cancel_requested: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]

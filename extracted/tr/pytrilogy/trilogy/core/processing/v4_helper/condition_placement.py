@@ -688,8 +688,10 @@ def _hosts_reading_unfiltered_rows(
     aggregate's condition `sum(x) by *` beside the root rows it is evaluated on)
     filters only the rows that value is computed from; the consumer aggregates
     the other stream, so it hosts the atom itself. So does a window numbering
-    that stream (`windows`; `Filters.window_counts_ungated_rows`), unless the
-    atom reads a set, which a window's input filter cannot render (240967)."""
+    rows, below the host or beside it (`windows`;
+    `Filters.window_counts_ungated_rows`, `Filters.window_beside_host_counts_ungated_rows`),
+    unless the atom reads a set, which a window's input filter cannot render
+    (240967)."""
     buckets = scope.buckets
     host_graph = scope.host_graph
     if not any(_emits_group_by(gid, buckets) for gid in chosen):
@@ -698,10 +700,10 @@ def _hosts_reading_unfiltered_rows(
     pool = [
         gid
         for gid in candidates
-        if gid in below
-        and gid in scope.main_lineage
+        if gid in scope.main_lineage
         and (
-            buckets[gid].derivation in _EMITS_GROUP_BY
+            gid in below
+            and buckets[gid].derivation in _EMITS_GROUP_BY
             or windows
             and _window_over_rows(gid, scope)
         )
@@ -1109,31 +1111,37 @@ def _content_hosted(
         if h in scope.buckets and _emits_group_by(h, scope.buckets)
         for m in (*scope.buckets[h].primary_members, *scope.buckets[h].grain_components)
     }
-    contents = [
-        lineage.content
+    lineages = [
+        lineage
         for m in bucket.primary_members
         if (c := scope.environment.concepts.get(m)) is not None
         and isinstance(lineage := c.lineage, BuildFilterItem)
     ]
+    contents = [lineage.content for lineage in lineages]
     keys = set(bucket.grain_components) - set(bucket.primary_members)
-    # a key finer than the content's that the gate pairs on splits the host's
-    # groups into rows FINAL must gate again (360768); one it pairs on not at
-    # all, or a content keyed on all the gate reads, leaves the host's rows as
-    # they passed (24185)
-    beside_gate = not build_fd_determines_all(scope.environment, keys, gate_keys)
+    # a hosted aggregate passed the gate per its own groups: keys finer than
+    # its grain split them into rows that never met it, unless its grain keys
+    # all the gate reads (24185; 360768, 399191,
+    # `Filters.finer_filter_rows_owe_gate`)
     # a row function of the keys is a value of a host whose groups the keys
     # name one to one (`tree_form ? ...` keyed by `species` over a by-species
     # host); keys naming no host's groups name rows that never passed (260615)
     on_host_groups = any(
+        h in scope.buckets and _names_groups(keys, scope.buckets[h], scope)
+        for h in chosen
+    )
+    # rows keyed one to one by a host of an aggregate the condition reads are
+    # that host's groups, which passed (424050)
+    read = {
+        c.address
+        for lineage in lineages
+        for c in lineage.where.row_arguments
+        if c.is_aggregate
+    }
+    on_read_groups = any(
         h in scope.buckets
-        and _emits_group_by(h, scope.buckets)
-        and not _is_global(scope.buckets[h])
-        and build_fd_determines_all(
-            scope.environment, keys, scope.buckets[h].grain_components
-        )
-        and build_fd_determines_all(
-            scope.environment, scope.buckets[h].grain_components, keys
-        )
+        and read & set(scope.buckets[h].primary_members)
+        and _names_groups(keys, scope.buckets[h], scope)
         for h in chosen
     )
     return bool(contents) and all(
@@ -1144,7 +1152,7 @@ def _content_hosted(
                 content.is_aggregate
                 and content.grain is not None
                 and (
-                    beside_gate
+                    on_read_groups
                     or any(
                         build_fd_determines_all(
                             scope.environment,
@@ -1162,6 +1170,17 @@ def _content_hosted(
             )
         )
         for content in contents
+    )
+
+
+def _names_groups(keys: set[str], host: GroupBucket, scope: "_PlacementScope") -> bool:
+    """`keys` name a keyed host's groups one to one."""
+    grain = host.grain_components
+    return (
+        host.derivation in _EMITS_GROUP_BY
+        and not _is_global(host)
+        and build_fd_determines_all(scope.environment, keys, grain)
+        and build_fd_determines_all(scope.environment, grain, keys)
     )
 
 

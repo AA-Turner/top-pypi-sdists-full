@@ -31,6 +31,7 @@ pushdown can change *which* equally-valid rows come back.
 
 from __future__ import annotations
 
+import sys
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -63,7 +64,15 @@ PUSHABLE_OPERATORS = frozenset(
 
 # Characters that would be mangled by, or could escape, the transport: a SQL
 # string literal, then a shell command line, then shlex.split.
-_UNSAFE_VALUE_CHARACTERS = set("'\"\\`$&|;<>()[]{}*?!#\n\r\t ")
+_UNSAFE_VALUE_CHARACTERS = frozenset("'\"\\`$&|;<>()[]{}*?!#\n\r\t ")
+# cmd.exe expands ``%VAR%`` even inside the double quotes the Windows uv_run
+# macro wraps the line in; a POSIX shell gives ``%`` no meaning.
+_CMD_EXE_UNSAFE_CHARACTERS = _UNSAFE_VALUE_CHARACTERS | {"%"}
+
+
+def runs_through_cmd_exe() -> bool:
+    """Whether scripts here are launched through cmd.exe (see the uv_run macro)."""
+    return sys.platform == "win32"
 
 
 def _operator_spelling(operator: ComparisonOperator | str) -> str | None:
@@ -71,7 +80,7 @@ def _operator_spelling(operator: ComparisonOperator | str) -> str | None:
     return spelling if spelling in PUSHABLE_OPERATORS else None
 
 
-def _is_transport_safe(rendered: str) -> bool:
+def is_transport_safe(rendered: str, through_cmd_exe: bool | None = None) -> bool:
     """Whether a rendered filter survives SQL-literal + shell + shlex intact.
 
     ``args`` is embedded in a SQL string literal, concatenated into a shell
@@ -79,8 +88,14 @@ def _is_transport_safe(rendered: str) -> bool:
     split with ``shlex``. Rather than escape correctly for all three, push only
     values that need no escaping -- keeping the rendered SQL readable, which is
     worth more here than covering every literal.
+
+    ``through_cmd_exe`` defaults to this platform's transport; pass True for a
+    value that must survive every platform's.
     """
-    return bool(rendered) and not (set(rendered) & _UNSAFE_VALUE_CHARACTERS)
+    if through_cmd_exe is None:
+        through_cmd_exe = runs_through_cmd_exe()
+    unsafe = _CMD_EXE_UNSAFE_CHARACTERS if through_cmd_exe else _UNSAFE_VALUE_CHARACTERS
+    return bool(rendered) and not (set(rendered) & unsafe)
 
 
 def _literal(value: Any) -> str | None:
@@ -136,10 +151,10 @@ def _filter_from(
     if not isinstance(left, BuildConcept) or isinstance(right, BuildConcept):
         return None
     column = _column_for(datasource, left)
-    if column is None or not _is_transport_safe(column):
+    if column is None or not is_transport_safe(column):
         return None
     rendered = _literal(right)
-    if rendered is None or not _is_transport_safe(rendered):
+    if rendered is None or not is_transport_safe(rendered):
         return None
     return Filter(column, operator, right)
 
@@ -184,7 +199,7 @@ def serialize_order_by(
         if not isinstance(item.expr, BuildConcept):
             return (), False
         column = _column_for(datasource, item.expr)
-        if column is None or not _is_transport_safe(column):
+        if column is None or not is_transport_safe(column):
             return (), False
         descending = item.order in DESCENDING_ORDERS
         if not descending and item.order not in ASCENDING_ORDERS:

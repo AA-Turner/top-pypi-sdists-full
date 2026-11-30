@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: apitally
-Version: 1.0.0
+Version: 1.0.1
 Summary: Simple API monitoring & analytics for REST APIs built with FastAPI, Flask, Django, Starlette, Litestar and BlackSheep.
 Project-URL: Homepage, https://apitally.io
 Project-URL: Documentation, https://docs.apitally.io

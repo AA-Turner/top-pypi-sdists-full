@@ -20,7 +20,7 @@ from typing_extensions import Self
 
 class RateStatus(str, Enum):
     """
-    Where usd_rate came from, and whether it is current.
+    Where the exchange rate for a display currency came from, and whether it is current.
     """
 
     """

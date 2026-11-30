@@ -6,7 +6,7 @@ import re
 from pathlib import PurePosixPath
 from typing import Optional, Tuple
 
-from ..parser.imports import wildcard_edge_filter
+from ..parser.imports import specifier_stem, wildcard_edge_filter
 from ..retrieval.verdict import symbol_not_found
 from ..storage import IndexStore
 
@@ -1131,8 +1131,16 @@ def _format_import_line(imp_dict, language):
         return f"import '{spec}';"
     elif language == "rust":
         rust_spec = spec.replace("/", "::")
+        # (L-362) The extractor keeps ` as c` and `::*` out of the specifier
+        # and records them as `rename`, `aliases` and `glob`; write them back.
+        local_of = {imported: local for local, imported in (imp_dict.get("aliases") or {}).items()}
         if names:
-            return f"use {rust_spec}::{{{', '.join(names)}}};"
+            parts = [f"{n} as {local_of[n]}" if n in local_of else n for n in names]
+            return f"use {rust_spec}::{{{', '.join(parts)}}};"
+        if imp_dict.get("glob"):
+            return f"use {rust_spec}::*;"
+        if imp_dict.get("rename"):
+            return f"use {rust_spec} as {imp_dict['rename']};"
         return f"use {rust_spec};"
     elif language == "go":
         return f'import "{spec}"'
@@ -1623,12 +1631,25 @@ def _extract_symbol_with_deps(store, owner, name, index, sym):
             continue
         specifier = imp.get("specifier", "")
         imp_names = imp.get("names", [])
+        if "::" in specifier and (imp.get("glob") or imp.get("rename") == "_"):
+            # (L-368) `use a::b::*` brings in items it does not name, and
+            # `use a::Trait as _` binds no name at all: the body cannot be
+            # checked against either, so the use moves with it. An unused
+            # `use` is a warning; a missing one does not compile.
+            needed_imports.append(imp)
+            continue
         # Fix B: Check if any imported name appears in the symbol body
         if imp_names:
             for n in imp_names:
                 if re.search(word_pattern(n), body):
                     needed_imports.append(imp)
                     break
+        elif specifier and "::" in specifier:
+            # (L-368) `use a::b::f;` binds `f`, or its `as` name: the body
+            # calls that, never the `::` path it was imported by.
+            bound = imp.get("rename") or specifier_stem(specifier)
+            if bound and re.search(word_pattern(bound), body):
+                needed_imports.append(imp)
         elif specifier:
             # Fix B: Check ALL parts of qualified imports (os.path -> check os AND path)
             if _check_qualified_import_used(body, specifier):

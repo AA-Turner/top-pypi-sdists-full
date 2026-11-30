@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: azure-mgmt-consumption
-Version: 11.0.0
+Version: 11.1.0
 Summary: Microsoft Azure Consumption Management Client Library for Python
 Author-email: Microsoft Corporation <azpysdkhelp@microsoft.com>
 License-Expression: MIT
@@ -86,6 +86,19 @@ If you encounter any bugs or have suggestions, please file an issue in the
 section of the project. 
 
 # Release History
+
+## 11.1.0 (2026-08-17)
+
+### Features Added
+
+  - Model `ReservationRecommendationDetailsProperties` added property `management_group_id`
+  - Model `ReservationRecommendationDetailsProperties` added property `projected_usage`
+  - Model `ReservationRecommendationDetailsProperties` added property `tenant_id`
+  - Enum `Scope` added member `MANAGEMENT_GROUP`
+  - Added model `LegacyManagementGroupScopeReservationRecommendationProperties`
+  - Added model `ModernManagementGroupScopeReservationRecommendationProperties`
+  - Added model `ReservationRecommendationDetailsProjectedUsageProperties`
+  - Operation group `ReservationRecommendationDetailsOperations` added parameter `management_group_id` in method `get`
 
 ## 11.0.0 (2026-07-20)
 

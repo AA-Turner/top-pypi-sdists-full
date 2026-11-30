@@ -109,32 +109,54 @@ def set_rtc(row, checkpoint_id, method, max_delay, client_factory, print_fn) -> 
                                "--rtc` to use it")
 
 
+ROBOT_LABELS = {
+    "yam": "bimanual YAM",
+    "so101": "SO-101",
+    "franka": "Franka",
+    "xarm7": "bimanual xArm 7",
+}
+
+
 def praxis1_robot(declared) -> str | None:
     """The robot whose `dreamscale run` drives a Praxis-1 deployment (a row's ``embodiment``):
-    xarm7 for an export of bimanual xArm 7 recordings, else None (it runs from Python)."""
-    from dreamscale.policy.praxis1_deployment import xarm7_camera_keys
+    yam, so101, franka, or xarm7 for joint-target exports matching those rigs, else None."""
+    from dreamscale.policy.praxis1_deployment import (
+        franka_camera_keys,
+        so101_camera_keys,
+        xarm7_camera_keys,
+        yam_camera_keys,
+    )
 
-    return "xarm7" if xarm7_camera_keys(declared) is not None else None
+    for robot, keys in (
+        ("so101", so101_camera_keys),
+        ("franka", franka_camera_keys),
+        ("yam", yam_camera_keys),
+        ("xarm7", xarm7_camera_keys),
+    ):
+        if keys(declared) is not None:
+            return robot
+    return None
 
 
 def run_command(deployment: dict) -> str | None:
-    """A deployment of bimanual xArm 7 recordings: `dreamscale run xarm7`."""
+    """A deployment of SO-101, Franka, bimanual YAM, or bimanual xArm 7 recordings: its
+    robot's `dreamscale run`."""
     robot = praxis1_robot(deployment.get("embodiment") or {})
     return f"dreamscale run {robot} --deployment {deployment['id']}" if robot else None
 
 
 def runner(embodiment, checkpoint_id, row, model):
     """`dreamscale run <robot> --deployment`: the base for a deployment of that robot's
-    recordings (bimanual xArm 7); any other runs from Python, with the cameras and state its
-    contract names."""
+    recordings (SO-101, Franka, bimanual YAM, or bimanual xArm 7); any other runs from Python,
+    with the cameras and state its contract names."""
     declared = row.get("embodiment") or {}
     robot = praxis1_robot(declared)
     if robot == embodiment.name:
         return NAME
     if robot is not None:
+        label = ROBOT_LABELS[robot]
         raise cmd._invalid(
-            f"{checkpoint_id} is a Praxis-1 deployment for the bimanual xArm 7, not "
-            f"{embodiment.label}",
+            f"{checkpoint_id} is a Praxis-1 deployment for {label}, not {embodiment.label}",
             f"run it with `dreamscale run {robot} --deployment {checkpoint_id}`",
             cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
         )
@@ -144,8 +166,8 @@ def runner(embodiment, checkpoint_id, row, model):
         f'drive it from Python: dreamscale.connect(deployment="{checkpoint_id}"), then '
         f"policy.next_action(dreamscale.robot.observation(cameras={{{cameras}}}, "
         f"state=[{declared.get('state_dim')} values]), ...)",
-        cause="`dreamscale run` drives Praxis-1 deployments of bimanual xArm 7 joint targets "
-        "(16 values in radians, base and wrist cameras)",
+        cause="`dreamscale run` drives Praxis-1 deployments of SO-101, Franka, bimanual YAM, or "
+        "bimanual xArm 7 joint targets",
     )
 
 
@@ -234,16 +256,19 @@ EXPORTED = ExportedBase(
     "dreamscale.policy.praxis1_deployment:runtime_contract",
 )
 BASE = DeployBase(
-    family="praxis1", name=NAME, label="Praxis-1", cli=CLI, listed_as=NAME,
+    family="praxis1", name=NAME, label="Praxis-1", cli=CLI,
     create=Create(command=_create_praxis1),
     show=Show(robot_line=praxis1_robot_line, describe_rtc=praxis1_rtc),
     detect=Detect(as_itself=True, found_lines=praxis1_found_lines),
     rtc=Rtc(set=set_rtc),
     session=Session(
         exported=EXPORTED, runner=runner, run_command=run_command,
-        # Its exports of bimanual xArm 7 recordings (16 joint targets in radians, cameras by
-        # role).
-        robots=("xarm7",),
-        robot_observe={"xarm7": "dreamscale.policy.praxis1_deployment:xarm7_deployment_observe"},
+        # Joint-target fine-tunes on SO-101, Franka, bimanual YAM, and bimanual xArm 7.
+        robots=("xarm7", "yam", "so101", "franka"),
+        robot_observe={
+            "xarm7": "dreamscale.policy.praxis1_deployment:xarm7_deployment_observe",
+            "yam": "dreamscale.policy.praxis1_deployment:yam_deployment_observe",
+            "franka": "dreamscale.policy.praxis1_deployment:franka_deployment_observe",
+        },
     ),
 )

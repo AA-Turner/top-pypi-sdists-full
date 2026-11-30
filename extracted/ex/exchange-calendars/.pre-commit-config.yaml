@@ -1,3 +1,8 @@
+# pre-commit.ci runs its autoupdate at its least frequent schedule (as step 4 of the
+# dependencies-management skill updates the hook versions).
+ci:
+  autoupdate_schedule: quarterly
+exclude: ^\.claude/
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -7,9 +12,10 @@ repos:
       - id: trailing-whitespace
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # Ruff version.
-    rev: v0.17.5
+    rev: v0.17.6
     hooks:
       # Run the linter.
       - id: ruff-check
+        args: [--fix]
       # Run the formatter.
       - id: ruff-format

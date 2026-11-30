@@ -38,9 +38,12 @@ __all__ = (
     "ContentAssociationTypeType",
     "ContentDispositionType",
     "ContentStatusType",
+    "ContextFulfillmentTimingType",
     "ConversationStatusReasonType",
     "ConversationStatusType",
     "CrossRegionStatusType",
+    "DataRequestTypeType",
+    "DestinationTypeType",
     "ExternalSourceType",
     "FilterFieldType",
     "FilterOperatorType",
@@ -185,9 +188,12 @@ ContentStatusType = Literal[
     "DELETE_IN_PROGRESS",
     "UPDATE_FAILED",
 ]
+ContextFulfillmentTimingType = Literal["BEFORE_EACH_TURN", "SESSION_INITIALIZATION"]
 ConversationStatusReasonType = Literal["FAILED", "REJECTED", "SUCCESS"]
 ConversationStatusType = Literal["CLOSED", "PROCESSING", "READY"]
 CrossRegionStatusType = Literal["GLOBAL", "NONE", "REGIONAL"]
+DataRequestTypeType = Literal["CASES", "CUSTOMER_PROFILE", "EMAIL", "TASK"]
+DestinationTypeType = Literal["CONTEXT_DATA"]
 ExternalSourceType = Literal["AMAZON_CONNECT"]
 FilterFieldType = Literal["NAME"]
 FilterOperatorType = Literal["EQUALS"]
@@ -391,12 +397,14 @@ WebScopeTypeType = Literal["HOST_ONLY", "SUBDOMAINS"]
 WhatsAppSourceConfigurationStatusType = Literal["INVALID", "REJECTED", "VALID"]
 QConnectServiceName = Literal["qconnect"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
     "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
@@ -407,7 +415,9 @@ ServiceName = Literal[
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -417,6 +427,7 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
@@ -429,6 +440,7 @@ ServiceName = Literal[
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -461,6 +473,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -499,10 +512,13 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
     "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -540,6 +556,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -683,6 +700,7 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
@@ -690,10 +708,12 @@ ServiceName = Literal[
     "partnercentral-account",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -749,7 +769,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",

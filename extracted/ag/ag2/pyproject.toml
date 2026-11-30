@@ -266,7 +266,7 @@ keywords = [
     "agentic",
 ]
 requires-python = ">=3.11"
-version = "1.3.4"
+version = "1.4.0"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python",
@@ -314,28 +314,28 @@ a2ui = [
     "starlette>=0.40,<2",
 ]
 acp = [
-    "agent-client-protocol>=1.0.0,<2",
+    "agent-client-protocol>=1.1.0,<2",
     "ag2[mcp]",
     "starlette>=0.40,<2",
     "uvicorn>=0.51.0,<1",
 ]
 ag-ui = ["ag-ui-protocol>=1.0,<2"]
 openai = ["openai>=3.45.0,<4"]
-anthropic = ["anthropic>=1.15.0,<3"]
+anthropic = ["anthropic>=2.0.0,<3"]
 gemini = [
-    "google-genai>=1.68.0,<4",
+    "google-genai>=3.2,<4",
     "httpx2>=2.0.0,<3",
     "google-auth",
 ]
 elevenlabs = ["elevenlabs>=2.73.0,<3"]
 xai = ["xai-sdk>=1.21.0,<2"]
 zai = ["zai-sdk>=0.2.3,<1"]
-mistral = ["mistralai>=3.6.0,<4"]
+mistral = ["mistralai>=3.9.0,<4"]
 ollama = ["ollama>=0.5.2,<1"]
 bedrock = ["aiobotocore>=3.9.1,<4"]
 dashscope = ["dashscope>=1.25.13"]
 typesafe = ["typesafe-sdk>=0.7.5,<0.8"]
-redis = ["redis>=5.0,<9"]
+redis = ["redis>=8.2.0,<9"]
 tracing = ["opentelemetry-sdk>=1.20"]
 metrics = ["prometheus-client>=0.20.0,<0.30.0"]
 tavily = ["tavily-python>=0.7.4,<0.9"]
@@ -385,7 +385,7 @@ optionals = [
     "agent-client-protocol[http]",
     "watchdog>=4.0,<7",
     "websockets>=14.0,<17",
-    "mistralai[realtime]>=3.6.0,<4",
+    "mistralai[realtime]>=3.9.0,<4",
     "docker>=6.0.0,<8",
     "daytona>=0.171.0,<1",
     "tenki>=1.4.0,<2",

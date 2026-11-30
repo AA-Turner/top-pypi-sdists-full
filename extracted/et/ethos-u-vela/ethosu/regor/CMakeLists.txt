@@ -256,6 +256,7 @@ regor_lib(
         "architecture/address.cpp"
         "compiler/attributes.cpp"
         "compiler/compiler.cpp"
+        "compiler/constant_propagation.cpp"
         "compiler/faststorage_allocator.cpp"
         "compiler/graph_builder.cpp"
         "compiler/graph_packing.cpp"

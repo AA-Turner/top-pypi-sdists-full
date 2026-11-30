@@ -50,6 +50,7 @@ from bitfab.simulation_plan import (
 from bitfab.simulation_plan import (
     READ_TIMEOUT_SECONDS as SIM_PLAN_READ_TIMEOUT_SECONDS,
 )
+from bitfab.span_tree import SPAN_SHAPE_FIELD, SpanTreeRecorder, recorded_span_of
 from bitfab.trace_completion import TraceCompletion
 from bitfab.trace_metadata import merge_caller_metadata_into_trace_payload
 from bitfab.trace_payload import raw_trace_of
@@ -221,6 +222,7 @@ def _reset_http_globals_after_fork() -> None:
         client._session = None
         client._trace_deliveries = {}
         client.trace_completion = TraceCompletion()
+        client.span_tree = SpanTreeRecorder()
 
 
 if hasattr(os, "register_at_fork"):
@@ -557,6 +559,7 @@ class HttpClient:
         # Only traces a caller asked about are tracked, so ordinary tracing stores
         # nothing here. Written from exporter threads, hence the lock.
         self.trace_completion = TraceCompletion()
+        self.span_tree = SpanTreeRecorder()
         self._delivery_lock = threading.Lock()
         self._trace_deliveries: dict[str, _TraceDelivery] = {}
         self._trace_transport: TraceTransport | None = None
@@ -1081,6 +1084,9 @@ class HttpClient:
         ref = _carrier_ref(payload)
         if ref is not None and ref.span_id is not None:
             self.trace_completion.record(ref.trace_id, ref.span_id)
+            recorded = recorded_span_of(payload, ref.trace_id, ref.span_id)
+            if recorded is not None:
+                self.span_tree.record(recorded)
         sender = self.span_sender
         if sender is not None:
             sender(payload, self.submit_span)
@@ -1091,6 +1097,7 @@ class HttpClient:
         wire = {**payload, "sdkVersion": __version__}
         wire.pop(ROOT_TRACE_FUNCTION_KEY_FIELD, None)
         wire.pop(DECLARED_IN_CODE_FIELD, None)
+        wire.pop(SPAN_SHAPE_FIELD, None)
         safe_payload, body, dropped = _encode_payload(
             wire,
             MAX_COMPRESSIBLE_SPAN_CARRIER_BYTES,
@@ -1530,13 +1537,28 @@ class HttpClient:
         payload = merge_caller_metadata_into_trace_payload(payload)
         ref = _carrier_ref(payload)
         if payload.get("completed") is True and ref is not None:
-            self.trace_completion.close(
-                ref.trace_id,
-                lambda count: self._send_counted_trace(
-                    {**payload, "expectedSpanCount": count}
-                ),
-                dropped=payload.get("dropped") is True,
-            )
+            trace_id = ref.trace_id
+            dropped = payload.get("dropped") is True
+
+            def complete(count: int) -> None:
+                trace_function_key = payload.get("traceFunctionKey")
+                span_tree = (
+                    None
+                    if dropped
+                    else self.span_tree.take_to_send(
+                        trace_id,
+                        trace_function_key
+                        if isinstance(trace_function_key, str)
+                        else "",
+                    )
+                )
+                self.span_tree.forget(trace_id)
+                completion = {**payload, "expectedSpanCount": count}
+                if span_tree is not None:
+                    completion["spanTree"] = span_tree
+                self._send_counted_trace(completion)
+
+            self.trace_completion.close(trace_id, complete, dropped=dropped)
             return
         if ref is not None:
             self.trace_completion.open(ref.trace_id)

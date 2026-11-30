@@ -2,6 +2,7 @@ import codecs
 import collections
 import copy
 import enum
+import functools
 import io
 import operator as ops
 import os
@@ -229,18 +230,11 @@ def typeable_value(val: object) -> object:
 
 
 @memo
-def possibly_missing_sort(sort):
+def possibly_missing(sort: smt.SortRef) -> smt.Datatype:
     return smt.declare_datatype(
         "optional_" + str(sort) + "_",
         {"missing": [], "present": [("valueat", sort)]},
     )
-
-
-_MAYBE_HEAPREF = possibly_missing_sort(HeapRef)
-
-
-def is_heapref_sort(sort: smt.SortRef) -> bool:
-    return sort == HeapRef or sort == _MAYBE_HEAPREF
 
 
 SymbolicGenerator = Callable[[Union[str, smt.ExprRef], type], object]
@@ -344,10 +338,6 @@ class SymbolicValue(CrossHairValue):
         """See :func:`~crosshair.core.smt_for_unification`"""
         return None
 
-    def _unary_op(self, op):
-        with NoTracing():
-            return self.__class__(op(self.var), self.python_type)
-
 
 class AtomicSymbolicValue(SymbolicValue):
     def __init_var__(self, typ, varname):
@@ -403,10 +393,10 @@ class AtomicSymbolicValue(SymbolicValue):
     def _smt_for_unification(self, other_value: Any):
         """See :func:`~crosshair.core.smt_for_unification`"""
         if isinstance(other_value, self.__class__):
-            return self.var == other_value.var
+            return smt.eq(self.var, other_value.var)
         coerced = type(self)._coerce_to_smt_sort(other_value)
         if coerced is not None:
-            return self.var == coerced
+            return smt.eq(self.var, coerced)
         return None
 
     def __eq__(self, other):
@@ -414,14 +404,14 @@ class AtomicSymbolicValue(SymbolicValue):
             coerced = type(self)._coerce_to_smt_sort(other)
             if coerced is None:
                 return False
-            return SymbolicBool(self.var == coerced)
+            return SymbolicBool(smt.eq(self.var, coerced))
 
     def __ne__(self, other):
         with NoTracing():
             coerced = type(self)._coerce_to_smt_sort(other)
             if coerced is None:
                 return True
-            return SymbolicBool(self.var != coerced)
+            return SymbolicBool(smt.distinct(self.var, coerced))
 
 
 _PYTYPE_TO_WRAPPER_TYPE: Dict[
@@ -494,7 +484,7 @@ def smt_to_ch_value(
     if isinstance(pytype, SymbolicType):
         pytype = realize(pytype)
 
-    if smt_val.sort() == HeapRef:
+    if smt.sort_of(smt_val) == HeapRef:
         if heap is None:
             raise CrossHairInternal("HeapRef value without a heap")
         return space.find_key_in_heap(smt_val, pytype, proxy_generator, heap)
@@ -532,6 +522,8 @@ def force_to_smt_sort(
 
 TypePair = Tuple[type, type]
 BinFn = Callable[[Any, Any], Any]
+SmtBinFn = Callable[[smt.ExprRef, smt.ExprRef], smt.ExprRef]
+SmtUnaryFn = Callable[[smt.ExprRef], smt.ExprRef]
 OpHandler = Union[_Missing, Callable[[BinFn, Number, Number], Number]]
 
 _BIN_OPS: Dict[Tuple[BinFn, type, type], OpHandler] = {}
@@ -686,50 +678,22 @@ _VALID_OPS_ON_COMPLEX_TYPES: Set[BinFn] = {
 }
 
 
-def apply_smt(op: BinFn, x: smt.ExprRef, y: smt.ExprRef) -> smt.ExprRef:
-    # Mostly, z3 overloads operators and things just work.
-    # But some special cases need to be checked first.
-    # TODO: we should investigate using the op override mechanism to
-    # dispatch to the right SMT operations.
-    space = context_statespace()
-    if op in (ops.eq, ops.ne) and smt.has_fp_sort(x) and smt.has_fp_sort(y):
-        # On floats, z3's `==`/`!=` are structural, not IEEE: +0.0 and -0.0
-        # compare unequal, and NaN compares equal to itself.
-        smt_eq = smt.fp_eq(x, y)
-        return smt_eq if op is ops.eq else smt.not_(smt_eq)
-    if op in _ARITHMETIC_OPS:
-        if op in (ops.truediv, ops.floordiv, ops.mod):
-            if op != ops.truediv and smt.has_fp_sort(x):
-                concrete = op(space.find_model_value(x), space.find_model_value(y))
-                return smt.fp_val(concrete, x.sort())
-            iszero = (
-                smt.fp_eq(y, smt.fp_val(0.0, y.sort()))
-                if isinstance(y, smt.FPRef)
-                else (y == 0)
-            )
-            if space.smt_fork(iszero):
-                raise ZeroDivisionError
-            if op == ops.floordiv:
-                if space.smt_fork(y >= 0):
-                    if space.smt_fork(x >= 0):
-                        return x / y
-                    else:
-                        return -((y - x - 1) / y)
-                else:
-                    if space.smt_fork(x >= 0):
-                        return -((x - y - 1) / -y)
-                    else:
-                        return -x / -y
-            if op == ops.mod:
-                if space.smt_fork(smt.or_(y >= 0, x % y == 0)):
-                    return x % y
-                else:
-                    return (x % y) + y
-    return op(x, y)
-
-
 _ARITHMETIC_AND_COMPARISON_OPS = _ARITHMETIC_OPS.union(_COMPARISON_OPS)
 _ALL_OPS = _ARITHMETIC_AND_COMPARISON_OPS.union(_BITWISE_OPS)
+
+_SMT_INT_ZERO = smt.int_val(0)
+_SMT_INT_ONE = smt.int_val(1)
+_SMT_INT_TWO = smt.int_val(2)
+_SMT_REAL_ZERO = smt.real_val(0)
+
+_SMT_ORDERED_COMPARISONS: Dict[BinFn, SmtBinFn] = {
+    ops.eq: smt.eq,
+    ops.ne: smt.distinct,
+    ops.lt: smt.lt,
+    ops.le: smt.le,
+    ops.gt: smt.gt,
+    ops.ge: smt.ge,
+}
 
 # Keep base**exp symbolic (so the solver can invert it, e.g. a**3 == 343) only up
 # to this exponent; z3 can't reason about a higher-degree power anyway.
@@ -740,7 +704,7 @@ _MAX_SYMBOLIC_POW_DEGREE = 64
 def _symbolic_int_pow(base: Union[int, "SymbolicInt"], exp: int) -> Number:
     """base ** exp for a concrete exponent >= 1."""
     if isinstance(base, SymbolicInt) and exp <= _MAX_SYMBOLIC_POW_DEGREE:
-        return SymbolicInt(smt.to_int(base.var ** smt.int_val(exp)))
+        return SymbolicInt(smt.to_int(smt.power(base.var, smt.int_val(exp))))
     concrete_base = realize(base)
     if concrete_base not in (-1, 0, 1) and (
         exp * concrete_base.bit_length() > MAX_REALIZED_INT_BITS
@@ -749,14 +713,22 @@ def _symbolic_int_pow(base: Union[int, "SymbolicInt"], exp: int) -> Number:
     return concrete_base**exp
 
 
-_IEEE_COMPARISONS: Dict[BinFn, Callable[[smt.ExprRef, smt.ExprRef], smt.ExprRef]] = {
-    ops.eq: smt.fp_eq,
-    ops.ne: smt.fp_neq,
-    ops.lt: smt.fp_lt,
-    ops.le: smt.fp_le,
-    ops.gt: smt.fp_gt,
-    ops.ge: smt.fp_ge,
-}
+def _int_term(value: Union[int, "SymbolicInt"]) -> smt.ExprRef:
+    return value.var if isinstance(value, SymbolicInt) else smt.int_val(value)
+
+
+def _float_term(
+    symbolic_type: Type["SymbolicFloat"], value: Union["SymbolicFloat", KindedFloat]
+) -> smt.ExprRef:
+    if isinstance(value, KindedFloat):
+        return symbolic_type._smt_promote_literal(value.val)  # type: ignore
+    return value.var
+
+
+def _float_operand_type(
+    a: Union["SymbolicFloat", KindedFloat], b: Union["SymbolicFloat", KindedFloat]
+) -> Type["SymbolicFloat"]:
+    return type(b) if isinstance(a, KindedFloat) else type(a)  # type: ignore
 
 
 def setup_binops():
@@ -774,7 +746,7 @@ def setup_binops():
     # Almost all operators involving booleans should upconvert to integers.
     def _(a: SymbolicBool, b: Number):
         with NoTracing():
-            return (SymbolicInt(smt.ite(a.var, smt.int_val(1), smt.int_val(0))), b)
+            return (SymbolicInt(smt.ite(a.var, _SMT_INT_ONE, _SMT_INT_ZERO)), b)
 
     setup_promotion(_, _ALL_OPS)
 
@@ -801,14 +773,14 @@ def setup_binops():
         op: BinFn, a: Union[int, SymbolicInt], b: Union[float, SymbolicFloat]
     ):
         with NoTracing():
-            aval = a.var if isinstance(a, SymbolicInt) else smt.int_val(a)
-            smt_a = smt.to_real(aval)
+            smt_a = smt.to_real(_int_term(a))
+            real_op = RealBasedSymbolicFloat._smt_binops[op]
             if isinstance(b, RealBasedSymbolicFloat):
-                return SymbolicBool(op(smt_a, b.var))
+                return SymbolicBool(real_op(smt_a, b.var))
             if isinstance(b, PreciseIeeeSymbolicFloat):
                 is_nan = smt.fp_is_nan(b.var)
                 is_infinite = smt.fp_is_infinite(b.var)
-                finite_comparison = op(smt_a, smt.fp_to_real(b.var))
+                finite_comparison = real_op(smt_a, smt.fp_to_real(b.var))
                 if op is ops.eq:
                     result = smt.and_(smt.not_(is_infinite), finite_comparison)
                 elif op is ops.ne:
@@ -831,8 +803,8 @@ def setup_binops():
             if isinf(b):
                 return op(0, b)
             numerator, denominator = b.as_integer_ratio()
-            smt_b = smt.real_val(numerator) / smt.real_val(denominator)
-            return SymbolicBool(op(smt_a, smt_b))
+            smt_b = smt.real_div(smt.real_val(numerator), smt.real_val(denominator))
+            return SymbolicBool(real_op(smt_a, smt_b))
 
     setup_binop(_compare_int_float, _COMPARISON_OPS)
 
@@ -850,7 +822,9 @@ def setup_binops():
             sort = _PRECISE_IEEE_FLOAT_SORT
             if nearest == a:
                 return SymbolicBool(
-                    _IEEE_COMPARISONS[op](smt.fp_val(nearest, sort), b.var)
+                    PreciseIeeeSymbolicFloat._smt_binops[op](
+                        smt.fp_val(nearest, sort), b.var
+                    )
                 )
             if op is ops.eq:
                 return False
@@ -880,42 +854,59 @@ def setup_binops():
     setup_binop(_, _ALL_OPS)
 
     # float
-    def _(op: BinFn, a: SymbolicFloat, b: KindedFloat):
+    def _(op: BinFn, a: SymbolicFloat, b: Union[SymbolicFloat, KindedFloat]):
         with NoTracing():
-            symbolic_type = context_statespace().extra(ModelingDirector).choose(float)
-            bval = symbolic_type._smt_promote_literal(b.val)
-            return SymbolicBool(apply_smt(op, a.var, bval))
+            symbolic_type = type(a)
+            smt_op = symbolic_type._smt_binops[op]
+            return SymbolicBool(smt_op(a.var, _float_term(symbolic_type, b)))
 
     setup_binop(_, _COMPARISON_OPS)
 
-    def _(op: BinFn, a: SymbolicFloat, b: KindedFloat):
+    def _(
+        op: BinFn,
+        a: Union[SymbolicFloat, KindedFloat],
+        b: Union[SymbolicFloat, KindedFloat],
+    ):
         with NoTracing():
-            symbolic_type = context_statespace().extra(ModelingDirector).choose(float)
-            bval = symbolic_type._smt_promote_literal(b.val)
-            return symbolic_type(apply_smt(op, a.var, bval), float)
+            symbolic_type = _float_operand_type(a, b)
+            smt_op = symbolic_type._smt_binops[op]
+            return symbolic_type(
+                smt_op(_float_term(symbolic_type, a), _float_term(symbolic_type, b)),
+                float,
+            )
 
-    setup_binop(_, _ARITHMETIC_OPS)
+    setup_binop(_, {ops.add, ops.sub, ops.mul})
 
-    def _(op: BinFn, a: KindedFloat, b: SymbolicFloat):
+    def _(
+        op: BinFn,
+        a: Union[SymbolicFloat, KindedFloat],
+        b: Union[SymbolicFloat, KindedFloat],
+    ):
         with NoTracing():
-            symbolic_type = context_statespace().extra(ModelingDirector).choose(float)
-            aval = symbolic_type._smt_promote_literal(a.val)
-            return symbolic_type(apply_smt(op, aval, b.var), float)
+            symbolic_type = _float_operand_type(a, b)
+            smt_ops = symbolic_type._smt_binops
+            smt_a = _float_term(symbolic_type, a)
+            smt_b = _float_term(symbolic_type, b)
+            smt_zero = _float_term(symbolic_type, FiniteFloat(0.0))
+            if context_statespace().smt_fork(smt_ops[ops.eq](smt_b, smt_zero)):
+                raise ZeroDivisionError
+            return symbolic_type(smt_ops[ops.truediv](smt_a, smt_b), float)
 
-    setup_binop(_, _ARITHMETIC_OPS)
+    setup_binop(_, {ops.truediv})
 
-    def _(op: BinFn, a: SymbolicFloat, b: SymbolicFloat):
+    def _(
+        op: BinFn,
+        a: Union[PreciseIeeeSymbolicFloat, KindedFloat],
+        b: Union[PreciseIeeeSymbolicFloat, KindedFloat],
+    ):
         with NoTracing():
-            symbolic_type = context_statespace().extra(ModelingDirector).choose(float)
-            return symbolic_type(apply_smt(op, a.var, b.var), float)
+            a_val = a.val if isinstance(a, KindedFloat) else realize(a)
+            b_val = b.val if isinstance(b, KindedFloat) else realize(b)
+            return PreciseIeeeSymbolicFloat(
+                smt.fp_val(op(a_val, b_val), _PRECISE_IEEE_FLOAT_SORT)
+            )
 
-    setup_binop(_, _ARITHMETIC_OPS)
-
-    def _(op: BinFn, a: SymbolicFloat, b: SymbolicFloat):
-        with NoTracing():
-            return SymbolicBool(apply_smt(op, a.var, b.var))
-
-    setup_binop(_, _COMPARISON_OPS)
+    setup_binop(_, {ops.floordiv, ops.mod})
 
     def _(op: BinFn, a: Union[FiniteFloat, RealBasedSymbolicFloat], b: NonFiniteFloat):
         return op(b.get_finite_comparable(a), b.val)
@@ -944,49 +935,64 @@ def setup_binops():
                 and exp.is_integer()
                 and 1 <= exp <= _MAX_SYMBOLIC_POW_DEGREE
             ):
-                return RealBasedSymbolicFloat(a.var ** smt.real_val(int(exp)))
+                return RealBasedSymbolicFloat(smt.power(a.var, smt.real_val(int(exp))))
             base = a.val if isinstance(a, KindedFloat) else realize(a)
             return base**exp
 
     setup_binop(_, {ops.pow})
 
-    # def _(
-    #     op: BinFn, a: NonFiniteFloat, b: NonFiniteFloat
-    # ):  # TODO: isn't this impossible (one must be symbolic)?
-    #     return op(a.val, b.val)  # type: ignore
-
-    # setup_binop(_, _ARITHMETIC_AND_COMPARISON_OPS)
-
     # int
+    def _(op: BinFn, a: Union[int, SymbolicInt], b: Union[int, SymbolicInt]):
+        with NoTracing():
+            smt_op = SymbolicInt._smt_binops[op]
+            return SymbolicInt(smt_op(_int_term(a), _int_term(b)))
+
+    setup_binop(_, {ops.add, ops.sub, ops.mul})
+
     def _(op: BinFn, a: SymbolicInt, b: SymbolicInt):
         with NoTracing():
-            return SymbolicInt(apply_smt(op, a.var, b.var))
-
-    setup_binop(_, _ARITHMETIC_OPS)
-
-    def _(op: BinFn, a: SymbolicInt, b: SymbolicInt):
-        with NoTracing():
-            return SymbolicBool(apply_smt(op, a.var, b.var))
+            return SymbolicBool(SymbolicInt._smt_binops[op](a.var, b.var))
 
     setup_binop(_, _COMPARISON_OPS)
 
     def _(op: BinFn, a: SymbolicInt, b: int):
         with NoTracing():
-            return SymbolicInt(apply_smt(op, a.var, smt.int_val(b)))
-
-    setup_binop(_, _ARITHMETIC_OPS)
-
-    def _(op: BinFn, a: int, b: SymbolicInt):
-        with NoTracing():
-            return SymbolicInt(apply_smt(op, smt.int_val(a), b.var))
-
-    setup_binop(_, _ARITHMETIC_OPS)
-
-    def _(op: BinFn, a: SymbolicInt, b: int):
-        with NoTracing():
-            return SymbolicBool(apply_smt(op, a.var, smt.int_val(b)))
+            return SymbolicBool(SymbolicInt._smt_binops[op](a.var, smt.int_val(b)))
 
     setup_binop(_, _COMPARISON_OPS)
+
+    def _(op: BinFn, a: Union[int, SymbolicInt], b: Union[int, SymbolicInt]):
+        with NoTracing():
+            x, y = _int_term(a), _int_term(b)
+            space = context_statespace()
+            if space.smt_fork(smt.eq(y, _SMT_INT_ZERO)):
+                raise ZeroDivisionError
+            if space.smt_fork(smt.ge(y, _SMT_INT_ZERO)):
+                if space.smt_fork(smt.ge(x, _SMT_INT_ZERO)):
+                    return SymbolicInt(smt.div(x, y))
+                adjusted = smt.sub(smt.sub(y, x), _SMT_INT_ONE)
+                return SymbolicInt(smt.neg(smt.div(adjusted, y)))
+            if space.smt_fork(smt.ge(x, _SMT_INT_ZERO)):
+                adjusted = smt.sub(smt.sub(x, y), _SMT_INT_ONE)
+                return SymbolicInt(smt.neg(smt.div(adjusted, smt.neg(y))))
+            return SymbolicInt(smt.div(smt.neg(x), smt.neg(y)))
+
+    setup_binop(_, {ops.floordiv})
+
+    def _(op: BinFn, a: Union[int, SymbolicInt], b: Union[int, SymbolicInt]):
+        with NoTracing():
+            x, y = _int_term(a), _int_term(b)
+            space = context_statespace()
+            if space.smt_fork(smt.eq(y, _SMT_INT_ZERO)):
+                raise ZeroDivisionError
+            remainder = smt.mod(x, y)
+            if space.smt_fork(
+                smt.or_(smt.ge(y, _SMT_INT_ZERO), smt.eq(remainder, _SMT_INT_ZERO))
+            ):
+                return SymbolicInt(remainder)
+            return SymbolicInt(smt.add(remainder, y))
+
+    setup_binop(_, {ops.mod})
 
     # An SMT int power, ToInt(x**y), is right only for a positive exponent: a
     # negative one truncates to 0 (Python gives a float) and 0**0 evaluates to 0
@@ -994,9 +1000,9 @@ def setup_binops():
     def _(op: BinFn, a: SymbolicInt, b: SymbolicInt):
         with NoTracing():
             space = context_statespace()
-            if space.smt_fork(b.var < 0):
+            if space.smt_fork(smt.lt(b.var, _SMT_INT_ZERO)):
                 return realize(a) ** realize(b)
-            if space.smt_fork(b.var == 0):
+            if space.smt_fork(smt.eq(b.var, _SMT_INT_ZERO)):
                 return 1
             return _symbolic_int_pow(a, realize(b))
 
@@ -1015,9 +1021,9 @@ def setup_binops():
     def _(op: BinFn, a: int, b: SymbolicInt):
         with NoTracing():
             space = context_statespace()
-            if space.smt_fork(b.var < 0):
+            if space.smt_fork(smt.lt(b.var, _SMT_INT_ZERO)):
                 return a ** realize(b)
-            if space.smt_fork(b.var == 0):
+            if space.smt_fork(smt.eq(b.var, _SMT_INT_ZERO)):
                 return 1
             return _symbolic_int_pow(a, realize(b))
 
@@ -1048,21 +1054,25 @@ def setup_binops():
                 a, b = (b, a)
 
             # Check whether we can interpret the mask as a mod operation:
-            b = realize(b)
-            if b == 0:
+            mask: int = realize(b)  # type: ignore
+            if mask == 0:
                 return 0
             # It's common to use & to mask low bits. We can avoid realization by converting
             # these situations into mod operations.
-            mask_mod = b + 1
-            if b > 0 and mask_mod & b == 0 and isinstance(a, SymbolicInt):  # type: ignore
+            mask_mod = mask + 1
+            if mask > 0 and mask_mod & mask == 0 and isinstance(a, SymbolicInt):
                 space = context_statespace()
-                if space.smt_fork(a.var >= 0, probability_true=0.75):
-                    return SymbolicInt(a.var % mask_mod)
+                smt_mask_mod = smt.int_val(mask_mod)
+                if space.smt_fork(smt.ge(a.var, _SMT_INT_ZERO), probability_true=0.75):
+                    return SymbolicInt(smt.mod(a.var, smt_mask_mod))
                 else:
-                    return SymbolicInt(b - ((-a.var - 1) % mask_mod))
+                    complement = smt.sub(smt.neg(a.var), _SMT_INT_ONE)
+                    return SymbolicInt(
+                        smt.sub(smt.int_val(mask), smt.mod(complement, smt_mask_mod))
+                    )
 
             # Fall back to full realization
-            return op(realize(a), b)
+            return op(realize(a), mask)
 
     setup_binop(_, {ops.and_})
 
@@ -1072,26 +1082,35 @@ def setup_binops():
         b: Union[int, SymbolicInt],
     ):
         with NoTracing():
-            smt_a = a.var if isinstance(a, SymbolicInt) else smt.int_val(a)
-            smt_b = b.var if isinstance(b, SymbolicInt) else smt.int_val(b)
+            smt_a, smt_b = _int_term(a), _int_term(b)
             space = context_statespace()
-            if space.smt_fork(smt_b == 0):
+            if space.smt_fork(smt.eq(smt_b, _SMT_INT_ZERO)):
                 raise ZeroDivisionError("division by zero")
-            quotient = smt.to_real(smt_a) / smt.to_real(smt_b)
+            quotient = smt.real_div(smt.to_real(smt_a), smt.to_real(smt_b))
             symbolic_type = space.extra(ModelingDirector).choose(float)
             if symbolic_type is RealBasedSymbolicFloat:
                 return RealBasedSymbolicFloat(quotient)
             if symbolic_type is PreciseIeeeSymbolicFloat:
-                converted = smt.real_to_fp(smt.RNE, quotient, _PRECISE_IEEE_FLOAT_SORT)
-                if space.smt_fork(smt.fp_is_infinite(converted)):
+                b_is_negative = smt.lt(smt_b, _SMT_INT_ZERO)
+                abs_b = smt.ite(b_is_negative, smt.neg(smt_b), smt_b)
+                overflow_limit = smt.mul(
+                    smt.int_val(_INT_TO_FLOAT_OVERFLOW_BOUNDARY), abs_b
+                )
+                if space.smt_fork(
+                    smt.or_(
+                        smt.ge(smt_a, overflow_limit),
+                        smt.le(smt_a, smt.neg(overflow_limit)),
+                    )
+                ):
                     raise OverflowError("integer division result too large for a float")
+                converted = smt.real_to_fp(smt.RNE, quotient, _PRECISE_IEEE_FLOAT_SORT)
                 signed_zero = smt.ite(
-                    smt_b < 0,
+                    b_is_negative,
                     smt.fp_minus_zero(_PRECISE_IEEE_FLOAT_SORT),
                     smt.fp_plus_zero(_PRECISE_IEEE_FLOAT_SORT),
                 )
                 return PreciseIeeeSymbolicFloat(
-                    smt.ite(smt_a == 0, signed_zero, converted)
+                    smt.ite(smt.eq(smt_a, _SMT_INT_ZERO), signed_zero, converted)
                 )
             raise CrossHairInternal
 
@@ -1104,51 +1123,41 @@ def setup_binops():
     ):
         with NoTracing():
             space = context_statespace()
-            bval = RealBasedSymbolicFloat._coerce_to_smt_sort(a)
             # division by zero is checked first
             if not isinstance(b, NonFiniteFloat):
-                smt_b = (
-                    RealBasedSymbolicFloat._smt_promote_literal(b.val)
-                    if isinstance(b, FiniteFloat)
-                    else b.var
-                )
-                if space.smt_fork(smt_b == 0):
+                smt_b = _float_term(RealBasedSymbolicFloat, b)
+                if space.smt_fork(smt.eq(smt_b, _SMT_REAL_ZERO)):
                     raise ZeroDivisionError
             # then the non-finite cases:
             if isinstance(a, NonFiniteFloat):
                 return (nan, nan)
-            smt_a = (
-                RealBasedSymbolicFloat._smt_promote_literal(a.val)
-                if isinstance(a, FiniteFloat)
-                else a.var
-            )
-            assert smt_a is not None
+            smt_a = _float_term(RealBasedSymbolicFloat, a)
             if isinstance(b, NonFiniteFloat):
                 if isnan(b.val):
                     return (nan, nan)
                 # Deduced the rules for infinitiy based on experimentation!:
-                positive_a = space.smt_fork(smt_a >= 0)
+                positive_a = space.smt_fork(smt.ge(smt_a, _SMT_REAL_ZERO))
                 positive_b = b.val == inf
                 if positive_a ^ positive_b:
-                    if space.smt_fork(smt_a == 0):
+                    if space.smt_fork(smt.eq(smt_a, _SMT_REAL_ZERO)):
                         return (0.0, 0.0) if positive_b else (-0.0, -0.0)
                     return (-1.0, b.val)
                 else:
                     return (0.0, a.val if isinstance(a, FiniteFloat) else a)
-            assert smt_b is not None
 
             remainder = smt.const(f"remainder{space.uniq()}", smt.real_sort)
             modproduct = smt.const(f"modproduct{space.uniq()}", smt.int_sort)
             # From https://docs.python.org/3.3/reference/expressions.html#binary-arithmetic-operations:
             # The modulo operator always yields a result with the same sign as its second operand (or zero).
             # absolute value of the result is strictly smaller than the absolute value of the second operand.
-            space.add(smt_b * modproduct + remainder == smt_a)
-            if space.smt_fork(smt_b > 0):
-                space.add(remainder >= 0)
-                space.add(remainder < smt_b)
+            product = smt.mul(smt_b, smt.to_real(modproduct))
+            space.add(smt.eq(smt.add(product, remainder), smt_a))
+            if space.smt_fork(smt.gt(smt_b, _SMT_REAL_ZERO)):
+                space.add(smt.ge(remainder, _SMT_REAL_ZERO))
+                space.add(smt.lt(remainder, smt_b))
             else:
-                space.add(remainder <= 0)
-                space.add(smt_b < remainder)
+                space.add(smt.le(remainder, _SMT_REAL_ZERO))
+                space.add(smt.lt(smt_b, remainder))
             return (SymbolicInt(modproduct), RealBasedSymbolicFloat(remainder))
 
     def _(
@@ -1179,21 +1188,17 @@ def setup_binops():
     # bool
     def _(op: BinFn, a: SymbolicBool, b: SymbolicBool):
         with NoTracing():
-            return SymbolicBool(apply_smt(op, a.var, b.var))
+            return SymbolicBool(SymbolicBool._smt_binops[op](a.var, b.var))
 
     # Bitwise &/|/^ on bools is logical and/or/xor; keep it symbolic instead of
-    # upconverting to int (z3's Int sort has no bitwise ops, forcing realization).
+    # upconverting to int (the SMT Int sort has no bitwise ops, forcing realization).
     setup_binop(_, {ops.eq, ops.ne, ops.and_, ops.or_, ops.xor})
 
-    def _(op: BinFn, a: SymbolicBool, b: bool):
+    def _(op: BinFn, a: Union[bool, SymbolicBool], b: Union[bool, SymbolicBool]):
         with NoTracing():
-            return SymbolicBool(apply_smt(op, a.var, smt.bool_val(b)))
-
-    setup_binop(_, {ops.and_, ops.or_, ops.xor})
-
-    def _(op: BinFn, a: bool, b: SymbolicBool):
-        with NoTracing():
-            return SymbolicBool(apply_smt(op, smt.bool_val(a), b.var))
+            smt_a = a.var if isinstance(a, SymbolicBool) else smt.bool_val(a)
+            smt_b = b.var if isinstance(b, SymbolicBool) else smt.bool_val(b)
+            return SymbolicBool(SymbolicBool._smt_binops[op](smt_a, smt_b))
 
     setup_binop(_, {ops.and_, ops.or_, ops.xor})
 
@@ -1204,14 +1209,20 @@ def setup_binops():
 
 
 class SymbolicNumberAble(SymbolicValue, Real):
+    _smt_unary_ops = cast(Dict[Callable, SmtUnaryFn], {})
+
     def __pos__(self):
         return self
 
     def __neg__(self):
-        return self._unary_op(ops.neg)
+        with NoTracing():
+            smt_neg = self._smt_unary_ops[ops.neg]
+            return self.__class__(smt_neg(self.var), self.python_type)
 
     def __abs__(self):
-        return self._unary_op(lambda v: smt.ite(v < 0, -v, v))
+        with NoTracing():
+            smt_abs = self._smt_unary_ops[ops.abs]
+            return self.__class__(smt_abs(self.var), self.python_type)
 
     def __lt__(self, other):
         return numeric_binop(ops.lt, self, other)
@@ -1352,6 +1363,14 @@ class SymbolicIntable(SymbolicNumberAble, Integral):
 
 
 class SymbolicBool(SymbolicIntable, AtomicSymbolicValue):
+    _smt_binops = {
+        ops.eq: smt.eq,
+        ops.ne: smt.distinct,
+        ops.and_: smt.and_,
+        ops.or_: smt.or_,
+        ops.xor: smt.xor,
+    }
+
     def __init__(self, smtvar: Union[str, smt.ExprRef], typ: Type = bool):
         assert typ == bool
         SymbolicValue.__init__(self, smtvar, typ)
@@ -1420,9 +1439,17 @@ class SymbolicBool(SymbolicIntable, AtomicSymbolicValue):
 
 
 class SymbolicInt(SymbolicIntable, AtomicSymbolicValue):
+    _smt_binops = {
+        **_SMT_ORDERED_COMPARISONS,
+        ops.add: smt.add,
+        ops.sub: smt.sub,
+        ops.mul: smt.mul,
+    }
+    _smt_unary_ops = {ops.neg: smt.neg, ops.abs: smt.abs_}
+
     def __init__(self, smtvar: Union[str, smt.ExprRef], typ: Type = int):
         assert typ == int
-        if (not isinstance(smtvar, str)) and (not smtvar.is_int()):
+        if (not isinstance(smtvar, str)) and (not smt.has_int_sort(smtvar)):
             raise CrossHairInternal(
                 f"non-integer SMT value given to SymbolicInt ({smtvar})"
             )
@@ -1496,8 +1523,8 @@ class SymbolicInt(SymbolicIntable, AtomicSymbolicValue):
                 overflow_boundary = smt.int_val(_INT_TO_FLOAT_OVERFLOW_BOUNDARY)
                 if space.smt_fork(
                     smt.or_(
-                        self.var >= overflow_boundary,
-                        self.var <= -overflow_boundary,
+                        smt.ge(self.var, overflow_boundary),
+                        smt.le(self.var, smt.neg(overflow_boundary)),
                     )
                 ):
                     raise OverflowError("int too large to convert to float")
@@ -1523,7 +1550,7 @@ class SymbolicInt(SymbolicIntable, AtomicSymbolicValue):
     def __bool__(self):
         with NoTracing():
             return SymbolicBool(
-                self.var != 0
+                smt.distinct(self.var, _SMT_INT_ZERO)
             ).__bool__()  # TODO: can we leave this symbolic?
 
     def __int__(self):
@@ -1537,18 +1564,22 @@ class SymbolicInt(SymbolicIntable, AtomicSymbolicValue):
         with NoTracing():
             space = context_statespace()
             var = self.var
-            factor = 10 ** (-realize(ndigits))
-            half = factor // 2
-            on_border = (var + half) % factor == 0
+            factor_int = 10 ** (-realize(ndigits))
+            factor = smt.int_val(factor_int)
+            half = smt.int_val(factor_int // 2)
+            on_border = smt.eq(smt.mod(smt.add(var, half), factor), _SMT_INT_ZERO)
             if space.smt_fork(on_border):
-                floor = var - (var % factor)
-                if space.smt_fork((var / factor) % 2 == 0):
+                floor = smt.sub(var, smt.mod(var, factor))
+                quotient = smt.div(var, factor)
+                if space.smt_fork(
+                    smt.eq(smt.mod(quotient, _SMT_INT_TWO), _SMT_INT_ZERO)
+                ):
                     smt_ret = floor
                 else:
-                    smt_ret = floor + factor
+                    smt_ret = smt.add(floor, factor)
             else:
-                var = var + half
-                smt_ret = var - (var % factor)
+                var = smt.add(var, half)
+                smt_ret = smt.sub(var, smt.mod(var, factor))
             return SymbolicInt(smt_ret)
 
     def bit_length(self) -> "SymbolicInt":
@@ -1557,17 +1588,13 @@ class SymbolicInt(SymbolicIntable, AtomicSymbolicValue):
             return (abs_self // 256).bit_length() + 8
         with NoTracing():
             val = abs_self.var
-            # fmt: off
+            length = smt.int_val(8)
+            for bits in range(7, 0, -1):
+                below = smt.lt(val, smt.int_val(2**bits))
+                length = smt.ite(below, smt.int_val(bits), length)
             return SymbolicInt(
-                smt.ite(val == 0, smt.int_val(0),
-                smt.ite(val < 2, smt.int_val(1),
-                smt.ite(val < 4, smt.int_val(2),
-                smt.ite(val < 8, smt.int_val(3),
-                smt.ite(val < 16, smt.int_val(4),
-                smt.ite(val < 32, smt.int_val(5),
-                smt.ite(val < 64, smt.int_val(6),
-                smt.ite(val < 128, smt.int_val(7), smt.int_val(8))))))))))
-            # fmt: on
+                smt.ite(smt.eq(val, _SMT_INT_ZERO), _SMT_INT_ZERO, length)
+            )
 
     if version_info >= (3, 12):
 
@@ -1603,8 +1630,12 @@ class SymbolicInt(SymbolicIntable, AtomicSymbolicValue):
             if self < 0 or self >= 256**length:
                 raise OverflowError
         with NoTracing():
+            byte_modulus = smt.int_val(256)
             intarray = [
-                SymbolicInt((self.var / (2 ** (i * 8))) % 256) for i in range(length)
+                SymbolicInt(
+                    smt.mod(smt.div(self.var, smt.int_val(256**i)), byte_modulus)
+                )
+                for i in range(length)
             ]
             if realize(byteorder) == "big":
                 intarray.reverse()
@@ -1691,36 +1722,27 @@ class SymbolicBoundedInt(SymbolicInt):
                 self._ch_maximum = new_max
                 space.add(smt.le(self.var, smt.int_val(new_max)))
 
-    def _unary_op(self, op):
+    def __neg__(self):
         with NoTracing():
-            if op is ops.neg:
-                new_min = -self._ch_maximum if self._ch_maximum is not None else None
-                new_max = -self._ch_minimum if self._ch_minimum is not None else None
-                return SymbolicBoundedInt(op(self.var), int, new_min, new_max)
-            elif op is ops.abs:
-                if self._ch_minimum is not None and self._ch_minimum >= 0:
-                    return self
-                if self._ch_maximum is not None and self._ch_maximum <= 0:
-                    return SymbolicBoundedInt(
-                        -self.var,
-                        int,
-                        -self._ch_maximum,
-                        -self._ch_minimum if self._ch_minimum is not None else None,
-                    )
-                if self._ch_maximum is not None or self._ch_minimum is not None:
-                    # range includes zero; compute max abs value
-                    max_abs = max(
-                        abs(self._ch_minimum or 0),
-                        abs(self._ch_maximum or 0),
-                    )
-                    return SymbolicInt(op(self.var), int, 0, max_abs)
-                return SymbolicInt(op(self.var), int, 0, None)
-            elif op is ops.pos:
+            low, high = self._ch_minimum, self._ch_maximum
+            return SymbolicBoundedInt(
+                smt.neg(self.var),
+                int,
+                None if high is None else -high,
+                None if low is None else -low,
+            )
+
+    def __abs__(self):
+        with NoTracing():
+            low, high = self._ch_minimum, self._ch_maximum
+            if low is not None and low >= 0:
                 return self
-            elif op is ops.invert:
-                pass  # TODO: we could do something for bitwise negation
-            # Default to unbounded:
-            return SymbolicInt(op(self.var), int)
+            if high is not None and high <= 0:
+                return SymbolicBoundedInt(
+                    smt.neg(self.var), int, -high, None if low is None else -low
+                )
+            max_abs = None if low is None or high is None else max(-low, high)
+            return SymbolicBoundedInt(smt.abs_(self.var), int, 0, max_abs)
 
 
 def make_bounded_int(
@@ -1730,6 +1752,8 @@ def make_bounded_int(
 
 
 class SymbolicFloat(SymbolicNumberAble, AtomicSymbolicValue):
+    _smt_binops = cast(Dict[BinFn, SmtBinFn], {})
+
     @classmethod
     def _pytype(cls) -> Type:
         return float
@@ -1745,7 +1769,9 @@ class SymbolicFloat(SymbolicNumberAble, AtomicSymbolicValue):
 
     def __bool__(self):
         with NoTracing():
-            return SymbolicBool(self.var != 0).__bool__()
+            return SymbolicBool(
+                smt.distinct(self.var, self._smt_promote_literal(0.0))
+            ).__bool__()
 
     def __float__(self):
         with NoTracing():
@@ -1769,6 +1795,20 @@ _INT_TO_FLOAT_OVERFLOW_BOUNDARY = 2**1024 - 2**970
 
 
 class PreciseIeeeSymbolicFloat(SymbolicFloat):
+    _smt_binops = {
+        ops.eq: smt.fp_eq,
+        ops.ne: smt.fp_neq,
+        ops.lt: smt.fp_lt,
+        ops.le: smt.fp_le,
+        ops.gt: smt.fp_gt,
+        ops.ge: smt.fp_ge,
+        ops.add: functools.partial(smt.fp_add, smt.RNE),
+        ops.sub: functools.partial(smt.fp_sub, smt.RNE),
+        ops.mul: functools.partial(smt.fp_mul, smt.RNE),
+        ops.truediv: functools.partial(smt.fp_div, smt.RNE),
+    }
+    _smt_unary_ops = {ops.neg: smt.fp_neg, ops.abs: smt.fp_abs}
+
     def __init__(self, smtvar: Union[str, smt.ExprRef], typ: Type = float):
         if not isinstance(smtvar, str) and not smt.has_fp_sort(smtvar):
             raise CrossHairInternal(
@@ -1860,7 +1900,24 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
 _SMT_ONE_HALF = smt.real_val("1/2")
 
 
+def _smt_real_trunc(var: smt.ExprRef) -> smt.ExprRef:
+    return smt.ite(
+        smt.ge(var, _SMT_REAL_ZERO),
+        smt.to_int(var),
+        smt.neg(smt.to_int(smt.neg(var))),
+    )
+
+
 class RealBasedSymbolicFloat(SymbolicFloat):
+    _smt_binops = {
+        **_SMT_ORDERED_COMPARISONS,
+        ops.add: smt.add,
+        ops.sub: smt.sub,
+        ops.mul: smt.mul,
+        ops.truediv: smt.real_div,
+    }
+    _smt_unary_ops = {ops.neg: smt.neg, ops.abs: smt.abs_}
+
     def __init__(self, smtvar: Union[str, smt.ExprRef], typ: Type = float):
         assert typ is float, (
             f"RealBasedSymbolicFloat with unexpected python type ({type(typ)})"
@@ -1880,8 +1937,7 @@ class RealBasedSymbolicFloat(SymbolicFloat):
 
     def __int__(self):
         with NoTracing():
-            var = self.var
-            return SymbolicInt(smt.ite(var >= 0, smt.to_int(var), -smt.to_int(-var)))
+            return SymbolicInt(_smt_real_trunc(self.var))
 
     def __round__(self, ndigits=None):
         if ndigits is not None:
@@ -1893,13 +1949,14 @@ class RealBasedSymbolicFloat(SymbolicFloat):
             var, floor, nearest = (
                 self.var,
                 smt.to_int(self.var),
-                smt.to_int(self.var + _SMT_ONE_HALF),
+                smt.to_int(smt.add(self.var, _SMT_ONE_HALF)),
             )
+            floor_is_even = smt.eq(smt.mod(floor, _SMT_INT_TWO), _SMT_INT_ZERO)
             ret = SymbolicInt(
                 smt.ite(
-                    var != floor + _SMT_ONE_HALF,
+                    smt.distinct(var, smt.add(smt.to_real(floor), _SMT_ONE_HALF)),
                     nearest,
-                    smt.ite(floor % 2 == 0, floor, floor + 1),
+                    smt.ite(floor_is_even, floor, smt.add(floor, _SMT_INT_ONE)),
                 )
             )
             context_statespace().defer_assumption(
@@ -1917,20 +1974,28 @@ class RealBasedSymbolicFloat(SymbolicFloat):
     def __ceil__(self):
         with NoTracing():
             var, floor = self.var, smt.to_int(self.var)
-            return SymbolicInt(smt.ite(var == floor, floor, floor + 1))
+            return SymbolicInt(
+                smt.ite(
+                    smt.eq(var, smt.to_real(floor)), floor, smt.add(floor, _SMT_INT_ONE)
+                )
+            )
 
     def __trunc__(self):
         with NoTracing():
-            var = self.var
-            return SymbolicInt(smt.ite(var >= 0, smt.to_int(var), -smt.to_int(-var)))
+            return SymbolicInt(_smt_real_trunc(self.var))
 
     def as_integer_ratio(self) -> Tuple[Integral, Integral]:
         with NoTracing():
             space = context_statespace()
             numerator = SymbolicInt("numerator" + space.uniq())
             denominator = SymbolicInt("denominator" + space.uniq())
-            space.add(denominator.var > 0)
-            space.add(numerator.var == denominator.var * self.var)
+            space.add(smt.gt(denominator.var, _SMT_INT_ZERO))
+            space.add(
+                smt.eq(
+                    smt.to_real(numerator.var),
+                    smt.mul(smt.to_real(denominator.var), self.var),
+                )
+            )
 
         # There are many valid integer ratios to return. Experimentally, both
         # z3 and CPython tend to pick the same ones. But verify this, while
@@ -1966,7 +2031,7 @@ class SymbolicDictOrSet(SymbolicValue):
             self.smt_key_sort = HeapRef
             self.heap = space.heap
         SymbolicValue.__init__(self, smtvar, typ)
-        space.add(self._len() >= 0)
+        space.add(smt.ge(self._len(), _SMT_INT_ZERO))
 
     def __ch_realize__(self):
         return origin_of(self.python_type)(self)
@@ -1983,7 +2048,7 @@ class SymbolicDictOrSet(SymbolicValue):
 
     def __bool__(self):
         with NoTracing():
-            return SymbolicBool(self._len() != 0).__bool__()
+            return SymbolicBool(smt.distinct(self._len(), _SMT_INT_ZERO)).__bool__()
 
 
 # TODO: rename to SymbolicImmutableMap (ShellMutableMap is the real symbolic `dict` class)
@@ -2004,15 +2069,15 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
         SymbolicDictOrSet.__init__(self, smtvar, typ)
         arr_var = self._arr()
         len_var = self._len()
-        self.val_missing_checker = arr_var.sort().range().recognizer(0)
-        self.val_missing_constructor = arr_var.sort().range().constructor(0)
-        self.val_constructor = arr_var.sort().range().constructor(1)
-        self.val_accessor = arr_var.sort().range().accessor(1, 0)
+        maybe_val = possibly_missing(self.smt_val_sort)
+        self.val_missing_checker = maybe_val.recognizers["missing"]
+        self.val_constructor = maybe_val.constructors["present"]
+        self.val_accessor = maybe_val.accessors["valueat"]
         self.empty = smt.const_array(
-            arr_var.sort().domain(), smt.apply(self.val_missing_constructor)
+            self.smt_key_sort, smt.apply(maybe_val.constructors["missing"])
         )
         self._iter_cache: List[smt.ExprRef] = []
-        space.add((arr_var == self.empty) == (len_var == 0))
+        space.add(smt.eq(smt.eq(arr_var, self.empty), smt.eq(len_var, _SMT_INT_ZERO)))
 
         def dict_can_be_iterated():
             list(self.__iter__())
@@ -2025,7 +2090,7 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
     def __init_var__(self, typ, varname):
         assert typ == self.python_type
         arr_smt_sort = smt.array_sort(
-            self.smt_key_sort, possibly_missing_sort(self.smt_val_sort)
+            self.smt_key_sort, possibly_missing(self.smt_val_sort).sort
         )
         space = context_statespace()
         return (
@@ -2051,18 +2116,18 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
                 other_key_smt,
                 smt.apply(self.val_constructor, other_value_smt),
             )
-        return smt.and_(self._len() == otherlen, comparison_smt_array == self._arr())
+        return smt.and_(
+            smt.eq(self._len(), smt.int_val(otherlen)),
+            smt.eq(comparison_smt_array, self._arr()),
+        )
 
     def __eq__(self, other):
         self_arr, self_len = self.var
-        has_heapref = is_heapref_sort(self.var[0].sort().domain()) or is_heapref_sort(
-            self.var[0].sort().range()
-        )
-        if not has_heapref:
+        if HeapRef not in (self.smt_key_sort, self.smt_val_sort):
             if isinstance(other, SymbolicDict):
                 other_arr, other_len = other.var
                 return SymbolicBool(
-                    smt.and_(self_len == other_len, self_arr == other_arr)
+                    smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
                 )
         # Manually check equality. Drive the loop from the (likely) concrete value 'other':
         if not isinstance(other, collections.abc.Mapping):
@@ -2098,11 +2163,11 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
                     if self_k == k:
                         return self[self_k]
                 raise KeyError
-            possibly_missing = self._arr()[smt_key]
+            possibly_missing = smt.select(self._arr(), smt_key)
             is_missing = smt.apply(self.val_missing_checker, possibly_missing)
             if SymbolicBool(is_missing).__bool__():
                 raise KeyError
-            if SymbolicBool(self._len() == 0).__bool__():
+            if SymbolicBool(smt.eq(self._len(), _SMT_INT_ZERO)).__bool__():
                 raise IgnoreAttempt("SymbolicDict in inconsistent state")
             return smt_to_ch_value(
                 context_statespace(),
@@ -2120,10 +2185,12 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             iter_cache = self._iter_cache
             space = context_statespace()
             idx = 0
-            arr_sort = self._arr().sort()
-            key_sort = arr_sort.domain()
+            key_sort = self.smt_key_sort
+            arr_sort = smt.array_sort(
+                key_sort, possibly_missing(self.smt_val_sort).sort
+            )
             val_constructor = self.val_constructor
-            val_sort = val_constructor.domain(0)
+            val_sort = self.smt_val_sort
             is_missing = self.val_missing_checker
             while SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
                 if space.choose_possible(
@@ -2169,9 +2236,11 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
             raise CrossHairInternal
         SymbolicDictOrSet.__init__(self, smtvar, typ)
         self._iter_cache: List[smt.ExprRef] = []
-        self.empty = smt.const_array(self._arr().sort().domain(), smt.false)
+        self.empty = smt.const_array(self.smt_key_sort, smt.false)
         space = context_statespace()
-        space.add((self._arr() == self.empty) == (self._len() == 0))
+        space.add(
+            smt.eq(smt.eq(self._arr(), self.empty), smt.eq(self._len(), _SMT_INT_ZERO))
+        )
         space.defer_assumption("symbolic set is consistent", self._is_consistent)
 
     @assert_tracing(True)
@@ -2197,7 +2266,7 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
                 target_len += 1
             if len(items) >= 2:
                 space.add(smt.distinct(*items))
-            return SymbolicBool(comparison_smt_array == self._arr())
+            return SymbolicBool(smt.eq(comparison_smt_array, self._arr()))
 
     def __ch_is_deeply_immutable__(self) -> bool:
         return True
@@ -2219,7 +2288,10 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
             comparison_smt_array = smt.store(
                 comparison_smt_array, other_item_smt, smt.true
             )
-        return smt.and_(self._len() == otherlen, comparison_smt_array == self._arr())
+        return smt.and_(
+            smt.eq(self._len(), smt.int_val(otherlen)),
+            smt.eq(comparison_smt_array, self._arr()),
+        )
 
     def __repr__(self):
         if self:
@@ -2234,10 +2306,10 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
         self_arr, self_len = self.var
         if isinstance(other, SymbolicFrozenSet):
             other_arr, other_len = other.var
-            if other_arr.sort() == self_arr.sort():
+            if other.smt_key_sort == self.smt_key_sort:
                 # TODO: this is wrong for HeapRef sets (which could customize __eq__)
                 return SymbolicBool(
-                    smt.and_(self_len == other_len, self_arr == other_arr)
+                    smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
                 )
         if not isinstance(
             other, (set, frozenset, SymbolicFrozenSet, collections.abc.Set)
@@ -2279,7 +2351,7 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
             else:
                 k = None
             if k is not None:
-                present = self._arr()[k]
+                present = smt.select(self._arr(), k)
                 return SymbolicBool(present)
         # Fall back to standard equality and iteration
         for self_item in self:
@@ -2293,9 +2365,9 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
             iter_cache = self._iter_cache
             space = context_statespace()
             idx = 0
-            arr_sort = self._arr().sort()
-            key_sort = arr_sort.domain()
-            keys_on_heap = is_heapref_sort(key_sort)
+            key_sort = self.smt_key_sort
+            arr_sort = smt.array_sort(key_sort, smt.bool_sort)
+            keys_on_heap = key_sort == HeapRef
             already_yielded = []
             while True:
                 if idx < len(iter_cache):
@@ -2460,7 +2532,7 @@ class SymbolicSequence(SymbolicValue, collections.abc.Sequence):
 
     def __bool__(self):
         with NoTracing():
-            return SymbolicBool(smt.seq_len(self.var) > 0).__bool__()
+            return SymbolicBool(smt.gt(smt.seq_len(self.var), _SMT_INT_ZERO)).__bool__()
 
     def __mul__(self, other):
         if not isinstance(other, int):
@@ -2519,7 +2591,7 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             return None
         otherlen = len(other_value)
         assert isinstance(otherlen, int)
-        requirements = [self._len() == otherlen]
+        requirements = [smt.eq(self._len(), smt.int_val(otherlen))]
         if otherlen == 0:
             return requirements[0]
         arr = self._arr()
@@ -2527,9 +2599,11 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             return None
         for idx, other_item in enumerate(other_value):
             other_item_smt = self.ch_item_type._coerce_to_smt_sort(other_item)
-            requirements.append(smt.select(arr, smt.int_val(idx)) == other_item_smt)
-        if None in requirements:
-            return None
+            if other_item_smt is None:
+                return None
+            requirements.append(
+                smt.eq(smt.select(arr, smt.int_val(idx)), other_item_smt)
+            )
         return smt.and_(*requirements)
 
     def __len__(self):
@@ -2545,11 +2619,13 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             self_arr, self_len = self.var
             if (
                 isinstance(other, SymbolicArrayBasedUniformTuple)
-                and self.item_smt_sort is not HeapRef
-                and self_arr.sort() == other._arr().sort()
+                and self.item_smt_sort != HeapRef
+                and self.item_smt_sort == other.item_smt_sort
             ):
                 return SymbolicBool(
-                    smt.and_(self_len == other._len(), self_arr == other._arr())
+                    smt.and_(
+                        smt.eq(self_len, other._len()), smt.eq(self_arr, other._arr())
+                    )
                 )
             if not is_iterable(other):
                 return False
@@ -2626,7 +2702,7 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
     def __contains__(self, other):
         space = context_statespace()
         with NoTracing():
-            if not is_heapref_sort(self.item_smt_sort):
+            if self.item_smt_sort != HeapRef:
                 smt_other = self.ch_item_type._coerce_to_smt_sort(other)
                 if smt_other is not None:
                     # OK to perform a symbolic comparison
@@ -2634,9 +2710,9 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
                     idx_in_range = smt.exists(
                         [idx],
                         smt.and_(
-                            0 <= idx,
-                            idx < self._len(),
-                            smt.select(self._arr(), idx) == smt_other,
+                            smt.le(_SMT_INT_ZERO, idx),
+                            smt.lt(idx, self._len()),
+                            smt.eq(smt.select(self._arr(), idx), smt_other),
                         ),
                     )
                     return SymbolicBool(idx_in_range)
@@ -2982,7 +3058,7 @@ class SymbolicType(AtomicSymbolicValue, SymbolicValue, Untracable):
                 for pytype, probability_true in _EAGER_OBJECT_SUBTYPES:
                     smt_type = type_repo.get_type(pytype)
                     if space.smt_fork(
-                        self.var == smt_type, probability_true=probability_true
+                        smt.eq(self.var, smt_type), probability_true=probability_true
                     ):
                         return pytype
                 raise CrosshairUnsupported(
@@ -2992,7 +3068,7 @@ class SymbolicType(AtomicSymbolicValue, SymbolicValue, Untracable):
                 for pytype, probability_true in iter_types(cap, include_abstract=True):
                     smt_type = type_repo.get_type(pytype)
                     if space.smt_fork(
-                        self.var == smt_type, probability_true=probability_true
+                        smt.eq(self.var, smt_type), probability_true=probability_true
                     ):
                         return pytype
                 # Do not assume that we have a complete set of possible subclasses:
@@ -3241,7 +3317,7 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         except TypeError:
             return None
         assert isinstance(otherlen, int)
-        requirements = [self._len.var == otherlen]
+        requirements = [smt.eq(self._len.var, smt.int_val(otherlen))]
         if otherlen == 0:
             return requirements[0]
 
@@ -3251,7 +3327,7 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
             other_value_smt = SymbolicInt._coerce_to_smt_sort(other_value)
             if other_value_smt is None:
                 return None
-            requirements.append(my_value.var == other_value_smt)
+            requirements.append(smt.eq(my_value.var, other_value_smt))
         return smt.and_(*requirements)
 
     @assert_tracing(False)
@@ -3284,7 +3360,10 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
             else:
                 smtval = smt.const(varname, smt.int_sort)
                 constraints = [
-                    smt.and_(minval <= smtval, smtval <= maxval)
+                    smt.and_(
+                        smt.le(smt.int_val(minval), smtval),
+                        smt.le(smtval, smt.int_val(maxval)),
+                    )
                     for minval, maxval in ranges
                 ]
                 space.add(smt.or_(*constraints))
@@ -3300,7 +3379,8 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         return self._len
 
     def __bool__(self) -> bool:
-        return self._len.var > 0
+        with NoTracing():
+            return SymbolicBool(smt.gt(self._len.var, _SMT_INT_ZERO)).__bool__()
 
     def __eq__(self, other):
         if self is other:
@@ -3310,12 +3390,12 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         otherlen = len(other)
         with NoTracing():
             otherlen = realize(otherlen)
-            constraints = [self._len.var == otherlen]
+            constraints = [smt.eq(self._len.var, smt.int_val(otherlen))]
             for int1, int2 in zip(
                 self._get_smt_component_prefix(otherlen), tracing_iter(other)
             ):
                 smtint2 = force_to_smt_sort(int2, SymbolicInt)
-                constraints.append(int1.var == smtint2)
+                constraints.append(smt.eq(int1.var, smtint2))
             return SymbolicBool(smt.and_(*constraints))
 
     def __repr__(self):
@@ -4440,6 +4520,11 @@ def _bytes_data_prop(s):
         return bytes(tracing_iter(s.inner))
 
 
+def _bytearray_data_prop(s):
+    with NoTracing():
+        return bytearray(tracing_iter(s.inner))
+
+
 class SymbolicBytes(BytesLike):
     def __init__(self, inner):
         with NoTracing():
@@ -4606,7 +4691,7 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
         super().__init__(byte_seq)
 
     __hash__ = None  # type: ignore
-    data = property(_bytes_data_prop)
+    data = property(_bytearray_data_prop)
 
     @property
     def _ch_codepoints(self):
@@ -4679,6 +4764,24 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
 
     def decode(self, encoding="utf-8", errors="strict"):
         return codecs.decode(self, encoding, errors=errors)
+
+    def take_bytes(self, n=None, /):
+        size = len(self.inner)
+        if n is None:
+            n = size
+        else:
+            try:
+                n = ops.index(n)
+            except TypeError:
+                raise TypeError("n must be an integer or None")
+            if n < 0:
+                n += size
+            if n < 0 or n > size:
+                raise IndexError(f"can't take {n} bytes outside size {size}")
+        taken = self.inner[:n]
+        del self[:n]
+        with NoTracing():
+            return SymbolicBytes(taken)
 
     @classmethod
     def fromhex(cls, hexstr):
@@ -4922,7 +5025,7 @@ def make_tuple(creator: SymbolicFactory, *type_args):
 
 def make_range(creator: SymbolicFactory) -> SymbolicRange:
     step = SymbolicInt(creator.varname + "_step")
-    creator.space.add(step.var != 0)
+    creator.space.add(smt.distinct(step.var, _SMT_INT_ZERO))
     return SymbolicRange(creator(int, "_start"), creator(int, "_stop"), step)
 
 
@@ -5563,7 +5666,12 @@ def _str_contains(
             my_codepoints[i : i + len_to_find] for i in range(num_options)
         ]
         conjunctions = (
-            smt.and_(*(cp1 == cp2 for (cp1, cp2) in zip(other_codepoints, cps)))
+            smt.and_(
+                *(
+                    smt.eq(cp1, smt.int_val(cp2))
+                    for (cp1, cp2) in zip(other_codepoints, cps)
+                )
+            )
             for cps in codepoint_options
         )
         return SymbolicBool(smt.or_(*conjunctions))

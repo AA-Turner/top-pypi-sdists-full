@@ -351,7 +351,7 @@ def launched_for() -> str:
     """The deployment this runtime was launched for, or ``""`` for a runtime launched for none.
 
     As its proof says, from the moment it holds one, before any agent is made
-    there: what `visitors.OwnRoutesOnly` holds it to, so that the time between
+    there: what `anonymous_shared.OwnRoutesOnly` holds it to, so that the time between
     its launch and its first agent is not one in which its routes answer as a
     person's own runtime's do.
     """
@@ -464,9 +464,9 @@ async def _asked_with_proof(
 def a_deployment_is_served() -> bool:
     """Whether an agent of this runtime serves a deployment (`serves_a_deployment`).
 
-    Such a runtime — a deployment's kept runtime, or the one a hosted page
+    Such a runtime — a deployment's always-on runtime, or the one a hosted page
     launched for it — then answers anybody but itself only on the
-    application's own routes (`agent_runtimes.apps.visitors.path_answered`):
+    application's own routes (`agent_runtimes.apps.anonymous_shared.path_answered`):
     configuring it, making, changing or listing its agents, its MCP servers,
     its sandbox and its monitoring stream are nobody's to reach from outside
     (the release gates, decided 14 October 2026).
@@ -690,7 +690,7 @@ def principal_uid_of(deployment_uid: str) -> str:
 def is_held_principal(claims: Mapping[str, Any]) -> bool:
     """Whether a token's claims are those of a principal this runtime acts as, for the
     same deployment: its `agent_uid` and the deployment's live grant (`task_grant_uid`)
-    those of a token held here. What ai-agents sends a kept deployment's agent a
+    those of a token held here. What ai-agents sends an always-on deployment's agent a
     company's turn with — never a person's, never another's.
     """
     agent = str(claims.get("agent_uid") or "")
@@ -1149,9 +1149,9 @@ async def ensure_principal_token(deployment_uid: str, bearer: Optional[str]) -> 
 async def renew_principal_token(deployment_uid: str, bearer: str) -> float:
     """
     Ask for a deployment's principal's token now, whatever is held: what keeps
-    a deployment kept always on acting.
+    an always-on deployment acting.
 
-    A kept deployment is asked mostly by callers whose token is no reason to
+    An always-on deployment is asked mostly by callers whose token is no reason to
     ask for its principal's — a visitor's over A2A, a key granted to its
     route — so the token its agent was made with runs out an hour later and
     nothing asks again. ai-agents, which keeps it on, renews it before then
@@ -1162,7 +1162,7 @@ async def renew_principal_token(deployment_uid: str, bearer: str) -> float:
     deployment_uid : str
         The deployment an agent on this runtime serves.
     bearer : str
-        The token to ask ai-agents with: its owner's key for the kept runtime.
+        The token to ask ai-agents with: its owner's key for the always-on runtime.
 
     Returns
     -------
@@ -1274,13 +1274,13 @@ def renewer_after_execution_ended(
 
 
 def _visitors_renewal(deployment_uid: str) -> Callable[[], Awaitable[None]]:
-    """The visitors' runtime's: the ended token dropped, then asked for once."""
+    """The Anonymous Shared Runtime's: the ended token dropped, then asked for once."""
 
     async def ask_fresh() -> None:
-        from agent_runtimes.apps import visitors_pap
+        from agent_runtimes.apps import visitors_poppy
 
         forget_principal_token(deployment_uid)
-        await visitors_pap.ensure(deployment_uid)
+        await visitors_poppy.ensure(deployment_uid)
         logger.info(
             "Deployment %s's execution ended: its visitors' principal token %s.",
             deployment_uid,
@@ -1355,12 +1355,12 @@ async def gateway_toolsets_of_the_run(
     list[Any]
         The toolsets, the gateway's reached with the application's token.
     """
-    from agent_runtimes.apps.pap_connections import companies_of_agent
+    from agent_runtimes.apps.poppy_connections import companies_of_agent
     from agent_runtimes.mcp.datalayer_gateway import toolsets_for_the_run
     from agent_runtimes.models.models import app_instance_of
 
     instance = app_instance_of(agent_id)
-    # A server started with the demo account's own secrets (the Traveller's
+    # A server started with the platform account's own secrets (the Traveller's
     # google-maps) is kept by a run of that account's demo alone (`battle_books`).
     from agent_runtimes.apps.battle_books import (
         owners_secret_servers_of_the_run,
@@ -1386,22 +1386,22 @@ async def gateway_toolsets_of_the_run(
             users_token=bearer or "",
             companies=companies_of_agent(agent_id),
         )
-    from agent_runtimes.apps.visitors import visitors_runtime
+    from agent_runtimes.apps.anonymous_shared import anonymous_shared_runtime
 
-    if visitors_runtime():
+    if anonymous_shared_runtime():
         # A visitor acts in nobody's name: only a company the deployment lets its
         # visitors use, in its owner's account, with the principal's token ai-agents
-        # gave this runtime for it (`visitors_pap`); every other one is left out.
+        # gave this runtime for it (`visitors_poppy`); every other one is left out.
         # Of that company's tools the run is offered three — read, propose, confirm —
         # and no other: `pap_mcp_call` could reach the company's order operation
         # around the approval the gateway records, so the model never sees it.
-        from agent_runtimes.apps import visitors_pap
-        from agent_runtimes.apps.pap_connections import domain_of
+        from agent_runtimes.apps import visitors_poppy
+        from agent_runtimes.apps.poppy_connections import domain_of
 
         let_in: dict[str, tuple[str, ...]] = {}
-        if await visitors_pap.ensure(deployment):
-            visitors_pap.enter_run(deployment)
-            let_in = dict(visitors_pap.companies_of(deployment))
+        if await visitors_poppy.ensure(deployment):
+            visitors_poppy.enter_run(deployment)
+            let_in = dict(visitors_poppy.companies_of(deployment))
         # A public demo of the account that keeps the demo books reaches the
         # gateway's servers it connects to read only in its owner's account
         # with that account's own key (`battle_books`): the Accountant's demo
@@ -1418,7 +1418,7 @@ async def gateway_toolsets_of_the_run(
                 for sid, acting in companies_of_agent(agent_id)
                 if acting == "owner" and domain_of(sid) in let_in
             ),
-            company_tools=visitors_pap.VISITOR_COMPANY_TOOLS,
+            company_tools=visitors_poppy.VISITOR_COMPANY_TOOLS,
             renew=renewer_after_execution_ended(
                 deployment, _visitors_renewal(deployment)
             ),

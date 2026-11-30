@@ -20,7 +20,14 @@ Usage::
         DescribeWorkspacesConnectionStatusPaginator,
         DescribeWorkspacesPaginator,
         ListAccountLinksPaginator,
+        ListAccountModelsPaginator,
+        ListAgentEnforcedPoliciesPaginator,
+        ListAgenticConnectorsPaginator,
+        ListAgenticContextsPaginator,
+        ListAgenticPersonaConfigurationsPaginator,
         ListAvailableManagementCidrRangesPaginator,
+        ListSupportedModelsPaginator,
+        ListWorkspaceEnforcedPoliciesPaginator,
     )
 
     session = Session()
@@ -34,7 +41,14 @@ Usage::
     describe_workspaces_connection_status_paginator: DescribeWorkspacesConnectionStatusPaginator = client.get_paginator("describe_workspaces_connection_status")
     describe_workspaces_paginator: DescribeWorkspacesPaginator = client.get_paginator("describe_workspaces")
     list_account_links_paginator: ListAccountLinksPaginator = client.get_paginator("list_account_links")
+    list_account_models_paginator: ListAccountModelsPaginator = client.get_paginator("list_account_models")
+    list_agent_enforced_policies_paginator: ListAgentEnforcedPoliciesPaginator = client.get_paginator("list_agent_enforced_policies")
+    list_agentic_connectors_paginator: ListAgenticConnectorsPaginator = client.get_paginator("list_agentic_connectors")
+    list_agentic_contexts_paginator: ListAgenticContextsPaginator = client.get_paginator("list_agentic_contexts")
+    list_agentic_persona_configurations_paginator: ListAgenticPersonaConfigurationsPaginator = client.get_paginator("list_agentic_persona_configurations")
     list_available_management_cidr_ranges_paginator: ListAvailableManagementCidrRangesPaginator = client.get_paginator("list_available_management_cidr_ranges")
+    list_supported_models_paginator: ListSupportedModelsPaginator = client.get_paginator("list_supported_models")
+    list_workspace_enforced_policies_paginator: ListWorkspaceEnforcedPoliciesPaginator = client.get_paginator("list_workspace_enforced_policies")
     ```
 """
 
@@ -62,8 +76,22 @@ from .type_defs import (
     DescribeWorkspacesResultTypeDef,
     ListAccountLinksRequestPaginateTypeDef,
     ListAccountLinksResultTypeDef,
+    ListAccountModelsRequestPaginateTypeDef,
+    ListAccountModelsResultTypeDef,
+    ListAgentEnforcedPoliciesRequestPaginateTypeDef,
+    ListAgentEnforcedPoliciesResultTypeDef,
+    ListAgenticConnectorsRequestPaginateTypeDef,
+    ListAgenticConnectorsResultTypeDef,
+    ListAgenticContextsRequestPaginateTypeDef,
+    ListAgenticContextsResultTypeDef,
+    ListAgenticPersonaConfigurationsRequestPaginateTypeDef,
+    ListAgenticPersonaConfigurationsResultTypeDef,
     ListAvailableManagementCidrRangesRequestPaginateTypeDef,
     ListAvailableManagementCidrRangesResultTypeDef,
+    ListSupportedModelsRequestPaginateTypeDef,
+    ListSupportedModelsResultTypeDef,
+    ListWorkspaceEnforcedPoliciesRequestPaginateTypeDef,
+    ListWorkspaceEnforcedPoliciesResultTypeDef,
 )
 
 if sys.version_info >= (3, 12):
@@ -80,7 +108,14 @@ __all__ = (
     "DescribeWorkspacesConnectionStatusPaginator",
     "DescribeWorkspacesPaginator",
     "ListAccountLinksPaginator",
+    "ListAccountModelsPaginator",
+    "ListAgentEnforcedPoliciesPaginator",
+    "ListAgenticConnectorsPaginator",
+    "ListAgenticContextsPaginator",
+    "ListAgenticPersonaConfigurationsPaginator",
     "ListAvailableManagementCidrRangesPaginator",
+    "ListSupportedModelsPaginator",
+    "ListWorkspaceEnforcedPoliciesPaginator",
 )
 
 if TYPE_CHECKING:
@@ -234,6 +269,98 @@ class ListAccountLinksPaginator(_ListAccountLinksPaginatorBase):
         """
 
 if TYPE_CHECKING:
+    _ListAccountModelsPaginatorBase = Paginator[ListAccountModelsResultTypeDef]
+else:
+    _ListAccountModelsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListAccountModelsPaginator(_ListAccountModelsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAccountModels.html#WorkSpaces.Paginator.ListAccountModels)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listaccountmodelspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAccountModelsRequestPaginateTypeDef]
+    ) -> PageIterator[ListAccountModelsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAccountModels.html#WorkSpaces.Paginator.ListAccountModels.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listaccountmodelspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListAgentEnforcedPoliciesPaginatorBase = Paginator[ListAgentEnforcedPoliciesResultTypeDef]
+else:
+    _ListAgentEnforcedPoliciesPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListAgentEnforcedPoliciesPaginator(_ListAgentEnforcedPoliciesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAgentEnforcedPolicies.html#WorkSpaces.Paginator.ListAgentEnforcedPolicies)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listagentenforcedpoliciespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAgentEnforcedPoliciesRequestPaginateTypeDef]
+    ) -> PageIterator[ListAgentEnforcedPoliciesResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAgentEnforcedPolicies.html#WorkSpaces.Paginator.ListAgentEnforcedPolicies.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listagentenforcedpoliciespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListAgenticConnectorsPaginatorBase = Paginator[ListAgenticConnectorsResultTypeDef]
+else:
+    _ListAgenticConnectorsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListAgenticConnectorsPaginator(_ListAgenticConnectorsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAgenticConnectors.html#WorkSpaces.Paginator.ListAgenticConnectors)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listagenticconnectorspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAgenticConnectorsRequestPaginateTypeDef]
+    ) -> PageIterator[ListAgenticConnectorsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAgenticConnectors.html#WorkSpaces.Paginator.ListAgenticConnectors.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listagenticconnectorspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListAgenticContextsPaginatorBase = Paginator[ListAgenticContextsResultTypeDef]
+else:
+    _ListAgenticContextsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListAgenticContextsPaginator(_ListAgenticContextsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAgenticContexts.html#WorkSpaces.Paginator.ListAgenticContexts)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listagenticcontextspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAgenticContextsRequestPaginateTypeDef]
+    ) -> PageIterator[ListAgenticContextsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAgenticContexts.html#WorkSpaces.Paginator.ListAgenticContexts.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listagenticcontextspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListAgenticPersonaConfigurationsPaginatorBase = Paginator[
+        ListAgenticPersonaConfigurationsResultTypeDef
+    ]
+else:
+    _ListAgenticPersonaConfigurationsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListAgenticPersonaConfigurationsPaginator(_ListAgenticPersonaConfigurationsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAgenticPersonaConfigurations.html#WorkSpaces.Paginator.ListAgenticPersonaConfigurations)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listagenticpersonaconfigurationspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAgenticPersonaConfigurationsRequestPaginateTypeDef]
+    ) -> PageIterator[ListAgenticPersonaConfigurationsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAgenticPersonaConfigurations.html#WorkSpaces.Paginator.ListAgenticPersonaConfigurations.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listagenticpersonaconfigurationspaginator)
+        """
+
+if TYPE_CHECKING:
     _ListAvailableManagementCidrRangesPaginatorBase = Paginator[
         ListAvailableManagementCidrRangesResultTypeDef
     ]
@@ -251,4 +378,42 @@ class ListAvailableManagementCidrRangesPaginator(_ListAvailableManagementCidrRan
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListAvailableManagementCidrRanges.html#WorkSpaces.Paginator.ListAvailableManagementCidrRanges.paginate)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listavailablemanagementcidrrangespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListSupportedModelsPaginatorBase = Paginator[ListSupportedModelsResultTypeDef]
+else:
+    _ListSupportedModelsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListSupportedModelsPaginator(_ListSupportedModelsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListSupportedModels.html#WorkSpaces.Paginator.ListSupportedModels)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listsupportedmodelspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListSupportedModelsRequestPaginateTypeDef]
+    ) -> PageIterator[ListSupportedModelsResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListSupportedModels.html#WorkSpaces.Paginator.ListSupportedModels.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listsupportedmodelspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListWorkspaceEnforcedPoliciesPaginatorBase = Paginator[
+        ListWorkspaceEnforcedPoliciesResultTypeDef
+    ]
+else:
+    _ListWorkspaceEnforcedPoliciesPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListWorkspaceEnforcedPoliciesPaginator(_ListWorkspaceEnforcedPoliciesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListWorkspaceEnforcedPolicies.html#WorkSpaces.Paginator.ListWorkspaceEnforcedPolicies)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listworkspaceenforcedpoliciespaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListWorkspaceEnforcedPoliciesRequestPaginateTypeDef]
+    ) -> PageIterator[ListWorkspaceEnforcedPoliciesResultTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/workspaces/paginator/ListWorkspaceEnforcedPolicies.html#WorkSpaces.Paginator.ListWorkspaceEnforcedPolicies.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_workspaces/paginators/#listworkspaceenforcedpoliciespaginator)
         """

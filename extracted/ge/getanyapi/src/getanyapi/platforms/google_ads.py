@@ -310,7 +310,7 @@ class GoogleAdsNamespace:
         format, run dates, impression range, regions, and creative variations as
         clean JSON.
 
-        Price: $0.00119 per request.
+        Price: $0.00118 per request.
 
         Example:
             res = client.google_ads.ad_details(url="https://adstransparency.google.com/advertiser/AR13309761427309854721/creative/CR00826878176251609089")
@@ -353,7 +353,7 @@ class GoogleAdsNamespace:
         domain or advertiser ID (creative ID, format, ad URL, and first/last shown
         dates) with cursor pagination.
 
-        Price: $0.0006 per request.
+        Price: $0.00058 per request.
 
         Example:
             res = client.google_ads.company_ads(domain="lululemon.com")
@@ -429,7 +429,7 @@ class AsyncGoogleAdsNamespace:
         format, run dates, impression range, regions, and creative variations as
         clean JSON.
 
-        Price: $0.00119 per request.
+        Price: $0.00118 per request.
 
         Example:
             res = client.google_ads.ad_details(url="https://adstransparency.google.com/advertiser/AR13309761427309854721/creative/CR00826878176251609089")
@@ -472,7 +472,7 @@ class AsyncGoogleAdsNamespace:
         domain or advertiser ID (creative ID, format, ad URL, and first/last shown
         dates) with cursor pagination.
 
-        Price: $0.0006 per request.
+        Price: $0.00058 per request.
 
         Example:
             res = client.google_ads.company_ads(domain="lululemon.com")

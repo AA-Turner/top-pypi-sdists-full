@@ -707,16 +707,29 @@ paths:
         Begins the authorization code flow with PKCE (RFC 9700) against the
         given Forgejo instance and returns the instance's consent page URL.
         The browser goes there; Forgejo sends it back to
-        `GET /api/v1/connections/forgejo/callback`. Fails with 409 when an
-        instance is already connected: the instance is locked until
-        `DELETE /api/v1/connections/forgejo`, and `PUT /api/v1/settings`
-        refuses to change `forgejoUrl` meanwhile. Replaces pasting a Forgejo
-        token. The owner creates a public OAuth client on their own instance
+        `GET /api/v1/connections/forgejo/callback`. With an account already
+        connected, this signs in over that link, with no disconnect first. The
+        existing link stays as it is until the callback has stored the new one,
+        so an attempt that is denied, abandoned or fails changes nothing here.
+        Forgejo is another matter: by default it retires a client's refresh
+        token when it issues that client a new one, so an attempt that fails
+        after the consent was approved can leave the old link working only
+        until its access token expires. Sign in again then.
+        An attempt may name another instance, and the link moves there when it
+        finishes, deleting the Forgejo choices made per repository (armed
+        auto-merges and queued actions included). Saving another `forgejoUrl`
+        does the same. `PUT /api/v1/settings` still refuses to change `forgejoUrl`
+        while an account is connected. Replaces pasting a Forgejo token. The
+        owner creates a public OAuth client on their own instance
         and names its Client ID in `clientId`: no secret, PKCE only, scopes
         asked for explicitly (`SetupForgejo.scopes`). A server that has
         `FORGEJO_OAUTH_CLIENT_ID` and `FORGEJO_OAUTH_CLIENT_SECRET` set uses
         that client when `clientId` is omitted; see
-        `SettingsResponse.forgejoOAuthConfigured`.
+        `SettingsResponse.forgejoOAuthConfigured`. When the connected link was
+        made with a `clientId` and `instanceUrl` is that link's instance,
+        omitting `clientId` reuses the stored one. It is never reused for
+        another instance. `returnTo` says which page the callback sends the
+        browser back to (`SignInReturnTo`).
       tags: [settings]
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -733,7 +746,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ConnectionAuthorizeResponse"
         "400":
-          description: The instance URL isn't a valid http(s) URL, or there is neither a `clientId` nor a server-configured client.
+          description: The instance URL isn't a valid http(s) URL, `returnTo` isn't one of `SignInReturnTo`, or there is no `clientId`, no stored one for this instance and no server-configured client.
           content:
             application/json:
               schema:
@@ -744,23 +757,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "409":
-          description: A Forgejo instance is already connected. Disconnect first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
     delete:
       operationId: disconnectForgejo
       x-mcp-excluded: "Unlinking an account is the owner's own action in the browser."
       summary: Unlink the Forgejo account
       description: |
-        Deletes the stored token pair. Forgejo has no token revocation
-        endpoint, so the grant stays at the instance until it is removed under
-        Settings, Applications, Authorized OAuth2 Applications. When a pasted
-        Forgejo token is saved, the instance URL and account name stay and the
-        dashboard goes back to that token; otherwise both are cleared. Passkey
-        sign-in is unaffected.
+        Removes everything saved for Forgejo: the token pair, the client ID, a
+        pasted token, the account name and the instance address. There is no
+        fallback, and it works with or without a sign-in. The dashboard stops
+        reading Forgejo at once, and a pending sign-in can no longer finish.
+        GitHub, the webhook token and secret, and the choices made per
+        repository stay. The Forgejo ones are deleted if a different instance is
+        saved later. Forgejo has no token revocation endpoint, so the grant
+        stays at the instance until it is removed under Settings, Applications,
+        Authorized OAuth2 Applications. Webhooks registered there stay too.
+        Passkey sign-in is unaffected.
       tags: [settings]
       security: [{ bearerAuth: [] }]
       responses:
@@ -780,10 +791,26 @@ paths:
       description: |
         Checks `state` (single use, ten minutes), exchanges `code` with the
         PKCE verifier, stores the token pair encrypted, and redirects the
-        browser to `/setup`. Anything that goes wrong stores nothing and
-        redirects to `/setup?error=<code>` (`SetupErrorCode`): the person is
-        in a browser tab, and a JSON body would be a dead end. The forge's own
-        error text is never echoed.
+        browser to the page the sign-in was started from. A new link replaces
+        any earlier one, together with its client ID and the saved instance and
+        account name, in one write. Anything that goes wrong stores nothing and
+        redirects there with an error code: the person is in a browser tab, and
+        a JSON body would be a dead end. The forge's own error text is never
+        echoed.
+
+        Where the browser goes was fixed when the sign-in started
+        (`returnTo`), held by the server with `state`; nothing in this request
+        can change it. A sign-in started for `setup` goes to `/setup`, or
+        `/setup?error=<code>`. One started for `settings` goes to
+        `/settings.html#connections`, or
+        `/settings.html?error=<code>&forge=forgejo#connections`. `<code>` is a
+        `SetupErrorCode`. Every answer uses up the `state`, a denied consent
+        included. When `state` is missing, unknown, used or older than ten
+        minutes (or the server restarted, or the forge was disconnected,
+        since), the browser goes to `/setup?error=<code>`, wherever the sign-in
+        was started. A disconnect that lands while the code is being exchanged
+        wins too: nothing is stored, and the browser goes to the page the
+        sign-in was started from with `invalid_state`.
       tags: [settings]
       security: [{ bearerAuth: [] }]
       parameters:
@@ -792,7 +819,7 @@ paths:
         - { name: error, in: query, required: false, schema: { type: string } }
       responses:
         "303":
-          description: Linked, or not. Redirects to `/setup`, with `?error=<code>` when nothing was stored.
+          description: Linked, or not. Redirects to the page the sign-in started from, with an `error` query when nothing was stored.
         "401":
           description: No valid session cookie was presented.
           content:
@@ -809,12 +836,23 @@ paths:
         returns GitHub's consent page URL. The browser goes there; GitHub sends
         it back to `GET /api/v1/connections/github/callback`. The token is a
         user-to-server token: it expires and its refresh token rotates, and its
-        reach is whatever the App and the account's installations allow. Fails
-        with 409 when an account is already connected. Needs
-        `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on the server; see
-        `SettingsResponse.githubOAuthConfigured`.
+        reach is whatever the App and the account's installations allow. With
+        an account already connected, this signs in over that link, with no
+        disconnect first. The existing link stays until the callback has stored
+        the new one, so an attempt that is denied, abandoned or fails changes
+        nothing here. Needs `GITHUB_APP_CLIENT_ID` and
+        `GITHUB_APP_CLIENT_SECRET` on the server; see
+        `SettingsResponse.githubOAuthConfigured`. `returnTo` says which page
+        the callback sends the browser back to (`SignInReturnTo`). The body is
+        optional.
       tags: [settings]
       security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartGitHubConnectionRequest"
       responses:
         "200":
           description: Where to send the browser.
@@ -823,7 +861,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ConnectionAuthorizeResponse"
         "400":
-          description: GitHub OAuth isn't configured on this server.
+          description: GitHub OAuth isn't configured on this server, the body isn't JSON, or `returnTo` isn't one of `SignInReturnTo`.
           content:
             application/json:
               schema:
@@ -834,23 +872,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "409":
-          description: A GitHub account is already connected. Disconnect first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
     delete:
       operationId: disconnectGitHub
       x-mcp-excluded: "Unlinking an account is the owner's own action in the browser."
       summary: Unlink the GitHub account
       description: |
-        Asks GitHub to revoke the App's grant for the linked user (the access
-        and refresh token both stop working), then deletes the stored token
-        pair. If GitHub is unreachable or refuses, the pair is deleted anyway
-        and the answer is 200 with `revoked: false`; nothing is retried. Nothing
-        else changes: a saved personal access token, the GitHub App
-        installation and the other settings stay. Passkey sign-in is unaffected.
+        Asks GitHub to revoke the App's grant for the linked user, if there is
+        one (the access and refresh token both stop working), then removes
+        everything saved for GitHub: the token pair, every GitHub App
+        installation, a personal access token and the username. There is no
+        fallback, and it works with or without a sign-in. The dashboard stops
+        reading GitHub at once, and a pending sign-in can no longer finish. If
+        GitHub is unreachable or refuses the revocation, everything is removed
+        all the same and the answer is 200 with `revoked: false`; nothing is
+        retried. Forgejo, the webhook token and secret, and the choices made per
+        repository stay. The App stays installed on GitHub and webhooks
+        registered there stay too. Passkey sign-in is unaffected.
       tags: [settings]
       security: [{ bearerAuth: [] }]
       responses:
@@ -886,9 +923,23 @@ paths:
       description: |
         Checks `state` (single use, ten minutes), exchanges `code` with the
         PKCE verifier, reads the account's login, stores the token pair
-        encrypted, and redirects the browser to `/setup`. Anything that goes
-        wrong stores nothing and redirects to `/setup?error=<code>`
-        (`SetupErrorCode`).
+        encrypted, and redirects the browser to the page the sign-in was
+        started from. Anything that goes wrong stores nothing and redirects
+        there with an error code.
+
+        Where the browser goes was fixed when the sign-in started
+        (`returnTo`), held by the server with `state`; nothing in this request
+        can change it. A sign-in started for `setup` goes to `/setup`, or
+        `/setup?error=<code>`. One started for `settings` goes to
+        `/settings.html#connections`, or
+        `/settings.html?error=<code>&forge=github#connections`. `<code>` is a
+        `SetupErrorCode`. Every answer uses up the `state`, a denied consent
+        included. When `state` is missing, unknown, used or older than ten
+        minutes (or the server restarted, or the forge was disconnected,
+        since), the browser goes to `/setup?error=<code>`, wherever the sign-in
+        was started. A disconnect that lands while the code is being exchanged
+        wins too: nothing is stored, and the browser goes to the page the
+        sign-in was started from with `invalid_state`.
       tags: [settings]
       security: [{ bearerAuth: [] }]
       parameters:
@@ -897,7 +948,7 @@ paths:
         - { name: error, in: query, required: false, schema: { type: string } }
       responses:
         "303":
-          description: Linked, or not. Redirects to `/setup`, with `?error=<code>` when nothing was stored.
+          description: Linked, or not. Redirects to the page the sign-in started from, with an `error` query when nothing was stored.
         "401":
           description: No valid session cookie was presented.
           content:
@@ -915,8 +966,11 @@ paths:
         `installation_id` and `setup_action`. The redirect is not trusted: the
         ID is stored as an installation only when it is in the connected
         user's own `GET /user/installations`, read with the linked account's
-        token. Otherwise nothing is stored. Redirects to `/setup`, with
-        `?error=<code>` when nothing was stored. An owner who may not install
+        token. Otherwise nothing is stored, and neither is it when GitHub is
+        disconnected while it is being checked. Redirects to `/setup`, with
+        `?error=<code>` when nothing was stored, also when the install was
+        started from Settings: this redirect carries no `state` that
+        `returnTo` could be held with. An owner who may not install
         the App sends a request to the organisation's owners instead, and
         GitHub then sends the browser here with `setup_action=request` and no
         `installation_id`: that redirects to `/setup?install=requested`.
@@ -1818,9 +1872,11 @@ paths:
         Forgejo's runs are found by the head commit instead. A failed check
         that isn't an Actions job (a third-party check, a legacy status, an
         external CI) can't be rerun here and is skipped. On Forgejo the
-        jobs of each failed run are listed and each failed job is rerun
-        by itself; Forgejo restarts the jobs that need it, so a job that
-        passed but waits on a failed one goes again too. Forgejo
+        jobs of each failed or cancelled run that can still count are listed
+        and each failed job is rerun by itself, including a failed job of a run that reads cancelled
+        because another of its jobs was. A cancelled job isn't asked for.
+        Forgejo restarts the jobs that need a rerun one, so a job that passed
+        or was cancelled but waits on a failed one goes again too. Forgejo
         gained the rerun routes in version 17; an older instance answers 409
         with a plain sentence and sends no rerun request to the forge (the
         version is checked before the pull request or its runs are looked up),
@@ -2478,8 +2534,8 @@ paths:
       description: |
         Reads what POST /api/v1/pull-requests/rerun-checks reads and restarts
         nothing: on GitHub the failed check runs on the head commit, each mapped
-        to its workflow run; on Forgejo the failed Actions runs on the head
-        commit, after the same version check. The bulk "Rerun failed checks"
+        to its workflow run; on Forgejo the Actions runs on the head
+        commit and the jobs of the cancelled ones that can still count, after the same version check. The bulk "Rerun failed checks"
         control asks it for each failing row, to sort them before it sends a
         request.
 
@@ -4213,8 +4269,9 @@ paths:
         that user's webhook secret. Every delivery GitHub can send for a
         repository webhook (a new pull request, a closed issue, a status or
         check-run update, even the `ping` event GitHub sends when the
-        webhook is first created) means the same thing here — something
-        changed, refresh — so nothing about the payload itself is parsed.
+        webhook is first created) refreshes the repository it names, except
+        one whose signed body shows nothing on the board can have changed
+        (a push to a branch nothing shown uses, say; see docs/webhooks.md).
       tags: [webhooks]
       # Not session-or-bearer authenticated like everything else in this
       # spec — the path's token is the instance's webhook token, and the request's
@@ -4230,10 +4287,10 @@ paths:
           application/json:
             schema:
               type: object
-              description: GitHub's own event payload — its shape isn't ours to describe, and nothing here reads it.
+              description: GitHub's own event payload — its shape isn't ours to describe.
       responses:
         "204":
-          description: Signature verified; a refresh was triggered.
+          description: Signature verified; a refresh was triggered unless nothing shown can have changed.
         "401":
           description: The X-Hub-Signature-256 header was missing or didn't verify against this user's webhook secret.
           content:
@@ -4257,9 +4314,9 @@ paths:
         once the request's signature header is verified against that
         user's webhook secret — `X-Forgejo-Signature` on a webhook set up
         with the "Forgejo" type, `X-Gitea-Signature` on one set up with the
-        legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. Every
-        delivery means the same thing here — something changed, refresh —
-        so nothing about the payload itself is parsed.
+        legacy "Gitea" type; both carry the same raw hex HMAC-SHA256. A
+        delivery refreshes the repository it names, except a release, which
+        no Forgejo row shows (see docs/webhooks.md).
       tags: [webhooks]
       # See receiveGitHubWebhook's own comment on this same field.
       security: []
@@ -4271,10 +4328,10 @@ paths:
           application/json:
             schema:
               type: object
-              description: Forgejo's own event payload — its shape isn't ours to describe, and nothing here reads it.
+              description: Forgejo's own event payload — its shape isn't ours to describe.
       responses:
         "204":
-          description: Signature verified; a refresh was triggered.
+          description: Signature verified; a refresh was triggered unless nothing shown can have changed.
         "401":
           description: Both signature headers were missing, or neither verified against this user's webhook secret.
           content:
@@ -5017,14 +5074,31 @@ components:
           format: uri
           maxLength: 2048
           example: https://git.example.com
+        returnTo:
+          $ref: "#/components/schemas/SignInReturnTo"
         clientId:
           type: string
           maxLength: 256
           description: |-
             The Client ID of a public OAuth client (Confidential client unticked,
             PKCE, no secret) the owner created on their own Forgejo. Required
-            when the server has no Forgejo OAuth client configured. The id is
-            public, and is kept so refreshes can name it.
+            when the server has no Forgejo OAuth client configured, except
+            when signing in again to the connected instance, which reuses the
+            stored one. The id is public, and is kept so refreshes can name it.
+    StartGitHubConnectionRequest:
+      type: object
+      properties:
+        returnTo:
+          $ref: "#/components/schemas/SignInReturnTo"
+    SignInReturnTo:
+      type: string
+      description: |
+        The page a sign-in comes back to: `setup` is the first-login page
+        (`/setup`), `settings` is Settings, Connections
+        (`/settings.html#connections`). Omitted means `setup`. A name from this
+        list, never an address; any other value is refused with 400.
+      enum: [setup, settings]
+      maxLength: 8
     ConnectionAuthorizeResponse:
       type: object
       required: [authorizeUrl]
@@ -5052,8 +5126,9 @@ components:
       type: string
       description: |
         Why a sign-in or an install came back without storing anything, as the
-        `error` query of the redirect to `/setup`. A client treats a value it
-        doesn't know as a generic failure.
+        `error` query of the redirect to `/setup`, or to `/settings.html` for a
+        sign-in started there. A client treats a value it doesn't know as a
+        generic failure.
       x-extensible-enum:
         - access_denied
         - invalid_state

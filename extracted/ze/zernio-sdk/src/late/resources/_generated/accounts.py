@@ -932,6 +932,57 @@ class AccountsResource:
             f"/v1/accounts/{account_id}/store-settings", data=payload
         )
 
+    def get_paddle_settings(self, account_id: str) -> dict[str, Any]:
+        """Get Paddle sales settings"""
+        return self._client._get(f"/v1/accounts/{account_id}/paddle-settings")
+
+    def update_paddle_settings(
+        self, account_id: str, forward_sales: bool
+    ) -> dict[str, Any]:
+        """Update Paddle sales settings"""
+        payload = self._build_body(
+            {
+                "forwardSales": forward_sales,
+            }
+        )
+        return self._client._patch(
+            f"/v1/accounts/{account_id}/paddle-settings", data=payload
+        )
+
+    def get_whop_settings(self, account_id: str) -> dict[str, Any]:
+        """Get Whop sales settings"""
+        return self._client._get(f"/v1/accounts/{account_id}/whop-settings")
+
+    def update_whop_settings(
+        self, account_id: str, forward_sales: bool
+    ) -> dict[str, Any]:
+        """Update Whop sales settings"""
+        payload = self._build_body(
+            {
+                "forwardSales": forward_sales,
+            }
+        )
+        return self._client._patch(
+            f"/v1/accounts/{account_id}/whop-settings", data=payload
+        )
+
+    def get_chargebee_settings(self, account_id: str) -> dict[str, Any]:
+        """Get Chargebee sales settings"""
+        return self._client._get(f"/v1/accounts/{account_id}/chargebee-settings")
+
+    def update_chargebee_settings(
+        self, account_id: str, forward_sales: bool
+    ) -> dict[str, Any]:
+        """Update Chargebee sales settings"""
+        payload = self._build_body(
+            {
+                "forwardSales": forward_sales,
+            }
+        )
+        return self._client._patch(
+            f"/v1/accounts/{account_id}/chargebee-settings", data=payload
+        )
+
     def get_slack_settings(self, account_id: str) -> dict[str, Any]:
         """Get Slack account settings"""
         return self._client._get(f"/v1/accounts/{account_id}/slack-settings")
@@ -1818,6 +1869,57 @@ class AccountsResource:
         )
         return await self._client._apatch(
             f"/v1/accounts/{account_id}/store-settings", data=payload
+        )
+
+    async def aget_paddle_settings(self, account_id: str) -> dict[str, Any]:
+        """Get Paddle sales settings (async)"""
+        return await self._client._aget(f"/v1/accounts/{account_id}/paddle-settings")
+
+    async def aupdate_paddle_settings(
+        self, account_id: str, forward_sales: bool
+    ) -> dict[str, Any]:
+        """Update Paddle sales settings (async)"""
+        payload = self._build_body(
+            {
+                "forwardSales": forward_sales,
+            }
+        )
+        return await self._client._apatch(
+            f"/v1/accounts/{account_id}/paddle-settings", data=payload
+        )
+
+    async def aget_whop_settings(self, account_id: str) -> dict[str, Any]:
+        """Get Whop sales settings (async)"""
+        return await self._client._aget(f"/v1/accounts/{account_id}/whop-settings")
+
+    async def aupdate_whop_settings(
+        self, account_id: str, forward_sales: bool
+    ) -> dict[str, Any]:
+        """Update Whop sales settings (async)"""
+        payload = self._build_body(
+            {
+                "forwardSales": forward_sales,
+            }
+        )
+        return await self._client._apatch(
+            f"/v1/accounts/{account_id}/whop-settings", data=payload
+        )
+
+    async def aget_chargebee_settings(self, account_id: str) -> dict[str, Any]:
+        """Get Chargebee sales settings (async)"""
+        return await self._client._aget(f"/v1/accounts/{account_id}/chargebee-settings")
+
+    async def aupdate_chargebee_settings(
+        self, account_id: str, forward_sales: bool
+    ) -> dict[str, Any]:
+        """Update Chargebee sales settings (async)"""
+        payload = self._build_body(
+            {
+                "forwardSales": forward_sales,
+            }
+        )
+        return await self._client._apatch(
+            f"/v1/accounts/{account_id}/chargebee-settings", data=payload
         )
 
     async def aget_slack_settings(self, account_id: str) -> dict[str, Any]:

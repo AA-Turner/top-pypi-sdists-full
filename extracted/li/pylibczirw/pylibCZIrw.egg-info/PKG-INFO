@@ -1,22 +1,21 @@
 Metadata-Version: 2.4
 Name: pylibCZIrw
-Version: 6.1.0
+Version: 7.0.0
 Summary: A python wrapper around the libCZI C++ library with reading and writing functionality.
 Author: Sebastian Soyer
 Author-email: sebastian.soyer@zeiss.com
 Keywords: czi,imaging
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Topic :: Scientific/Engineering :: Image Processing
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: Unix
 Classifier: Operating System :: MacOS
-Requires-Python: >=3.9,<3.15
+Requires-Python: >=3.11,<3.15
 Description-Content-Type: text/markdown
 License-File: COPYING
 License-File: COPYING.LESSER
@@ -94,6 +93,21 @@ Copyright (c) 2023 Carl Zeiss AG, Germany. All Rights Reserved.
 
 # CHANGELOG
 
+
+
+## v7.0.0 (2026-11-23)
+
+### Breaking
+
+* feat!: build Python 3.14 wheels and drop Python 3.9/3.10 (#137) ([`ab02b00`](https://github.com/ZEISS/pylibczirw/commit/ab02b00ce56c9bf9036c30066f2a4e7abf7ca608))
+
+### Chore
+
+* chore: build macOS wheels on the macos-15 runner (#140) ([`4719bac`](https://github.com/ZEISS/pylibczirw/commit/4719bac2abd9cc270d84bdff49025c35085c23a4))
+
+### Documentation
+
+* docs: update security policy (#129) ([`da1d0e5`](https://github.com/ZEISS/pylibczirw/commit/da1d0e5705becbbadaac723d34fb26db4a088367))
 
 
 ## v6.1.0 (2026-07-01)

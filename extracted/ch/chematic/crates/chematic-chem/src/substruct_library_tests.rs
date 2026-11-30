@@ -102,6 +102,21 @@ fn tautomer_query_reaches_nitroso_from_oxime() {
 }
 
 #[test]
+fn oxime_tautomer_query_skips_nitroalkenes() {
+    // RDKit 2026.09.2 has no N-hydroxy enamine tautomer of CC=NO, so the
+    // C=C-N-O part of a nitroalkene is not a match (NCI first 5k rows).
+    let tq = TautomerQuery::new(&parse("CC=NO").unwrap());
+    assert!(!tq.is_substruct_of(&parse("[O-][N+](=O)C=CC(F)(F)F").unwrap()));
+    // Only the nitroso tautomer's C-C-N=O match remains, as in RDKit.
+    let target = parse("CC(=Cc1ccccc1)[N+]([O-])=O").unwrap();
+    assert_eq!(tq.substruct_matches(&target, 10), vec![vec![0, 1, 9, 11]]);
+    // An N-alkyl imine has no enamine tautomer either; an N-H imine keeps it.
+    let imine = TautomerQuery::new(&parse("CC=NC").unwrap());
+    assert!(!imine.is_substruct_of(&parse("C=CNC").unwrap()));
+    assert!(TautomerQuery::new(&parse("CC=N").unwrap()).is_substruct_of(&parse("C=CN").unwrap()));
+}
+
+#[test]
 fn library_use_chirality_filters_enantiomers() {
     let l: SubstructLibrary = ["C[C@H](O)N", "C[C@@H](O)N", "CC(O)N", "C[C@H](C)O"]
         .iter()
@@ -127,4 +142,32 @@ fn library_use_chirality_filters_enantiomers() {
         l.get_matches_with_chirality(SubstructQuery::Molecule(&q), None, true),
         vec![3]
     );
+}
+
+#[test]
+fn tautomer_query_use_chirality_checks_only_stable_stereo() {
+    // RDKit 2026.09.2 rdTautomerQuery with useChirality=True.
+    let p = |s: &str| parse(s).unwrap();
+    // Stereocentre away from the keto/enol site: enforced.
+    let tq = TautomerQuery::new(&p("C[C@H](F)CCC(=O)C"));
+    assert!(tq.is_substruct_of_with_chirality(&p("C[C@H](F)CCC(=O)C"), true));
+    assert!(!tq.is_substruct_of_with_chirality(&p("C[C@@H](F)CCC(=O)C"), true));
+    assert!(!tq.is_substruct_of_with_chirality(&p("CC(F)CCC(=O)C"), true));
+    assert!(tq.is_substruct_of_with_chirality(&p("C[C@@H](F)CCC(=O)C"), false));
+    // The alpha carbon loses its H in the enol: its tag is ignored.
+    let tq = TautomerQuery::new(&p("C[C@H](N)C(=O)C"));
+    for t in ["C[C@H](N)C(=O)C", "C[C@@H](N)C(=O)C", "CC(N)C(=O)C"] {
+        assert!(tq.is_substruct_of_with_chirality(&p(t), true), "{t}");
+    }
+    // E/Z outside the tautomeric region is enforced.
+    let tq = TautomerQuery::new(&p("F/C=C/CCC(=O)C"));
+    assert!(tq.is_substruct_of_with_chirality(&p("F/C=C/CCC(=O)C"), true));
+    assert!(!tq.is_substruct_of_with_chirality(&p("F/C=C\\CCC(=O)C"), true));
+    // Swapping P=O/P-OH relabels the same constitution: no enantiomer match.
+    let tq = TautomerQuery::new(&p("CC[P@@](C)(=O)O"));
+    assert!(!tq.is_substruct_of_with_chirality(&p("CC[P@](C)(=O)O"), true));
+    assert!(tq.is_substruct_of_with_chirality(&p("CC[P@@](C)(=O)O"), true));
+    // No tautomers: plain chiral molecule query.
+    let tq = TautomerQuery::new(&p("C[C@H](F)Cl"));
+    assert!(!tq.is_substruct_of_with_chirality(&p("C[C@@H](F)Cl"), true));
 }

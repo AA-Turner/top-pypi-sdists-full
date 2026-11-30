@@ -245,8 +245,55 @@ Operation *TosaGraphOptimiser::RewriteRescaleInputs(Graph *const, Operation *con
     return returnOp;
 }
 
-TosaGraphOptimiser::TosaGraphOptimiser(IArchitectureConstraints *constraints, const GraphOptimiserOptions &options, OptimiserDatabase *db) :
-        GraphOptimiser(constraints, options, db)
+// Some operations truncate instead of saturating before writing their OFM
+// Set int64 min/max clipping to signal this
+Operation *TosaGraphOptimiser::DisableClipping(Graph *const, Operation *const operation)
+{
+    OpType opType = operation->Type();
+    Quantization &quant = operation->Output(TensorUsage::OFM)->quantization;
+    if ( !quant.quantMin.empty() || !quant.quantMax.empty() )
+    {
+        return operation;
+    }
+    if ( opType == OpType::SHL || opType == OpType::SHR )
+    {
+        // avoid clipping for SHR
+        // as clipping is applied in unsigned space
+        quant.SetTruncation();
+    }
+    else if ( opType == OpType::Cast )
+    {
+        // Disable clipping if there is a risk that the cast leads to truncation
+        auto ifmType = operation->Input(TensorUsage::IFM)->tensor->Type();
+        auto ofmType = operation->Output(TensorUsage::OFM)->tensor->Type();
+        if ( IntegerMin(ifmType) < IntegerMin(ofmType) || IntegerMax(ifmType) > IntegerMax(ofmType) )
+        {
+            quant.SetTruncation();
+        }
+    }
+    else if ( opType == OpType::Mul )
+    {
+        auto ifmType = operation->Input(TensorUsage::IFM)->tensor->Type();
+        auto *attr = operation->Attribute<mul_attr_t>();
+        int32_t shift = attr->shift;
+        if ( const auto *shiftConn = operation->Input(TensorUsage::Params) )
+        {
+            assert(shiftConn->tensor->IsConstant());
+            shift = Scalar<int32_t>(*shiftConn->tensor);
+        }
+        if ( ifmType == DataType::Int32 && shift == 0 )
+        {
+            // TOSA defines 32-bit MUL (shift=0) overflow as truncation
+            quant.SetTruncation();
+        }
+    }
+    return operation;
+}
+
+
+TosaGraphOptimiser::TosaGraphOptimiser(IArchitectureConstraints *constraints, const GraphOptimiserOptions &options,
+    OptimiserDatabase *db, std::vector<std::unique_ptr<Graph>> &graphs) :
+        GraphOptimiser(constraints, options, db, graphs)
 {
 }
 

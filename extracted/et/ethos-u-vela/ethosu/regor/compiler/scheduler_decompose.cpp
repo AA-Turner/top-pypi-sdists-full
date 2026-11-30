@@ -458,9 +458,8 @@ HandleDilation(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op
     return result;
 }
 
-// Calculate the new padding to use for a block. Offset is in IFM space and block is in OFM space.
-static Margin NewPaddingForBlock(const Margin &padding, const Shape &offset, const Shape &ifmShape, const Shape &block,
-    const Point2i &stride, const Point2i &kernelSize)
+// Calculate the new padding to use for a block. Offset and block extent are in IFM space.
+static Margin NewPaddingForBlock(const Margin &padding, const Shape &offset, const Shape &ifmShape, const Point2i &blockExtent)
 {
     // amount of steps already consumed before offset (counting padded area)
     // e.g. padding = 6, offset = -1 -> 5 consumed steps
@@ -469,8 +468,8 @@ static Margin NewPaddingForBlock(const Margin &padding, const Shape &offset, con
     // Adjust top/left padding based on consumed steps
     int top = std::max(padding.Top() - topConsumed, 0);
     int left = std::max(padding.Left() - leftConsumed, 0);
-    int remainingHeight = ifmShape.Height() - (block.Height() * stride.y + offset.Height() + kernelSize.y - 1);
-    int remainingWidth = ifmShape.Width() - (block.Width() * stride.x + offset.Width() + kernelSize.x - 1);
+    int remainingHeight = ifmShape.Height() - (offset.Height() + blockExtent.y);
+    int remainingWidth = ifmShape.Width() - (offset.Width() + blockExtent.x);
     int bottom = std::min(padding.Bottom(), std::max(-remainingHeight, 0));
     int right = std::min(padding.Right(), std::max(-remainingWidth, 0));
     return Margin(top, left, bottom, right);
@@ -584,33 +583,72 @@ Slice(SchedulerTensor *tensor, const Shape &offset, const Shape &shape, Shape re
     }
 }
 
-static Shape NewOfmBlockShape(Architecture *arch, SchedulerOperation *op)
+static Shape MaxOfmShape(const Shape &ofmShape, const Shape &ifmShape, const Kernel &kernel, const Point2i &ifmStepXY, const Point2i &ofmStepXY)
 {
-    // Find a block shape for decomposition that will fit in accumulator RAM,
-    // and where ifm also fits.
-    // GetOpConfig finds a block that fulfills this.
-    // TODO: MLBEDSW-9860
-    // If block decomposition is needed just because of too large ifm/ofm dimension,
-    // a larger block size could potentially be used.
-    // For a 1x1 kernel without ifm/ofm size above the limit, no block decomposition is needed,
-    // as accumulators do not need to be retained.
+    // Calculate max IFM height and width which can be consumed by a single block
+    const auto &padding = kernel.Padding();
+    int maxIfmHeight = std::min(ifmShape.Height() + padding.Top() + padding.Bottom(), MAX_DIM);
+    int maxIfmWidth = std::min(ifmShape.Width() + padding.Left() + padding.Right(), MAX_DIM);
+    const auto kernelExtent = (kernel.DilatedWH() - Point2i{1, 1}) * ifmStepXY + Point2i{1, 1};
+
+    assert(kernelExtent.y <= maxIfmHeight && "kernel larger than IFM height");
+    assert(kernelExtent.x <= maxIfmWidth && "kernel larger than IFM width");
+
+    // Calculate max OFM dimensions for a single block
+    const int maxHeightSamples = (maxIfmHeight - kernelExtent.y) / (kernel.Stride().y * ifmStepXY.y) + 1;
+    const int maxWidthSamples = (maxIfmWidth - kernelExtent.x) / (kernel.Stride().x * ifmStepXY.x) + 1;
+    // The sample counts above must be expressed as extents in the stepped OFM slice.
+    int maxOfmHeight = int(std::min(int64_t(maxHeightSamples - 1) * ofmStepXY.y + 1, int64_t(MAX_DIM)));
+    int maxOfmWidth = int(std::min(int64_t(maxWidthSamples - 1) * ofmStepXY.x + 1, int64_t(MAX_DIM)));
+    int maxOfmDepth = std::min(ofmShape.Depth(), MAX_DIM);
+
+    return ofmShape.WithHeight(maxOfmHeight).WithWidth(maxOfmWidth).WithDepth(maxOfmDepth);
+}
+
+static Shape NewOfmBlockShape(Architecture *arch, SchedulerOperation *op, const ArchRequirements &req)
+{
+
     Shape newBlock;
+    auto ifmShape = op->IFM(0)->SliceShape();
     auto ofmShape = op->OFM()->SliceShape();
     auto kernel = *op->Kernel();
-    // Get block config for the op after decomposition to smaller kernel
-    // Avoids problems where a block config can't be found as ifm gets too big for RAM
-    auto minKernel = kernel.WithSize({1, 1}).WithStride({1, 1});
-    op->SetKernel(minKernel);
-    auto config = GetOpConfig(arch, op);
-    op->SetKernel(kernel);
-    assert(config && "No config found.");
-    if ( !config ) throw DecompositionFailure("No config found");
-    auto HW = config->OptimalStripeGranule();
-    Shape configBlock = ofmShape.WithBatch(1).WithHWC(HW.y, HW.x, config->OptimalDepthGranule());
-    if ( Shape::Min(ofmShape, configBlock) != ofmShape )
+
+    // Kernel and padding are in upscaled IFM space, while the slice shape is before resampling.
+    const int upscaling = op->IFM(0)->resamplingMode == ArchResampling::None ? 1 : 2;
+    const auto upscaledIfmShape = ifmShape.WithHW(ifmShape.Height() * upscaling, ifmShape.Width() * upscaling);
+    // Max OFM shape that can be produced by one op
+    Shape maxShape = MaxOfmShape(ofmShape, upscaledIfmShape, kernel, op->IFM(0)->stepXY, op->OFM()->stepXY);
+
+    if ( req.decomposeProps.Any(ArchProperty::KernelStride) || ifmShape.Depth() > MAX_DIM )
     {
-        newBlock = Shape::Min(ofmShape, configBlock);
+        // Decomposition of strides and/or IFM channels requires decomposing into blocks which
+        // will fit in accumulator RAM, and where ifm also fits.
+        // GetOpConfig finds a block that fulfills this.
+        // Get block config for the op after decomposition to smaller kernel
+        // Avoids problems where a block config can't be found as ifm gets too big for RAM
+        auto minKernel = kernel.WithSize({1, 1}).WithStride({1, 1});
+        op->SetKernel(minKernel);
+        auto config = GetOpConfig(arch, op);
+        op->SetKernel(kernel);
+        assert(config && "No config found.");
+        if ( !config ) throw DecompositionFailure("No config found");
+        auto HW = config->OptimalStripeGranule();
+        Shape configBlock = ofmShape.WithBatch(1).WithHW(HW.y, HW.x).WithDepth(config->OptimalDepthGranule());
+        // Clamp to maxShape before starting an accumulator sequence so its kernel operations
+        // cannot be split into different output slices by subsequent tensor-axis decomposition.
+        configBlock = Shape::Min(configBlock, maxShape);
+        if ( Shape::Min(ofmShape, configBlock) != ofmShape )
+        {
+            newBlock = Shape::Min(ofmShape, configBlock);
+        }
     }
+    else if ( req.decomposeProps.Any(ArchProperty::TensorAxis) )
+    {
+        // Decompose OFM into blocks that are as large as possible, limited only by constraints
+        // on Tensor axes of IFM and OFM.
+        newBlock = Shape::Min(ofmShape, maxShape);
+    }
+
     return newBlock;
 }
 
@@ -658,18 +696,20 @@ static std::vector<std::unique_ptr<SchedulerOperation>> DecomposeBlocks(
 
                 newOfmSlice.shape = newOfmShape.WithHWC(newOfmHeight, newOfmWidth, newOfmDepth);
                 if ( !newOfmSlice.shape.Elements() ) continue;
-                // Calculate block padding
-                Margin newPadding = NewPaddingForBlock(
-                    padding, newIfmSlice.offset, ifmConn->shape, blockShape, stride, kernel->Size());
-                // Calculate block IFM size
-                int ifmBlockWidth =
-                    ((newOfmWidth - 1) * stride.x * ifmConn->stepXY.x) + kernel->Size().x - newPadding.Left() -
-                    newPadding.Right();
-                int ifmBlockHeight =
-                    ((newOfmHeight - 1) * stride.y * ifmConn->stepXY.y) + kernel->Size().y - newPadding.Top() -
-                    newPadding.Bottom();
-                if ( ofmStep.Width() >= ofmConn->SliceShape().Width() ) ifmBlockWidth = ifmConn->SliceShape().Width();
-                if ( ofmStep.Height() >= ofmConn->SliceShape().Height() )
+                // Count actual OFM samples, then include the stepped kernel footprint in IFM space.
+                const Point2i ofmSamples = {
+                    DivRoundUp(newOfmWidth, ofmConn->stepXY.x), DivRoundUp(newOfmHeight, ofmConn->stepXY.y)};
+                const auto ifmExtent =
+                    ((ofmSamples - Point2i{1, 1}) * stride + kernel->DilatedWH() - Point2i{1, 1}) * ifmConn->stepXY + Point2i{1, 1};
+                Margin newPadding = NewPaddingForBlock(padding, newIfmSlice.offset, ifmConn->shape, ifmExtent);
+                int ifmBlockWidth = ifmExtent.x - newPadding.Left() - newPadding.Right();
+                int ifmBlockHeight = ifmExtent.y - newPadding.Top() - newPadding.Bottom();
+                // Trim unused tails on oversized IFM axes even when the OFM axis is not split.
+                // Resampled inputs retain their raw extent because ifmExtent is in upscaled space.
+                const bool resampled = ifmConn->resamplingMode != ArchResampling::None;
+                if ( ofmStep.Width() >= ofmConn->SliceShape().Width() && (resampled || ifmConn->SliceShape().Width() <= MAX_DIM) )
+                    ifmBlockWidth = ifmConn->SliceShape().Width();
+                if ( ofmStep.Height() >= ofmConn->SliceShape().Height() && (resampled || ifmConn->SliceShape().Height() <= MAX_DIM) )
                     ifmBlockHeight = ifmConn->SliceShape().Height();
                 newIfmSlice.shape =
                     ifmConn->SliceShape()
@@ -950,6 +990,8 @@ DecomposeNonConstWeights(DecompositionContext &ctx, std::unique_ptr<SchedulerOpe
         broadcastBiasIfmConn->shape = broadcastBiasIfmConn->shape.Erase(0).Insert(-1, 2);
         broadcastBiasOfmConn->SetType(DataType::Int32);
         broadcastBiasOfmConn->shape = broadcastBiasOfmConn->shape.Erase(0).Insert(-1, 2);
+        // For this reinterpretation to work we need to force linear format
+        broadcastBiasIfmConn->tensor->needsLinearFormat = true;
     }
     result.push_back(std::move(broadcastBiasOp));
 
@@ -1066,7 +1108,35 @@ DecomposeNonConstWeights(DecompositionContext &ctx, std::unique_ptr<SchedulerOpe
     return result;
 }
 
-std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv2D(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+static std::vector<std::unique_ptr<SchedulerOperation>> DecomposeWithIfmSlice(
+    DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op, const DecomposeFunc &doDecompose)
+
+{
+    auto *ifmConn = op->Input(TensorUsage::IFM);
+    // Store initial IFM uid, shape and slice offset and run the decomposition
+    // as if the slice was the complete tensor
+    const auto uid = ifmConn->tensor->uid;
+    const auto shape = ifmConn->shape;
+    const auto offset = ifmConn->slice.offset;
+    ifmConn->shape = ifmConn->slice.shape;
+    ifmConn->slice.offset = {};
+    auto result = doDecompose(ctx, std::move(op));
+    // Update the IFM shape and slice offset of the resulting operations
+    // consuming the original IFM tensor
+    for ( auto &subOp : result )
+    {
+        auto *subIfmConn = subOp->Input(TensorUsage::IFM);
+        if ( subIfmConn->tensor->uid == uid )
+        {
+            assert(subIfmConn->slice.offset.Size() == offset.Size() && "Unexpected rank after decompose");
+            subIfmConn->shape = shape;
+            subIfmConn->slice.offset += offset;
+        }
+    }
+    return result;
+}
+
+static std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv2DImpl(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
 {
     std::vector<std::unique_ptr<SchedulerOperation>> result;
     auto *ofmConn = op->Output(TensorUsage::OFM);
@@ -1085,7 +1155,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv2D(DecompositionCo
 
     if ( qResult.Any(QueryResult::HasRequirements) && req.decomposeProps.Any(ArchProperty::TensorDims) )
     {
-        return DecomposeLeadingDimensions(1, ctx, std::move(op), DecomposeConv2D);
+        return DecomposeLeadingDimensions(1, ctx, std::move(op), DecomposeConv2DImpl);
     }
     if ( !NeedsDecompose(ctx.arch, op.get()) )
     {
@@ -1100,13 +1170,13 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv2D(DecompositionCo
     }
     if ( qResult.Any(QueryResult::HasRequirements) && req.decomposeProps.Any(ArchProperty::KernelDilation) )
     {
-        return HandleDilation(ctx, std::move(op), DecomposeConv2D);
+        return HandleDilation(ctx, std::move(op), DecomposeConv2DImpl);
     }
     try
     {
-        if ( auto newBlockShape = NewOfmBlockShape(ctx.arch, op.get()) )
+        if ( auto newBlockShape = NewOfmBlockShape(ctx.arch, op.get(), req) )
         {
-            return DecomposeBlocks(ctx, std::move(op), newBlockShape, DecomposeConv2D);
+            return DecomposeBlocks(ctx, std::move(op), newBlockShape, DecomposeConv2DImpl);
         }
     }
     catch ( const DecompositionFailure & )
@@ -1119,12 +1189,24 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv2D(DecompositionCo
     if ( ctx.arch->Constraints()->SupportsAccumulatorSaveRestore() &&
          req.decomposeProps.Any(ArchProperty::KernelStride) && op->Input(TensorUsage::Weights)->tensor->IsConstant() )
     {
-        return DecomposeForStrides(ctx, std::move(op), DecomposeConv2D);
+        return DecomposeForStrides(ctx, std::move(op), DecomposeConv2DImpl);
     }
     // If we get here, decomposition has failed, the resulting operations will be executed on CPU
     UpdatePaddingAndIfmOffset(op.get());
     result.emplace_back(std::move(op));
     return result;
+}
+
+std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv2D(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+{
+    if ( op->Input(TensorUsage::IFM)->slice )
+    {
+        return DecomposeWithIfmSlice(ctx, std::move(op), DecomposeConv2DImpl);
+    }
+    else
+    {
+        return DecomposeConv2DImpl(ctx, std::move(op));
+    }
 }
 
 std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv3D(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
@@ -1287,7 +1369,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv3D(DecompositionCo
             auto end = std::make_move_iterator(conv2dSubOps.end());
             for ( auto subOp = std::make_move_iterator(conv2dSubOps.begin()); subOp != end; ++subOp )
             {
-                auto subOps = DecomposeConv2D(ctx, *subOp);
+                auto subOps = DecomposeConv2DImpl(ctx, *subOp);
                 result.insert(result.end(), std::make_move_iterator(subOps.begin()), std::make_move_iterator(subOps.end()));
             }
         }
@@ -1298,7 +1380,8 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeConv3D(DecompositionCo
     return result;
 }
 
-std::vector<std::unique_ptr<SchedulerOperation>> DecomposeDepthwiseConv2D(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+static std::vector<std::unique_ptr<SchedulerOperation>>
+DecomposeDepthwiseConv2DImpl(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
 {
     std::vector<std::unique_ptr<SchedulerOperation>> result;
     auto *ofmConn = op->Output(TensorUsage::OFM);
@@ -1321,7 +1404,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeDepthwiseConv2D(Decomp
 
     if ( qResult.Any(QueryResult::HasRequirements) && req.decomposeProps.Any(ArchProperty::TensorDims) )
     {
-        return DecomposeLeadingDimensions(1, ctx, std::move(op), DecomposeDepthwiseConv2D);
+        return DecomposeLeadingDimensions(1, ctx, std::move(op), DecomposeDepthwiseConv2DImpl);
     }
 
     if ( ifmShape.Depth() < 1 ) throw DecompositionFailure("IFM has no depth");
@@ -1396,7 +1479,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeDepthwiseConv2D(Decomp
             subOfmConn->slice.offset = ofmShape.WithZeros().WithBatch(multiplier);
             subOfmConn->slice.shape = ofmShape.WithDepth(subOfmDepth);
             subOfmConn->quantization = SliceQ(subOfmConn->quantization, multiplier, depthMultiplier);
-            auto subOps = DecomposeDepthwiseConv2D(ctx, std::move(subOp));
+            auto subOps = DecomposeDepthwiseConv2DImpl(ctx, std::move(subOp));
             result.insert(result.end(), std::make_move_iterator(subOps.begin()), std::make_move_iterator(subOps.end()));
         }
         // Need to transpose result [N, H, W, C] -> [H, W, C, N] (and reshape -> [1, H, W, N*C])
@@ -1427,13 +1510,13 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeDepthwiseConv2D(Decomp
     auto &dilation = kernel->Dilation();
     if ( qResult.Any(QueryResult::HasRequirements) && req.decomposeProps.Any(ArchProperty::KernelDilation) )
     {
-        return HandleDilation(ctx, std::move(op), DecomposeDepthwiseConv2D);
+        return HandleDilation(ctx, std::move(op), DecomposeDepthwiseConv2DImpl);
     }
     try
     {
-        if ( auto newBlockShape = NewOfmBlockShape(ctx.arch, op.get()) )
+        if ( auto newBlockShape = NewOfmBlockShape(ctx.arch, op.get(), req) )
         {
-            return DecomposeBlocks(ctx, std::move(op), newBlockShape, DecomposeDepthwiseConv2D);
+            return DecomposeBlocks(ctx, std::move(op), newBlockShape, DecomposeDepthwiseConv2DImpl);
         }
     }
     catch ( const DecompositionFailure & )
@@ -1446,12 +1529,24 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeDepthwiseConv2D(Decomp
     if ( ctx.arch->Constraints()->SupportsAccumulatorSaveRestore() &&
          req.decomposeProps.Any(ArchProperty::KernelStride) && op->Input(TensorUsage::Weights)->tensor->IsConstant() )
     {
-        return DecomposeForStrides(ctx, std::move(op), DecomposeDepthwiseConv2D);
+        return DecomposeForStrides(ctx, std::move(op), DecomposeDepthwiseConv2DImpl);
     }
     // If we get here, decomposition has failed, the resulting operations will be executed on CPU
     UpdatePaddingAndIfmOffset(op.get());
     result.emplace_back(std::move(op));
     return result;
+}
+
+std::vector<std::unique_ptr<SchedulerOperation>> DecomposeDepthwiseConv2D(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+{
+    if ( op->Input(TensorUsage::IFM)->slice )
+    {
+        return DecomposeWithIfmSlice(ctx, std::move(op), DecomposeDepthwiseConv2DImpl);
+    }
+    else
+    {
+        return DecomposeDepthwiseConv2DImpl(ctx, std::move(op));
+    }
 }
 
 // Reverse elements along H and W axes
@@ -1691,7 +1786,8 @@ DecomposeTransposeConv2DLargeStride(DecompositionContext &ctx, std::unique_ptr<S
 }
 
 // Decompose Transpose Conv2D into Conv2D
-std::vector<std::unique_ptr<SchedulerOperation>> DecomposeTransposeConv2D(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+static std::vector<std::unique_ptr<SchedulerOperation>>
+DecomposeTransposeConv2DImpl(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
 {
     std::vector<std::unique_ptr<SchedulerOperation>> result;
     auto ifmConn = op->Input(TensorUsage::IFM);
@@ -1717,7 +1813,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeTransposeConv2D(Decomp
     Flags<QueryResult> qResult = OperatorQuery(ctx.arch, op.get(), &req);
     if ( qResult.Any(QueryResult::HasRequirements) && req.decomposeProps.Any(ArchProperty::TensorDims) )
     {
-        return DecomposeLeadingDimensions(1, ctx, std::move(op), DecomposeTransposeConv2D);
+        return DecomposeLeadingDimensions(1, ctx, std::move(op), DecomposeTransposeConv2DImpl);
     }
     if ( qResult.Any(QueryResult::HasRequirements) && req.decomposeProps.Any(ArchProperty::KernelStride) )
     {
@@ -1727,7 +1823,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeTransposeConv2D(Decomp
         auto end = std::make_move_iterator(conv2dSubOps.end());
         for ( auto subOp = std::make_move_iterator(conv2dSubOps.begin()); subOp != end; ++subOp )
         {
-            auto subOps = DecomposeConv2D(ctx, *subOp);
+            auto subOps = DecomposeConv2DImpl(ctx, *subOp);
             result.insert(result.end(), std::make_move_iterator(subOps.begin()), std::make_move_iterator(subOps.end()));
         }
         return result;
@@ -1773,6 +1869,18 @@ static bool IsHalfPixelCenters(const resize_attr_t &attr)
         }
     }
     return false;
+}
+
+std::vector<std::unique_ptr<SchedulerOperation>> DecomposeTransposeConv2D(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+{
+    if ( op->Input(TensorUsage::IFM)->slice )
+    {
+        return DecomposeWithIfmSlice(ctx, std::move(op), DecomposeTransposeConv2DImpl);
+    }
+    else
+    {
+        return DecomposeTransposeConv2DImpl(ctx, std::move(op));
+    }
 }
 
 static std::shared_ptr<SchedulerTensor> MakeDepthwiseHPCKernel(Architecture *arch, int channels, int8_t w00, int8_t w01, int8_t w10, int8_t w11)
@@ -1904,8 +2012,9 @@ ConvertResizeBilinearHPCToDepthwise(Architecture *arch, std::unique_ptr<Schedule
         // cppcheck-suppress integerOverflow
         ofmSub->quantization.scales[0] = {1 + (1 << 31), 35};
         ofmSub->shape = ofmConn->shape;
-        ofmSub->slice.offset = Shape(0, ty, tx, 0);
-        ofmSub->slice.shape = ofmConn->shape.WithHW(ofmConn->shape.Height() - 1, ofmConn->shape.Width() - 1);
+        auto ofmOffset = ofmConn->SliceOffset();
+        ofmSub->slice.offset = ofmOffset.WithHW(ofmOffset.Height() + ty, ofmOffset.Width() + tx);
+        ofmSub->slice.shape = ofmShape.WithHW(ofmShape.Height() - 1, ofmShape.Width() - 1);
         ofmSub->stepXY = Point2i{2, 2};
 
         subOp->SetKernel(Kernel::UnitKernel().WithSize({2, 2}));
@@ -2087,6 +2196,94 @@ std::vector<std::unique_ptr<SchedulerOperation>> LegaliseResize(DecompositionCon
     return result;
 }
 
+static void ReshapeSlice(SchedulerOperation *op)
+{
+    auto *ofmConn = op->Output(TensorUsage::OFM);
+    auto *ifm1Conn = op->Input(TensorUsage::IFM0);
+    auto *ifm2Conn = op->TryInput(TensorUsage::IFM1);
+    auto *ifmConn = ifm1Conn;
+
+    // Rescale can have channel-indexed bias and scale data that cannot be flattened with spatial axes.
+    if ( op->Type() == OpType::Rescale ) return;
+
+    // Skip compacting when the slice is already effectively 3D (all axes before H/W/C have extent 1).
+    if ( ofmConn->SliceShape().Size() < 4 || ofmConn->SliceShape().AxisProduct(0, -3) == 1 ) return;
+
+    // Reduce dimensionality by flattening adjacent axes when the slice's
+    // offset, extent, and memory layout can be preserved.
+    auto CompactSlice = [](Shape &tensorShape, TensorSlice &slice) -> void
+    {
+        for ( int inner = tensorShape.Size() - 1; inner > 0; --inner )
+        {
+            const int outer = inner - 1;
+            const int innerExtent = tensorShape[inner];
+
+            // Skip to next axis if not contiguous
+            if ( (slice.offset[inner] != 0 || slice.shape[inner] != innerExtent) && slice.shape[outer] != 1 ) continue;
+
+            tensorShape[outer] *= innerExtent;
+            slice.offset[outer] = slice.offset[outer] * innerExtent + slice.offset[inner];
+            slice.shape[outer] *= slice.shape[inner];
+
+            tensorShape = tensorShape.Erase(inner);
+            slice.offset = slice.offset.Erase(inner);
+            slice.shape = slice.shape.Erase(inner);
+        }
+        // The rest of the code expects at least 3-axis, so pad if needed
+        tensorShape = Shape::PadAxes(tensorShape, 3, 1);
+        slice.shape = Shape::PadAxes(slice.shape, 3, 1);
+        slice.offset = Shape::PadAxes(slice.offset, 3, 0);
+    };
+
+    auto IsFullVolume = [](const SchedulerConnection *conn) -> bool
+    {
+        return conn->shape == conn->SliceShape() && (!conn->slice.offset || conn->slice.offset == conn->slice.offset.WithZeros());
+    };
+
+    // Only try to compact when one of the ifms is sliced
+    if ( ifmConn->shape != ifmConn->SliceShape() && ifm2Conn && ifm2Conn->shape != ifm2Conn->SliceShape() ) return;
+
+    // Swap ifmConn to the sliced ifm
+    if ( ifm2Conn && ifm2Conn->shape != ifm2Conn->SliceShape() ) ifmConn = ifm2Conn;
+
+    // Slices with custom strides are not supported
+    if ( ifm1Conn->slice.stride || ofmConn->slice.stride || (ifm2Conn && ifm2Conn->slice.stride) ) return;
+
+    // Preserve the effective extents of every nonscalar input.
+    if ( ifm1Conn->shape.Elements() != 1 && ifm1Conn->SliceShape() != ofmConn->SliceShape() ) return;
+    if ( ifm2Conn && ifm2Conn->shape.Elements() != 1 && ifm2Conn->SliceShape() != ofmConn->SliceShape() ) return;
+
+    auto *otherIfm = ifm2Conn ? (ifm2Conn == ifmConn ? ifm1Conn : ifm2Conn) : nullptr;
+    if ( otherIfm && !IsFullVolume(otherIfm) ) return;
+
+    // Compact ifm slice
+    if ( ifmConn->shape != ifmConn->SliceShape() && IsFullVolume(ofmConn) )
+    {
+        CompactSlice(ifmConn->shape, ifmConn->slice);
+        ofmConn->slice = {};
+        ofmConn->shape = ifmConn->slice.shape;
+    }
+    // Compact ofm slice
+    else if ( ofmConn->shape != ofmConn->SliceShape() && IsFullVolume(ifmConn) )
+    {
+        CompactSlice(ofmConn->shape, ofmConn->slice);
+        // Set the new ifm shape - unless it is scalar
+        if ( ifmConn->shape.Elements() != 1 )
+        {
+            ifmConn->slice = {};
+            ifmConn->shape = ofmConn->slice.shape;
+        }
+    }
+    else return;
+
+    // Clear redundant full-volume slices before reshaping the other nonscalar input.
+    if ( otherIfm && otherIfm->shape.Elements() != 1 )
+    {
+        otherIfm->slice = {};
+        otherIfm->shape = ofmConn->SliceShape();
+    }
+}
+
 // Reshape elementwise-like operators to remove dimensions that are 1 from the shape.
 // Additionally, squash any leading dimensions into the height for any operators with >3 dimensions.
 static void ReshapeElementwise(SchedulerOperation *op)
@@ -2097,11 +2294,15 @@ static void ReshapeElementwise(SchedulerOperation *op)
     // Abort if broadcast (IFM0 and IFM1 exist but have different shapes) or if we have slicing.
     auto scalarIfm1 = ifmConn->shape.Elements() == 1;
     auto scalarIfm2 = ifm2Conn && ifm2Conn->shape.Elements() == 1;
-    bool broadcast = ifm2Conn && !scalarIfm1 && !scalarIfm2 && ifmConn->shape != ifm2Conn->shape;
+    bool broadcast = ifm2Conn && !scalarIfm1 && !scalarIfm2 && ifmConn->SliceShape() != ifm2Conn->SliceShape();
     bool hasSlices =
         ifmConn->shape != ifmConn->SliceShape() || ofmConn->shape != ofmConn->SliceShape() ||
         (ifm2Conn && ifm2Conn->shape != ifm2Conn->SliceShape());
     bool hasStride = ifmConn->slice.stride || ofmConn->slice.stride || (ifm2Conn && ifm2Conn->slice.stride);
+    if ( hasSlices && !(broadcast || hasStride) )
+    {
+        ReshapeSlice(op);
+    }
     if ( broadcast || hasSlices || hasStride )
     {
         return;
@@ -2314,6 +2515,9 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeMatmul(DecompositionCo
     return result;
 }
 
+static std::vector<std::unique_ptr<SchedulerOperation>>
+DecomposeMaxPoolImpl(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op);
+
 std::vector<std::unique_ptr<SchedulerOperation>> DecomposeReduce(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
 {
     // The block size used when decomposing into blocks for large dimensions in the
@@ -2508,7 +2712,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeReduce(DecompositionCo
                 maxPoolOfmConn->SetType(DataType::None);
                 LOG_TRACE1("DecomposeReduce: MaxPool block, IFM {} from ({}), OFM {} from ({})\n", maxPoolIfmConn->slice.ToString(),
                     maxPoolIfmConn->shape.ToString(), maxPoolOfmConn->slice.ToString(), maxPoolOfmConn->shape.ToString());
-                auto subOps1 = DecomposeMaxPool(ctx, std::move(maxPoolOp));
+                auto subOps1 = DecomposeMaxPoolImpl(ctx, std::move(maxPoolOp));
                 result.insert(result.end(), std::make_move_iterator(subOps1.begin()), std::make_move_iterator(subOps1.end()));
 
                 auto indexBlockTensor = ofmConn->tensor->Clone();
@@ -3059,7 +3263,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeTranspose(Decompositio
     return result;
 }
 
-std::vector<std::unique_ptr<SchedulerOperation>> DecomposeAvgPool(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+static std::vector<std::unique_ptr<SchedulerOperation>> DecomposeAvgPoolImpl(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
 {
     std::vector<std::unique_ptr<SchedulerOperation>> result;
     auto *ofmConn = op->Output(TensorUsage::OFM);
@@ -3078,7 +3282,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeAvgPool(DecompositionC
 
     if ( qResult.Any(QueryResult::HasRequirements) && req.decomposeProps.Any(ArchProperty::TensorDims) )
     {
-        return DecomposeLeadingDimensions(1, ctx, std::move(op), DecomposeAvgPool);
+        return DecomposeLeadingDimensions(1, ctx, std::move(op), DecomposeAvgPoolImpl);
     }
 
     if ( !NeedsDecompose(ctx.arch, op.get()) )
@@ -3184,7 +3388,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeAvgPool(DecompositionC
         ofmConn->quantization = Quantization::Unit();
         op->_type = OpType::SumPool;
         ofmConn->SetType(DataType::None);  // Reset any data type on the connection, since the tensor has been replaced
-        auto subOps = DecomposeAvgPool(ctx, std::move(op));
+        auto subOps = DecomposeAvgPoolImpl(ctx, std::move(op));
         result.insert(result.end(), std::make_move_iterator(subOps.begin()), std::make_move_iterator(subOps.end()));
         result.insert(result.end(), std::make_move_iterator(mulOps.begin()), std::make_move_iterator(mulOps.end()));
         result.insert(result.end(), std::make_move_iterator(asrOps.begin()), std::make_move_iterator(asrOps.end()));
@@ -3194,9 +3398,9 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeAvgPool(DecompositionC
     // Decomposition for large dimensions
     try
     {
-        if ( auto newBlockShape = NewOfmBlockShape(ctx.arch, op.get()) )
+        if ( auto newBlockShape = NewOfmBlockShape(ctx.arch, op.get(), req) )
         {
-            return DecomposeBlocks(ctx, std::move(op), newBlockShape, DecomposeAvgPool);
+            return DecomposeBlocks(ctx, std::move(op), newBlockShape, DecomposeAvgPoolImpl);
         }
     }
     catch ( const DecompositionFailure & )
@@ -3208,7 +3412,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeAvgPool(DecompositionC
     // Decomposition of large stride
     if ( ctx.arch->Constraints()->SupportsAccumulatorSaveRestore() && req.decomposeProps.Any(ArchProperty::KernelStride) )
     {
-        return DecomposeForStrides(ctx, std::move(op), DecomposeAvgPool);
+        return DecomposeForStrides(ctx, std::move(op), DecomposeAvgPoolImpl);
     }
 
     // If we get here, decomposition has failed, the resulting operations will be executed on CPU
@@ -3217,7 +3421,19 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeAvgPool(DecompositionC
     return result;
 }
 
-std::vector<std::unique_ptr<SchedulerOperation>> DecomposeMaxPool(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+std::vector<std::unique_ptr<SchedulerOperation>> DecomposeAvgPool(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+{
+    if ( op->Input(TensorUsage::IFM)->slice )
+    {
+        return DecomposeWithIfmSlice(ctx, std::move(op), DecomposeAvgPoolImpl);
+    }
+    else
+    {
+        return DecomposeAvgPoolImpl(ctx, std::move(op));
+    }
+}
+
+static std::vector<std::unique_ptr<SchedulerOperation>> DecomposeMaxPoolImpl(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
 {
     std::vector<std::unique_ptr<SchedulerOperation>> result;
     auto *ofmConn = op->Output(TensorUsage::OFM);
@@ -3236,7 +3452,7 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeMaxPool(DecompositionC
 
     if ( qResult.Any(QueryResult::HasRequirements) && req.decomposeProps.Any(ArchProperty::TensorDims) )
     {
-        return DecomposeLeadingDimensions(ofmShape.Size() - 3, ctx, std::move(op), DecomposeMaxPool);
+        return DecomposeLeadingDimensions(ofmShape.Size() - 3, ctx, std::move(op), DecomposeMaxPoolImpl);
     }
     if ( !NeedsDecompose(ctx.arch, op.get()) )
     {
@@ -3246,9 +3462,9 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeMaxPool(DecompositionC
     }
     try
     {
-        if ( auto newBlockShape = NewOfmBlockShape(ctx.arch, op.get()) )
+        if ( auto newBlockShape = NewOfmBlockShape(ctx.arch, op.get(), req) )
         {
-            return DecomposeBlocks(ctx, std::move(op), newBlockShape, DecomposeMaxPool);
+            return DecomposeBlocks(ctx, std::move(op), newBlockShape, DecomposeMaxPoolImpl);
         }
     }
     catch ( const DecompositionFailure & )
@@ -3259,12 +3475,24 @@ std::vector<std::unique_ptr<SchedulerOperation>> DecomposeMaxPool(DecompositionC
     }
     if ( ctx.arch->Constraints()->SupportsAccumulatorSaveRestore() && req.decomposeProps.Any(ArchProperty::KernelStride) )
     {
-        return DecomposeForStrides(ctx, std::move(op), DecomposeMaxPool);
+        return DecomposeForStrides(ctx, std::move(op), DecomposeMaxPoolImpl);
     }
     // If we get here, decomposition has failed, the resulting operations will be executed on CPU
     UpdatePaddingAndIfmOffset(op.get());
     result.emplace_back(std::move(op));
     return result;
+}
+
+std::vector<std::unique_ptr<SchedulerOperation>> DecomposeMaxPool(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)
+{
+    if ( op->Input(TensorUsage::IFM)->slice )
+    {
+        return DecomposeWithIfmSlice(ctx, std::move(op), DecomposeMaxPoolImpl);
+    }
+    else
+    {
+        return DecomposeMaxPoolImpl(ctx, std::move(op));
+    }
 }
 
 std::vector<std::unique_ptr<SchedulerOperation>> DecomposeResize(DecompositionContext &ctx, std::unique_ptr<SchedulerOperation> op)

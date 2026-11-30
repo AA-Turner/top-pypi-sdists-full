@@ -84,6 +84,24 @@ class Params:
         return (f"[AOT-biomaps] Params(general={self.general}, acoustic={self.acoustic}, optic={self.optic}, "
                 f"reconstruction={self.reconstruction})")
 
+    def update_grid_dimensions(self):
+        """Recompute all derived grid dimensions from the current parameters."""
+        # Saved / reconstruction grid
+        x_range = self.general["Xrange"]
+        z_range = self.general["Zrange"]
+
+        self.general["Nx"] = int(round((x_range[1] - x_range[0]) / self.general["dx"]))
+        self.general["Nz"] = int(round((z_range[1] - z_range[0]) / self.general["dz"]))
+        y_range = self.general.get("Yrange") # Optional third spatial dimension
+        self.general["Ny"] = int(round((y_range[1] - y_range[0]) / self.general["dy"])) if y_range is not None else 1
+
+        # Acoustic simulation grid
+        dx_sim = float(self.acoustic["dx_sim"])
+        dz_sim = float(self.acoustic["dz_sim"])
+        self.acoustic["Nx_sim"] = int(round((x_range[1] - x_range[0]) / dx_sim))
+        self.acoustic["Nz_sim"] = int(round((z_range[1] - z_range[0]) / dz_sim))
+        self.acoustic["Ny_sim"] = int(round((y_range[1] - y_range[0]) / self.acoustic["dy_sim"])) if y_range is not None else 1
+
     def _init_params(self, path):
         if not path.endswith('.json'):
             raise ValueError("[AOT-biomaps] The configuration file must be a JSON file with a .json extension.")

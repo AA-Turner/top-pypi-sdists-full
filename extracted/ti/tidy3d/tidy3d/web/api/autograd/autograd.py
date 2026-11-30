@@ -13,15 +13,20 @@ from autograd.extend import defvjp, primitive
 import tidy3d as td
 from tidy3d.components.base import TRACED_FIELD_KEYS_ATTR
 from tidy3d.components.geometry.utils import GeometryType
-from tidy3d.components.medium import MediumType
+from tidy3d.components.medium import PublicMediumType
+from tidy3d.components.medium.protected import has_protected_media
+from tidy3d.components.microwave.source import LumpedVoltageSource
+from tidy3d.components.thin_lens import validate_thin_lens_adjoint_setup
 from tidy3d.config import config
-from tidy3d.exceptions import AdjointError
-from tidy3d.web.api import asynchronous, webapi
+from tidy3d.exceptions import AdjointError, DataError
+from tidy3d.web.api import asynchronous, local_backend, webapi
 from tidy3d.web.api.asynchronous import DEFAULT_DATA_DIR
 from tidy3d.web.api.run_options import log_deprecated_run_args
 from tidy3d.web.api.tidy3d_stub import Tidy3dStub
+from tidy3d.web.api.workflow_model import most_specific_entry
+from tidy3d.web.core.client_identity import get_client_identity
 
-from . import backward, engine, forward, hooks, io_utils, strategy
+from . import backward, engine, forward, hooks, strategy
 from .constants import FLUX_MONITOR_ADJOINT_DOCS
 from .context import (
     AdjointTaskBatch,
@@ -38,8 +43,16 @@ if TYPE_CHECKING:
     from typing import Literal
 
     from tidy3d.components.autograd import AutogradFieldMap
-    from tidy3d.components.autograd.path_utils import AutogradRoute
+    from tidy3d.components.data.sim_data import SimulationData
+    from tidy3d.components.eme.simulation import EMESimulation
+    from tidy3d.components.mode.simulation import ModeSimulation
+    from tidy3d.components.simulation import Simulation
+    from tidy3d.components.tcad.mesher import VolumeMesher
+    from tidy3d.components.tcad.simulation.heat import HeatSimulation
+    from tidy3d.components.tcad.simulation.heat_charge import HeatChargeSimulation
     from tidy3d.components.types.workflow import WorkflowDataType, WorkflowOperationType
+    from tidy3d.plugins.mode import ModeSolver
+    from tidy3d.plugins.smatrix import ModalComponentModeler
     from tidy3d.web.api.container import BatchData
     from tidy3d.web.core.types import PayType
 
@@ -53,6 +66,9 @@ asynchronous_webapi = asynchronous
 
 
 def _resolve_local_gradient(value: bool | None) -> bool:
+    # a local backend has no server to compute gradients on
+    if local_backend.is_local():
+        return True
     if value is not None:
         return value
 
@@ -63,6 +79,14 @@ def _get_gradient_strategy(local_gradient: bool) -> GradientStrategy:
     if local_gradient:
         return strategy.LocalGradientStrategy()
     return strategy.RemoteClientSourceStrategy()
+
+
+def _raise_protected_autograd_error(feature: str) -> None:
+    """Reject protected media in autograd/adjoint client paths."""
+    raise AdjointError(
+        f"Protected media are not supported for {feature}. "
+        "Run protected simulations as ordinary hosted tasks without gradients."
+    )
 
 
 def _to_static_parameters(parameters: Any) -> Any:
@@ -156,24 +180,24 @@ def _custom_vjp_covers_structure_path(
     return tuple(vjp_config.path_key) == tuple(structure_path[:2])
 
 
-def _resolve_traced_autograd_routes(
+def _validate_traced_autograd_paths(
     simulation: td.Simulation,
     traced_fields: AutogradFieldMap,
     *,
     custom_vjp: Sequence[CustomVJPConfig] | None = None,
     skip_structure_indices: tuple[int, ...] = (),
-) -> tuple[AutogradRoute, ...]:
-    """Resolve traced source and structure paths into validated native VJP routes."""
+) -> None:
+    """Reject traced source and structure paths that no derivative supports.
+
+    The one validation pass: derivative compilation trusts the paths it lets through.
+    """
     skip_indices = set(skip_structure_indices)
-    routes = []
     for component_type, component_index, *component_path in traced_fields.keys():
         component_path = tuple(component_path)
         # These paths come from _strip_traced_fields(starting_paths=("structures", "sources")).
         # Trust that root/index shape here and let component validators check VJP support.
         if component_type == "sources":
-            routes.append(
-                simulation.sources[component_index]._resolve_autograd_route(component_path)
-            )
+            simulation.sources[component_index]._resolve_autograd_route(component_path)
             continue
 
         if component_type != "structures" or component_index in skip_indices:
@@ -184,10 +208,7 @@ def _resolve_traced_autograd_routes(
         ):
             continue
 
-        routes.append(
-            simulation.structures[component_index]._resolve_autograd_route(component_path)
-        )
-    return tuple(routes)
+        simulation.structures[component_index]._resolve_autograd_route(component_path)
 
 
 def _strip_validated_autograd_fields(
@@ -195,19 +216,19 @@ def _strip_validated_autograd_fields(
     *,
     custom_vjp: Sequence[CustomVJPConfig] | None = None,
     skip_structure_indices: tuple[int, ...] = (),
-) -> tuple[AutogradFieldMap, tuple[AutogradRoute, ...]]:
+) -> AutogradFieldMap:
     """Strip traced simulation fields and reject unsupported autograd traces."""
     traced_fields = simulation._strip_traced_fields(
         include_untraced_data_arrays=False,
         starting_paths=(("structures",), ("sources",)),
     )
-    autograd_routes = _resolve_traced_autograd_routes(
+    _validate_traced_autograd_paths(
         simulation=simulation,
         traced_fields=traced_fields,
         custom_vjp=custom_vjp,
         skip_structure_indices=skip_structure_indices,
     )
-    return traced_fields, autograd_routes
+    return traced_fields
 
 
 def _untracked_flux_monitor_names(simulation: td.Simulation) -> list[str]:
@@ -238,15 +259,6 @@ def _dipole_emission_monitor_names(simulation: td.Simulation) -> list[str]:
     ]
 
 
-def _thin_lens_overlap_monitor_names(simulation: td.Simulation) -> list[str]:
-    """Exact thin-lens overlap monitor names present in the simulation."""
-    return [
-        monitor.name
-        for monitor in simulation.monitors
-        if isinstance(monitor, td.ThinLensOverlapMonitor)
-    ]
-
-
 def _validate_autograd_frequency_monitors(simulation: td.Simulation) -> None:
     """Validate that an autograd run has differentiable frequency-domain monitor data."""
 
@@ -256,14 +268,6 @@ def _validate_autograd_frequency_monitors(simulation: td.Simulation) -> None:
             "Point-cloud frequency-domain monitor data is present, but adjoint objectives "
             "depending on PointCloudFieldData or PointCloudPermittivityData are currently "
             f"unsupported. Point-cloud monitor(s): {', '.join(point_cloud_monitor_names)}."
-        )
-
-    thin_lens_overlap_monitor_names = _thin_lens_overlap_monitor_names(simulation)
-    if thin_lens_overlap_monitor_names:
-        raise AdjointError(
-            "ThinLensOverlapMonitor data is present, but adjoint objectives depending on "
-            "thin-lens overlap amplitudes are not implemented yet. ThinLensOverlapMonitor(s): "
-            f"{', '.join(thin_lens_overlap_monitor_names)}."
         )
 
     # if no frequency-domain data (e.g. only field time monitors), raise an error
@@ -316,6 +320,13 @@ def _validate_autograd_run_constraints(
     simulation: td.Simulation, traced_fields: AutogradFieldMap
 ) -> None:
     """Validate traced-field requirements that apply to autograd runs."""
+    # the adjoint run replaces the simulation's sources, so it would solve without the voltage
+    # source's short and give wrong gradients
+    if any(isinstance(source, LumpedVoltageSource) for source in simulation.sources):
+        raise AdjointError(
+            "Gradients of a simulation with a 'LumpedVoltageSource' are not supported. Remove the "
+            "voltage source to compute gradients."
+        )
     _validate_autograd_frequency_monitors(simulation)
 
     # if too many structures, raise an error
@@ -395,6 +406,27 @@ def _prepare_simulation_mapping_for_autograd(
     return needs_autograd, expanded_custom_vjp, setup_results
 
 
+def _component_modeler_runner(simulation: Any) -> Callable[..., Any] | None:
+    """Return the runner that runs ``simulation`` as its port simulations, if it is a modeler.
+
+    The active client identity lists its product's modelers; Tidy3D runs its own
+    ``ModalComponentModeler``.
+    """
+    identity = get_client_identity()
+    if identity is not None:
+        runner = most_specific_entry(identity.modeler_runners, type(simulation))
+        if runner is not None:
+            return runner
+
+    from tidy3d.plugins.smatrix import ModalComponentModeler
+
+    if isinstance(simulation, ModalComponentModeler):
+        from tidy3d.plugins.smatrix import run as smatrix_run
+
+        return smatrix_run._run_local
+    return None
+
+
 def is_valid_for_autograd_async(
     simulations: dict[str, td.Simulation],
     custom_vjp: dict[str, Sequence[CustomVJPConfig]] | None = None,
@@ -422,7 +454,7 @@ def is_valid_for_autograd_async(
 def expand_custom_vjp(
     custom_vjp: tuple[CustomVJPConfig, ...], simulation: td.Simulation
 ) -> tuple[CustomVJPConfig, ...]:
-    """Expand custom_vjp for entries where the structure member is a GeometryType or MediumType
+    """Expand custom_vjp for entries where the structure member is a GeometryType or public medium type
     into multiple entries tagged by an integer structure.
     """
     expanded_custom_vjp = []
@@ -434,7 +466,7 @@ def expand_custom_vjp(
     ]
 
     allowed_classes_geometry = get_args(GeometryType)
-    allowed_classes_medium = get_args(MediumType)
+    allowed_classes_medium = get_args(PublicMediumType)
 
     for vjp_config in custom_vjp:
         if isinstance(vjp_config.structure, type) and issubclass(
@@ -534,6 +566,7 @@ def run_custom(
     custom_vjp: CustomVJPConfig | tuple[CustomVJPConfig, ...] | None = None,
     vgpu_allocation: int | None = None,
     ignore_memory_limit: bool | None = None,
+    store_preprocess_cache: bool = False,
 ) -> WorkflowDataType:
     """
     Submits a :class:`.Simulation` to server, starts running, monitors progress, downloads,
@@ -541,7 +574,7 @@ def run_custom(
 
     Parameters
     ----------
-    simulation : Union[:class:`.Simulation`, :class:`.HeatSimulation`, :class:`.EMESimulation`, :class:`.ModalComponentModeler`, :class:`.TerminalComponentModeler`]
+    simulation : Union[:class:`.Simulation`, :class:`.HeatSimulation`, :class:`.EMESimulation`, :class:`.ModalComponentModeler`]
         Simulation to upload to server.
     task_name : Optional[str] = None
         Name of task. If not provided, a default name will be generated.
@@ -591,14 +624,14 @@ def run_custom(
         the simulation structures list. Gradients are routed through synthetic
         ``("numerical", structure_index, param_index)`` paths handled by
         ``compute_derivatives(parameters, derivative_info)`` or
-        ``compute_derivatives(parameters, derivative_info, derivative_helper)``.
-        The optional ``derivative_helper`` supports ``derivative_view=...`` for
-        explicit geometry/medium derivative dispatch views.
+        ``compute_derivatives(parameters, derivative_info, query_results)``.
+        Structure-native derivative data needed by the callback must be declared in
+        ``NumericalStructureConfig.derivative_queries`` before the simulation runs.
     custom_vjp : Optional[Union[CustomVJPConfig, tuple[CustomVJPConfig, ...]]] = None
         Replacement hook for existing traced structure paths. Each config overrides derivative computation
         for matching structure/path targets in the standard ``("structures", ...)`` path namespace.
     vgpu_allocation : Optional[int] = None
-        Number of virtual GPUs to allocate for the simulation (1, 2, 4, or 8).
+        Number of virtual GPUs to allocate for the simulation, from 1 to the license maximum.
         Only applies to vGPU license users. If not specified, uses
         ``td.config.vgpu.vgpu_allocation``.
         If that is also unset, the system
@@ -607,10 +640,12 @@ def run_custom(
         If ``True``, allows the simulation to run even when estimated vGPU memory
         exceeds the allocation limit (up to 2x the limit). Only applies to
         vGPU license users. If ``None``, uses ``td.config.vgpu.ignore_memory_limit``.
+    store_preprocess_cache : bool = False
+        Whether an ordinary FDTD task should store its structural preprocessing for reuse.
 
     Returns
     -------
-    Union[:class:`.SimulationData`, :class:`.HeatSimulationData`, :class:`.EMESimulationData`, :class:`.ModalComponentModelerData`, :class:`.TerminalComponentModelerData`]
+    Union[:class:`.SimulationData`, :class:`.HeatSimulationData`, :class:`.EMESimulationData`, :class:`.ModalComponentModelerData`]
         Object containing solver results for the supplied input.
 
     Notes
@@ -657,6 +692,10 @@ def run_custom(
         Monitor progress of each of the running tasks.
     """
     local_gradient = _resolve_local_gradient(local_gradient)
+    if store_preprocess_cache and not isinstance(simulation, td.Simulation):
+        raise DataError(
+            "'store_preprocess_cache=True' is supported only for ordinary FDTD simulations."
+        )
     log_deprecated_run_args(
         solver_version=solver_version,
         worker_group=worker_group,
@@ -683,18 +722,20 @@ def run_custom(
             numerical_structures = (numerical_structures,)
         validate_numerical_structure_parameters(numerical_structures=numerical_structures)
 
+    protected_input = has_protected_media(simulation)
+    if protected_input and (numerical_structures or custom_vjp):
+        _raise_protected_autograd_error("autograd custom VJP or numerical-structure hooks")
+
     traced_numerical_structures = has_traced_numerical_structures(numerical_structures or [])
 
-    # component modeler path: route autograd-valid modelers to local run
-    from tidy3d.plugins.smatrix.component_modelers.types import ComponentModelerType
+    modeler_runner = _component_modeler_runner(simulation)
 
     if numerical_structures and not (
-        isinstance(simulation, td.Simulation)
-        or isinstance(simulation, get_args(ComponentModelerType))
+        isinstance(simulation, td.Simulation) or modeler_runner is not None
     ):
         raise AdjointError(
-            "numerical_structures is only supported for 'Simulation' and ComponentModeler "
-            "workflows."
+            "numerical_structures is only supported for 'Simulation' and "
+            "'ModalComponentModeler' workflows."
         )
 
     stub = Tidy3dStub(simulation=simulation)
@@ -705,7 +746,7 @@ def run_custom(
         Path(path) if path is not None else Path(webapi.default_data_filename(stub.get_type()))
     )
 
-    if isinstance(simulation, get_args(ComponentModelerType)):
+    if modeler_runner is not None:
         sim_dict = simulation.sim_dict
         modeler_numerical_structures = (
             dict.fromkeys(sim_dict, numerical_structures) if numerical_structures else None
@@ -719,17 +760,20 @@ def run_custom(
             custom_vjp=custom_vjp,
             numerical_structures=modeler_numerical_structures,
         )
-        should_use_component_autograd = traced_numerical_structures or any(needs_autograd)
-        contains_numerical_structures = bool(numerical_structures)
-        should_run_local = should_use_component_autograd or contains_numerical_structures
+        should_run_local = (
+            traced_numerical_structures or any(needs_autograd) or bool(numerical_structures)
+        )
 
-        if should_run_local:
-            from tidy3d.plugins.smatrix import run as smatrix_run
+        if protected_input and local_gradient:
+            _raise_protected_autograd_error("component-modeler local-gradient workflows")
 
-            path_dir = resolved_path.parent
-            return smatrix_run._run_local(
+        if protected_input and should_run_local:
+            _raise_protected_autograd_error("component-modeler autograd workflows")
+
+        if protected_input or should_run_local:
+            return modeler_runner(
                 simulation,
-                path_dir=path_dir,
+                path_dir=resolved_path.parent,
                 folder_name=folder_name,
                 callback_url=callback_url,
                 verbose=verbose,
@@ -759,6 +803,13 @@ def run_custom(
         should_use_autograd = _setup_result_needs_autograd(setup_result)
 
     if should_use_autograd:
+        if parent_tasks or store_preprocess_cache:
+            raise DataError(
+                "Structural preprocess cache reuse is not supported for autograd FDTD simulations."
+            )
+        if protected_input:
+            _raise_protected_autograd_error("autograd or adjoint gradients")
+
         if (custom_vjp is not None) and (not local_gradient):
             raise AdjointError("custom_vjp specified for a remote gradient not supported.")
 
@@ -780,6 +831,7 @@ def run_custom(
             worker_group=worker_group,
             simulation_type="tidy3d_autograd",
             parent_tasks=parent_tasks,
+            store_preprocess_cache=store_preprocess_cache,
             local_gradient=local_gradient,
             max_num_adjoint_per_fwd=max_num_adjoint_per_fwd,
             numerical_structures=numerical_structures,
@@ -814,6 +866,7 @@ def run_custom(
         worker_group=worker_group,
         simulation_type=simulation_type,
         parent_tasks=parent_tasks,
+        store_preprocess_cache=store_preprocess_cache,
         reduce_simulation=reduce_simulation,
         pay_type=pay_type,
         priority=priority,
@@ -824,7 +877,38 @@ def run_custom(
 
 
 def run_async_custom(
-    simulations: dict[str, td.Simulation] | tuple[td.Simulation] | list[td.Simulation],
+    simulations: dict[
+        str,
+        Simulation
+        | HeatChargeSimulation
+        | HeatSimulation
+        | EMESimulation
+        | ModeSolver
+        | ModeSimulation
+        | VolumeMesher
+        | ModalComponentModeler,
+    ]
+    | tuple[
+        Simulation
+        | HeatChargeSimulation
+        | HeatSimulation
+        | EMESimulation
+        | ModeSolver
+        | ModeSimulation
+        | VolumeMesher
+        | ModalComponentModeler,
+        ...,
+    ]
+    | list[
+        Simulation
+        | HeatChargeSimulation
+        | HeatSimulation
+        | EMESimulation
+        | ModeSolver
+        | ModeSimulation
+        | VolumeMesher
+        | ModalComponentModeler
+    ],
     folder_name: str = "default",
     path_dir: PathLike = DEFAULT_DATA_DIR,
     callback_url: str | None = None,
@@ -848,16 +932,15 @@ def run_async_custom(
     custom_vjp: CustomVJPSpec | None = None,
     vgpu_allocation: int | None = None,
     ignore_memory_limit: bool | None = None,
-) -> BatchData:
-    """Submits a set of Union[:class:`.Simulation`, :class:`.HeatSimulation`, :class:`.EMESimulation`] objects to server,
-    starts running, monitors progress, downloads, and loads results as a :class:`.BatchData` object.
-
-    .. TODO add example and see also reference.
+) -> BatchData | dict[str, SimulationData]:
+    """Submit and run a workflow batch with optional custom differentiation hooks.
 
     Parameters
     ----------
-    simulations : Union[Dict[str, Union[:class:`.Simulation`, :class:`.HeatSimulation`, :class:`.EMESimulation`]], tuple[Union[:class:`.Simulation`, :class:`.HeatSimulation`, :class:`.EMESimulation`]], list[Union[:class:`.Simulation`, :class:`.HeatSimulation`, :class:`.EMESimulation`]]]
-        Mapping of task name to simulation or list of simulations.
+    simulations : dict | tuple | list
+        Tidy3D simulations, mode solvers, volume meshers, or component modelers to
+        run. Dictionary keys become task names; list and tuple inputs receive
+        generated task names.
     folder_name : str = "default"
         Name of folder to store each task on web UI.
     path_dir : PathLike
@@ -872,8 +955,10 @@ def run_async_custom(
     simulation_type : Optional[str] = None
         Internal simulation type label; external users should leave unset.
     solver_version: Optional[str] = None
-        Deprecated direct argument for internal use only. Internal workflows should set
-        ``td.config.run.solver_version`` instead; external users should leave unset.
+        Deprecated solver-version override. External users should leave unset.
+    parent_tasks : Optional[dict[str, list[str]]] = None
+        Parent task IDs for each named simulation. Preprocess-cache parents are not supported for
+        autograd FDTD simulations.
     local_gradient: Optional[bool] = None
         Whether to perform gradient calculations locally. Defaults to
         ``config.adjoint.local_gradient`` when not provided. Local gradients require more downloads
@@ -883,8 +968,7 @@ def run_async_custom(
     reduce_simulation: Literal["auto", True, False] = "auto"
         Whether to reduce structures in the simulation to the simulation domain only. Note: currently only implemented for the mode solver.
     pay_type : Optional[Union[PayType, str]] = None
-        Deprecated direct argument for internal use only. Internal workflows should set
-        ``td.config.run.pay_type`` instead; external users should leave unset.
+        Deprecated payment-type override. External users should leave unset.
     priority: Optional[int] = None
         Queue priority for vGPU simulations (1=lowest, 10=highest).
     lazy: Optional[bool] = None
@@ -907,8 +991,9 @@ def run_async_custom(
         A single config is broadcast to all simulations. A dict or sequence with single configs sets one
         config for each simulation. Multiple custom VJPs can be specified for each
         simulation by specifying a dict with sequence values or a sequence of sequences.
+        Custom VJPs require every batch entry to be an FDTD :class:`.Simulation`.
     vgpu_allocation : Optional[int] = None
-        Number of virtual GPUs to allocate for the simulation (1, 2, 4, or 8).
+        Number of virtual GPUs to allocate for the simulation, from 1 to the license maximum.
         Only applies to vGPU license users. If not specified, uses
         ``td.config.vgpu.vgpu_allocation``.
         If that is also unset, the system
@@ -920,9 +1005,10 @@ def run_async_custom(
 
     Returns
     ------
-    :class:`BatchData`
-        Contains the Union[:class:`.SimulationData`, :class:`.HeatSimulationData`, :class:`.EMESimulationData`] for each
-        Union[:class:`.Simulation`, :class:`.HeatSimulation`, :class:`.EMESimulation`] in :class:`Batch`.
+    BatchData | dict[str, SimulationData]
+        Ordinary workflow batches return :class:`.BatchData`. A batch containing
+        traced FDTD parameters returns a dictionary from task names to
+        :class:`.SimulationData`.
 
     See Also
     --------
@@ -935,10 +1021,11 @@ def run_async_custom(
 
     Notes
     -----
-    Passing ``solver_version``, ``pay_type``, ``priority``, and vGPU options
-    directly is deprecated. Set defaults via ``td.config.run`` and
-    ``td.config.vgpu`` instead. Non-``None`` values passed here override the
-    config for this call.
+    A batch containing traced FDTD :class:`.Simulation` tasks cannot be mixed with
+    other workflow types. Run the traced FDTD simulations in a separate batch.
+
+    Passing ``solver_version``, ``pay_type``, ``priority``, and vGPU options directly
+    is deprecated. External users should leave these unset.
     """
     # validate priority if specified
     if priority is not None and (priority < 1 or priority > 10):
@@ -970,8 +1057,8 @@ def run_async_custom(
 
     def _expand_spec(
         fn_arg: Any | None,
-        orig_sim_arg: dict[str, td.Simulation] | tuple[td.Simulation] | list[td.Simulation],
-        sim_dict: dict[str, td.Simulation],
+        orig_sim_arg: dict[str, Any] | tuple[Any, ...] | list[Any],
+        sim_dict: dict[str, Any],
         item_type: type,
         arg_name: str,
     ) -> dict[str, tuple[Any, ...]] | None:
@@ -1059,6 +1146,20 @@ def run_async_custom(
         item_type=CustomVJPConfig,
         arg_name="custom_vjp",
     )
+    fdtd_sim_dict = {
+        sim_key: sim for sim_key, sim in sim_dict.items() if isinstance(sim, td.Simulation)
+    }
+    all_simulations_are_fdtd = len(fdtd_sim_dict) == len(sim_dict)
+    if custom_vjp and any(custom_vjp.values()) and not all_simulations_are_fdtd:
+        raise AdjointError(
+            "custom_vjp is only supported for 'Simulation' workflows in run_async_custom."
+        )
+
+    protected_task_names = tuple(
+        task_name for task_name, sim in sim_dict.items() if has_protected_media(sim)
+    )
+    if protected_task_names and (numerical_structures or custom_vjp):
+        _raise_protected_autograd_error("autograd custom VJP or numerical-structure hooks")
 
     path_dir = Path(path_dir)
 
@@ -1066,10 +1167,6 @@ def run_async_custom(
         has_traced_numerical_structures(numerical_structure)
         for _, numerical_structure in numerical_structures.items()
     )
-    fdtd_sim_dict = {
-        sim_key: sim for sim_key, sim in sim_dict.items() if isinstance(sim, td.Simulation)
-    }
-    all_simulations_are_fdtd = len(fdtd_sim_dict) == len(sim_dict)
     (
         needs_autograd,
         expanded_custom_vjp_dict,
@@ -1095,6 +1192,13 @@ def run_async_custom(
     ) or traced_numerical_structures
 
     if should_use_autograd_async:
+        if parent_tasks:
+            raise DataError(
+                "Structural preprocess cache reuse is not supported for autograd FDTD simulations."
+            )
+        if protected_task_names:
+            _raise_protected_autograd_error("autograd or adjoint gradients")
+
         if (custom_vjp is not None) and (not local_gradient):
             raise AdjointError("custom_vjp specified for a remote gradient not supported.")
 
@@ -1177,6 +1281,7 @@ def run(
     lazy: bool | None = None,
     vgpu_allocation: int | None = None,
     ignore_memory_limit: bool | None = None,
+    store_preprocess_cache: bool = False,
 ) -> WorkflowDataType:
     """Wrapper for run_custom for usage without numerical_structures or custom_vjp for public facing API."""
     return run_custom(
@@ -1192,6 +1297,7 @@ def run(
         worker_group=worker_group,
         simulation_type=simulation_type,
         parent_tasks=parent_tasks,
+        store_preprocess_cache=store_preprocess_cache,
         local_gradient=local_gradient,
         max_num_adjoint_per_fwd=max_num_adjoint_per_fwd,
         reduce_simulation=reduce_simulation,
@@ -1206,7 +1312,38 @@ def run(
 
 
 def run_async(
-    simulations: dict[str, td.Simulation] | tuple[td.Simulation] | list[td.Simulation],
+    simulations: dict[
+        str,
+        Simulation
+        | HeatChargeSimulation
+        | HeatSimulation
+        | EMESimulation
+        | ModeSolver
+        | ModeSimulation
+        | VolumeMesher
+        | ModalComponentModeler,
+    ]
+    | tuple[
+        Simulation
+        | HeatChargeSimulation
+        | HeatSimulation
+        | EMESimulation
+        | ModeSolver
+        | ModeSimulation
+        | VolumeMesher
+        | ModalComponentModeler,
+        ...,
+    ]
+    | list[
+        Simulation
+        | HeatChargeSimulation
+        | HeatSimulation
+        | EMESimulation
+        | ModeSolver
+        | ModeSimulation
+        | VolumeMesher
+        | ModalComponentModeler
+    ],
     folder_name: str = "default",
     path_dir: PathLike = DEFAULT_DATA_DIR,
     callback_url: str | None = None,
@@ -1223,8 +1360,86 @@ def run_async(
     lazy: bool | None = None,
     vgpu_allocation: int | None = None,
     ignore_memory_limit: bool | None = None,
-) -> BatchData:
-    """Wrapper for run_async_custom for usage without numerical_structures or custom_vjp for public facing API."""
+) -> BatchData | dict[str, SimulationData]:
+    """Submit and run multiple simulations in parallel.
+
+    This public batch entry point uploads the supplied simulations, starts and monitors
+    their cloud tasks, and returns their data. It also supports automatic
+    differentiation when the inputs contain traced FDTD parameters.
+
+    Parameters
+    ----------
+    simulations : dict | tuple | list
+        Tidy3D simulations, mode solvers, volume meshers, or component modelers to
+        run. Dictionary keys become task names; list and tuple inputs receive
+        generated task names.
+    folder_name : str = "default"
+        Folder in which to create the tasks on the web UI.
+    path_dir : PathLike = DEFAULT_DATA_DIR
+        Directory in which to store the batch checkpoint and downloaded task data.
+    callback_url : str | None = None
+        HTTP PUT URL that receives task-finish events.
+    num_workers : int | None = None
+        Number of worker threads used by configurable batch stages. ``None`` uses
+        the batch default.
+    verbose : bool = True
+        Whether to display upload, monitoring, and download progress.
+    simulation_type : str | None = None
+        Internal simulation type label; external users should leave this unset.
+    solver_version : str | None = None
+        Deprecated solver-version override. External users should leave this unset.
+    parent_tasks : dict[str, list[str]] | None = None
+        Optional parent task IDs for each named simulation. Preprocess-cache parents are not
+        supported for autograd FDTD simulations.
+    local_gradient : bool | None = None
+        Whether to compute automatic-differentiation gradients locally. ``None`` uses
+        ``td.config.adjoint``.
+    max_num_adjoint_per_fwd : int | None = None
+        Maximum number of adjoint simulations allowed per forward run. ``None`` uses
+        the adjoint configuration.
+    reduce_simulation : {"auto", True, False} = "auto"
+        Whether to reduce structures to the simulation domain. This currently applies
+        to mode-solver tasks.
+    pay_type : PayType | str | None = None
+        Deprecated payment-type override. External users should leave this unset.
+    priority : int | None = None
+        Queue priority for virtual-GPU tasks, from 1 (lowest) to 10 (highest).
+    lazy : bool | None = None
+        Whether ordinary :class:`.BatchData` results load on demand. ``None`` defaults
+        to ``True`` for ordinary batch runs. Traced FDTD batches always return an
+        eagerly materialized dictionary, regardless of this setting.
+    vgpu_allocation : int | None = None
+        Number of virtual GPUs to allocate. ``None`` uses ``td.config.vgpu``.
+    ignore_memory_limit : bool | None = None
+        Whether a virtual-GPU task may exceed its allocation's estimated memory limit.
+        ``None`` uses ``td.config.vgpu``.
+
+    Returns
+    -------
+    BatchData | dict[str, SimulationData]
+        Ordinary workflow batches return :class:`.BatchData`. A batch containing
+        traced FDTD parameters returns a dictionary from task names to
+        :class:`.SimulationData`.
+
+    Notes
+    -----
+    A batch containing traced FDTD :class:`.Simulation` tasks cannot be mixed with
+    other workflow types. Run the traced FDTD simulations in a separate batch.
+
+    Examples
+    --------
+    Run two simulations and access their results by task name.
+
+    .. code-block:: python
+
+        from tidy3d import web
+
+        batch_data = web.run_async(
+            simulations={"coarse": coarse_sim, "fine": fine_sim},
+            path_dir="data/sweep",
+        )
+        fine_data = batch_data["fine"]
+    """
     return run_async_custom(
         simulations=simulations,
         folder_name=folder_name,
@@ -1303,7 +1518,9 @@ def _run(
         **run_kwargs,
     )
 
-    return postprocess_run(traced_fields_data=traced_fields_data, context=context)
+    return postprocess_run(
+        traced_fields_data=traced_fields_data, context=context, grid_spec=sim_original.grid_spec
+    )
 
 
 def _run_async(
@@ -1373,7 +1590,11 @@ def _run_async(
     for task_name in traced_fields_sim_dict.keys():
         traced_fields_data = traced_fields_data_dict[task_name]
         context = contexts[task_name]
-        sim_data = postprocess_run(traced_fields_data=traced_fields_data, context=context)
+        sim_data = postprocess_run(
+            traced_fields_data=traced_fields_data,
+            context=context,
+            grid_spec=sims_original[task_name].grid_spec,
+        )
         sim_data_dict[task_name] = sim_data
 
     return sim_data_dict
@@ -1401,7 +1622,7 @@ def setup_run(
         )
         numerical_structure_map = dict(zip(numerical_structure_indices, numerical_structures))
 
-    sim_fields_map, autograd_routes = _strip_validated_autograd_fields(
+    sim_fields_map = _strip_validated_autograd_fields(
         sim_prepared,
         custom_vjp=custom_vjp,
         skip_structure_indices=numerical_structure_indices,
@@ -1427,6 +1648,9 @@ def setup_run(
 
         sim_fields_map = builtins.dict(sim_fields_dict)
 
+    if sim_fields_map and has_protected_media(sim_prepared):
+        _raise_protected_autograd_error("autograd or adjoint gradients")
+    validate_thin_lens_adjoint_setup(sim_prepared, list(sim_fields_map))
     if sim_fields_map:
         _validate_autograd_run_constraints(sim_prepared, sim_fields_map)
 
@@ -1434,18 +1658,22 @@ def setup_run(
         sim_fields=sim_fields_map,
         simulation=sim_prepared,
         numerical_structure_map=numerical_structure_map,
-        autograd_routes=autograd_routes,
     )
 
 
 def postprocess_run(
-    traced_fields_data: AutogradFieldMap, context: AutogradContext
+    traced_fields_data: AutogradFieldMap, context: AutogradContext, grid_spec: td.GridSpec
 ) -> td.SimulationData:
-    """Process the return from ``_run_primitive`` into ``SimulationData`` for user."""
-    # grab the user's 'SimulationData' and return with the autograd-tracers inserted
-    sim_data_original = context.simulation_data_original
+    """Process the return from ``_run_primitive`` into ``SimulationData`` for user.
 
-    return sim_data_original._insert_traced_fields(traced_fields_data)
+    The forward ran on a pinned grid (``DerivativeRun.stage_forward``). The user's data gets their
+    own ``grid_spec`` back, so reusing ``sim_data.simulation`` still meshes as they set it up; the
+    context keeps the pinned copy, which the adjoint and the result cache read.
+    """
+    # grab the user's 'SimulationData' and return with the autograd-tracers inserted
+    sim_data = context.simulation_data_original._insert_traced_fields(traced_fields_data)
+    simulation = sim_data.simulation.updated_copy(grid_spec=grid_spec, deep=False)
+    return sim_data.updated_copy(simulation=simulation, deep=False)
 
 
 """ Autograd-traced Primitive for FWD pass ``run`` functions """
@@ -1512,19 +1740,6 @@ def _run_async_primitive(
     )
 
 
-def setup_fwd(
-    sim_fields: AutogradFieldMap,
-    sim_original: td.Simulation,
-    local_gradient: bool = False,
-) -> td.Simulation:
-    """Return a forward simulation with adjoint monitors attached (delegated)."""
-    return forward.setup_fwd(
-        sim_fields=sim_fields,
-        sim_original=sim_original,
-        local_gradient=local_gradient,
-    )
-
-
 def postprocess_fwd(
     sim_data_combined: td.SimulationData,
     sim_original: td.Simulation,
@@ -1535,31 +1750,6 @@ def postprocess_fwd(
         sim_data_combined=sim_data_combined,
         sim_original=sim_original,
         context=context,
-    )
-
-
-def upload_sim_fields_keys(
-    sim_fields_keys: list[tuple], task_id: str, verbose: bool = False
-) -> None:
-    """Upload traced simulation field keys for adjoint runs (delegated)."""
-    return io_utils.upload_sim_fields_keys(
-        sim_fields_keys=sim_fields_keys,
-        task_id=task_id,
-        verbose=verbose,
-    )
-
-
-""" VJP maker for ADJ pass."""
-
-
-def get_vjp_traced_fields(
-    task_id_adj: str,
-    verbose: bool,
-) -> AutogradFieldMap:
-    """Fetch VJP traced fields for a completed adjoint job."""
-    return io_utils.get_vjp_traced_fields(
-        task_id_adj=task_id_adj,
-        verbose=verbose,
     )
 
 
@@ -1621,25 +1811,6 @@ def _run_async_bwd(
     )
 
 
-def setup_adj(
-    data_fields_vjp: AutogradFieldMap,
-    sim_data_orig: td.SimulationData,
-    sim_fields_keys: list[tuple],
-    max_num_adjoint_per_fwd: int,
-    already_filtered: bool = False,
-    sim_data_fwd: td.SimulationData | None = None,
-) -> list[td.Simulation]:
-    """Construct adjoint simulations (delegated)."""
-    return backward.setup_adj(
-        data_fields_vjp=data_fields_vjp,
-        sim_data_orig=sim_data_orig,
-        sim_fields_keys=sim_fields_keys,
-        max_num_adjoint_per_fwd=max_num_adjoint_per_fwd,
-        already_filtered=already_filtered,
-        sim_data_fwd=sim_data_fwd,
-    )
-
-
 def postprocess_adj(
     sim_data_adj: td.SimulationData,
     *,
@@ -1652,10 +1823,34 @@ def postprocess_adj(
     )
 
 
+def _in_client_context(
+    make_vjp: Callable[..., Callable[[Any], Any]],
+) -> Callable[..., Callable[[Any], Any]]:
+    """Wrap a VJP maker so its VJP runs in the client context active when the VJP is made.
+
+    Autograd makes the VJP inside the forward call and calls it after that call has returned,
+    outside the product client context the forward ran in.
+    """
+
+    def make_vjp_in_client_context(*args: Any, **kwargs: Any) -> Callable[[Any], Any]:
+        vjp = make_vjp(*args, **kwargs)
+        identity = get_client_identity()
+        if identity is None or identity.client_context is None:
+            return vjp
+
+        def vjp_in_client_context(grad: Any) -> Any:
+            with identity.client_context(identity):
+                return vjp(grad)
+
+        return vjp_in_client_context
+
+    return make_vjp_in_client_context
+
+
 """ Register primitives and VJP makers used by the user-facing functions."""
 
-defvjp(_run_primitive, _run_bwd, argnums=[0])
-defvjp(_run_async_primitive, _run_async_bwd, argnums=[0])
+defvjp(_run_primitive, _in_client_context(_run_bwd), argnums=[0])
+defvjp(_run_async_primitive, _in_client_context(_run_async_bwd), argnums=[0])
 
 
 """ The fundamental Tidy3D run and run_async functions used above. """
@@ -1668,7 +1863,7 @@ def parse_run_kwargs(**run_kwargs: Any) -> dict[str, Any]:
 
 def _run_tidy3d(
     simulation: td.Simulation, task_name: str, **run_kwargs: Any
-) -> tuple[td.SimulationData, str]:
+) -> tuple[td.SimulationData, str | None]:
     """Run a simulation via engine wrapper (delegated)."""
     return hooks._run_tidy3d(simulation=simulation, task_name=task_name, **run_kwargs)
 

@@ -1309,6 +1309,9 @@ bool
 OpenEXRInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
                                     int yend, int z, void* data)
 {
+    lock_guard lock(*this);
+    if (!seek_subimage(subimage, miplevel))
+        return false;
     return read_native_scanlines(subimage, miplevel, ybegin, yend, z, 0,
                                  m_spec.nchannels, data);
 }
@@ -1461,21 +1464,22 @@ OpenEXRInput::read_native_scanlines_impl(int subimage, int miplevel, int ybegin,
 
             Imf::Array2D<Imf::Rgba> pixels(chunk_height, dw_width);
             m_input_rgba->setFrameBuffer(&pixels[0][0] - dw.min.x
-                                             - ybegin * dw_width,
+                                             - int64_t(ybegin) * dw_width,
                                          1, dw_width);
             m_input_rgba->readPixels(ybegin, yend - 1);
 
-            // FIXME There is probably some optimized code for this somewhere.
-            OIIO_DASSERT(chbegin >= 0 && chend > chbegin);
+            // The caller's buffer holds only channels [chbegin,chend).
+            OIIO_DASSERT(chbegin >= 0 && chend > chbegin && chend <= 4);
+            int nc = chend - chbegin;
             for (int c = chbegin; c < chend; ++c) {
-                size_t chanbytes = m_spec.channelformat(c).size();
-                half* src        = &pixels[0][0].r + c;
-                half* dst        = (half*)((char*)data + c * chanbytes);
+                const half* src = reinterpret_cast<const half*>(&pixels[0][0])
+                                  + c;
+                half* dst       = (half*)data + (c - chbegin);
                 for (int y = ybegin; y < yend; ++y) {
                     for (int x = 0; x < m_spec.width; ++x) {
                         *dst = *src;
                         src += 4;  // always advance 4 RGBA halfs
-                        dst += m_spec.nchannels;
+                        dst += nc;
                     }
                 }
             }
@@ -1483,6 +1487,10 @@ OpenEXRInput::read_native_scanlines_impl(int subimage, int miplevel, int ybegin,
             return true;
         }
 
+        if (m_spec.deep) {
+            errorfmt("deep image, use read_native_deep_scanlines()");
+            return false;
+        }
         if (!m_scanline_input_part) {
             errorfmt(
                 "called OpenEXRInput::read_native_scanlines without an open file");
@@ -1585,9 +1593,17 @@ OpenEXRInput::read_native_tiles(int subimage, int miplevel, int xbegin,
     }
     DBGEXR("openexr rnt {} {}-{}, chans {}-{}", xbegin, xend, ybegin, yend,
            chend - 1);
-    if (!m_tiled_input_part
-        || !m_spec.valid_tile_range(xbegin, xend, ybegin, yend, zbegin, zend)) {
+    if (m_spec.deep) {
+        errorfmt("deep image, use read_native_deep_tiles()");
+        return false;
+    }
+    if (!m_tiled_input_part) {
         errorfmt("called OpenEXRInput::read_native_tiles without an open file");
+        return false;
+    }
+    if (!m_spec.valid_tile_range(xbegin, xend, ybegin, yend, zbegin, zend)) {
+        errorfmt("read_native_tiles: invalid tile range [{},{})x[{},{})x[{},{})",
+                 xbegin, xend, ybegin, yend, zbegin, zend);
         return false;
     }
 
@@ -1617,7 +1633,8 @@ OpenEXRInput::read_native_tiles(int subimage, int miplevel, int xbegin,
     if (whole_width != (xend - xbegin) || whole_height != (yend - ybegin)) {
         // Deal with the case of reading not a whole number of tiles --
         // OpenEXR will happily overwrite user memory in this case.
-        tmpbuf.resize(nxtiles * nytiles * m_spec.tile_bytes(true));
+        tmpbuf.resize(size_t(nxtiles) * size_t(nytiles)
+                      * m_spec.tile_bytes(true));
         data = tmpbuf.data();
     }
     char* buf = (char*)data - ptrdiff_t(xbegin * pixelbytes)
@@ -1785,6 +1802,10 @@ OpenEXRInput::read_native_deep_scanlines(int subimage, int miplevel, int ybegin,
             "OpenEXRInput::read_native_deep_scanlines is not supported for luminance-chroma images");
         return false;
     }
+    if (!m_spec.deep) {
+        errorfmt("not a deep image, use read_native_scanlines()");
+        return false;
+    }
     if (m_deep_scanline_input_part == NULL) {
         errorfmt(
             "called OpenEXRInput::read_native_deep_scanlines without an open file");
@@ -1792,7 +1813,7 @@ OpenEXRInput::read_native_deep_scanlines(int subimage, int miplevel, int ybegin,
     }
 
     try {
-        size_t npixels = (yend - ybegin) * m_spec.width;
+        size_t npixels = size_t(yend - ybegin) * size_t(m_spec.width);
         chend          = clamp(chend, chbegin + 1, m_spec.nchannels);
         size_t nchans  = chend - chbegin;
 
@@ -1807,7 +1828,7 @@ OpenEXRInput::read_native_deep_scanlines(int subimage, int miplevel, int ybegin,
         Imf::DeepFrameBuffer frameBuffer;
         Imf::Slice countslice(Imf::UINT,
                               (char*)(&all_samples[0] - m_spec.x
-                                      - ybegin * m_spec.width),
+                                      - int64_t(ybegin) * m_spec.width),
                               sizeof(unsigned int),
                               sizeof(unsigned int) * m_spec.width);
         frameBuffer.insertSampleCountSlice(countslice);
@@ -1861,6 +1882,10 @@ OpenEXRInput::read_native_deep_tiles(int subimage, int miplevel, int xbegin,
     if (part.luminance_chroma) {
         errorfmt(
             "OpenEXRInput::read_native_deep_tiles is not supported for luminance-chroma images");
+        return false;
+    }
+    if (!m_spec.deep) {
+        errorfmt("not a deep image, use read_native_tiles()");
         return false;
     }
     if (m_deep_tiled_input_part == NULL) {

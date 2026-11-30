@@ -3,21 +3,36 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_origin
 
 import autograd.numpy as anp
 from autograd.builtins import dict as TracedDict
 from autograd.extend import Box, defvjp, primitive
 from autograd.numpy.numpy_boxes import ArrayBox
-from pydantic import BeforeValidator, PlainSerializer, PositiveFloat, TypeAdapter
+from pydantic import (
+    BeforeValidator,
+    NonNegativeFloat,
+    PlainSerializer,
+    PositiveFloat,
+    TypeAdapter,
+)
 
-from tidy3d.components.types import ArrayFloat2D, ArrayLike, Complex, Size1D
+from tidy3d.components.types import (
+    ArrayFloat1D,
+    ArrayFloat2D,
+    ArrayLike,
+    Complex,
+    MatrixReal4x4,
+    Size1D,
+)
 from tidy3d.components.types.base import _auto_serializer, _from_complex_dict
 from tidy3d.components.types.utils import _add_schema, _typed_tuple
 
 from .utils import get_static, hasbox
 
 if TYPE_CHECKING:
+    from numpy.typing import DTypeLike
     from pydantic import SerializationInfo
 
     from tidy3d.compat import TypeAlias
@@ -146,15 +161,18 @@ def traced_alias(base_alias: Any, *, name: str | None = None) -> TypeAlias:
 
 # "primitive" types that can use traced_alias
 TracedArrayLike = traced_alias(ArrayLike)
+TracedArrayFloat1D = traced_alias(ArrayFloat1D)
 TracedArrayFloat2D = traced_alias(ArrayFloat2D)
 TracedFloat = traced_alias(float)
 TracedPositiveFloat = traced_alias(PositiveFloat)
+TracedNonNegativeFloat = traced_alias(NonNegativeFloat)
 TracedComplex = traced_alias(Complex)
 TracedSize1D = traced_alias(Size1D)
 
 # derived traced types (these mirror the types in `components.types`)
 TracedSize = _typed_tuple(tuple[TracedSize1D, TracedSize1D, TracedSize1D])
 TracedCoordinate = _typed_tuple(tuple[TracedFloat, TracedFloat, TracedFloat])
+TracedMatrixReal4x4 = traced_alias(MatrixReal4x4)
 TracedPoleAndResidue = _typed_tuple(tuple[TracedComplex, TracedComplex])
 TracedPolesAndResidues = _typed_tuple(tuple[TracedPoleAndResidue, ...])
 
@@ -164,16 +182,51 @@ AutogradFieldMap = TracedDict[PathType, Box]
 
 InterpolationType = Literal["nearest", "linear"]
 
+
+@dataclass(frozen=True)
+class GeometryAdjointSettings:
+    """Adjoint settings a geometry reads while generating and consuming its sample sets.
+
+    A snapshot of the ``config.adjoint`` values, taken where an adjoint pass is set up,
+    so geometry code reads them from the object carrying the pass rather than from the
+    global configuration. ``ShapeDerivativeContext`` carries one as ``settings``; sample-set
+    generation receives one next to its ``SamplingContext``.
+    """
+
+    gradient_dtype_float: DTypeLike
+    """Floating-point dtype of gradient arrays and sample coordinates."""
+
+    edge_clip_tolerance: float
+    """Padding tolerance when clipping edges and detecting collapsed axes against the
+    simulation bounds."""
+
+    quadrature_sample_fraction: float
+    """Fraction of the uniform sample count reused as Gauss quadrature nodes along an edge."""
+
+    gauss_quadrature_order: int
+    """Maximum Gauss-Legendre order of the composite quadrature rules along an edge."""
+
+    points_per_wavelength: int
+    """Surface discretization density, in sample points per material wavelength."""
+
+    polyslab_bulge_min_segments: int
+    """Minimum segments per curved edge, and per straight edge when bulge derivatives are requested."""
+
+
 __all__ = [
     "AutogradFieldMap",
+    "GeometryAdjointSettings",
     "InterpolationType",
     "PathType",
+    "TracedArrayFloat1D",
     "TracedArrayFloat2D",
     "TracedArrayLike",
     "TracedComplex",
     "TracedCoordinate",
     "TracedDict",
     "TracedFloat",
+    "TracedMatrixReal4x4",
+    "TracedNonNegativeFloat",
     "TracedPoleAndResidue",
     "TracedPolesAndResidues",
     "TracedPositiveFloat",

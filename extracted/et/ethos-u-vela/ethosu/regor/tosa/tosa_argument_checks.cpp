@@ -69,6 +69,7 @@ const std::unordered_set<std::string_view> tosaSupportedTypes = {
     "resize_mode_t",
     "nan_propagation_mode_t",
     "rounding_mode_t",
+    "String",
 };
 
 std::optional<regor::DataType> MapType(const std::string_view &type)

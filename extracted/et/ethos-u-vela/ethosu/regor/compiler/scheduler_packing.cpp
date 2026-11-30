@@ -104,8 +104,10 @@ bool IsConnected(const SchedulerOperation &first, const SchedulerOperation &seco
 
 }  // namespace
 
-SchedulerPacking::SchedulerPacking(Architecture *arch, bool disableChaining, const std::unordered_map<UniqueId, UniqueId> &tensorEquivalenceIdMap) :
-        _arch(arch), _ctx(arch), _disableChaining(disableChaining), _tensorEquivalenceIdMap(tensorEquivalenceIdMap)
+SchedulerPacking::SchedulerPacking(Architecture *arch, bool disableChaining,
+    const std::unordered_map<UniqueId, UniqueId> &tensorEquivalenceIdMap, bool separatePersistentRegion) :
+        _arch(arch),
+        _ctx(arch), _disableChaining(disableChaining), _separatePersistentRegion(separatePersistentRegion), _tensorEquivalenceIdMap(tensorEquivalenceIdMap)
 {
 }
 
@@ -449,15 +451,13 @@ void SchedulerPacking::PackOperations()
         if ( primaryOp->IsNpuOp() )
         {
             LOG_TRACE1("Creating new group with {}\n", OpTypeToString(primaryOp->Type()));
-            auto op0 = CreateOpGroupQuery(primaryOp);
             // Try to create OpGroup
-            auto group = _arch->CreateOpGroup(op0);
-            assert(group);
+            auto group = _arch->CreateOpGroup();
 
-            // First op in group has key 0
-            int prevOpKey = 0;
-            primaryOp->SetOpGroupKey(prevOpKey);
-            LOG_TRACE1("Created new group with {} (key {})\n", OpTypeToString(primaryOp->Type()), prevOpKey);
+            // Add first op to group
+            auto primaryResult = group->Add(CreateOpGroupQuery(primaryOp));
+            assert(primaryResult == ArchitectureOpGroup::Result::Added);
+            LOG_TRACE1("Created new group with {} (UID {})\n", OpTypeToString(primaryOp->Type()), primaryOp->Uid());
 
             // Root SchedulerOperation takes ownership of the ArchitectureOpGroup here
             primaryOp->SetOpGroup(std::move(group));
@@ -472,17 +472,24 @@ void SchedulerPacking::PackOperations()
                 SchedulerOperation *nextOp = cur->get();
                 assert(nextOp);  // Empty op may be possible if we seek ahead
 
-                int key = CanPack(primaryOp, prevOp, nextOp, prevOpKey);
-                if ( !key )
+                // Can we logically pack these ops
+                if ( !CanPack(primaryOp, prevOp, lastNonFusedOp, nextOp) )
                 {
-                    LOG_TRACE1("Can't add next op\n");
+                    LOG_TRACE1("Can't pack next op\n");
                     break;
                 }
-                nextOp->SetParent(primaryOp);
-                nextOp->SetOpGroupKey(key);
 
-                LOG_TRACE1("Added {} (key {}) to {} (key {})\n", OpTypeToString(nextOp->Type()), key,
-                    OpTypeToString(prevOp->Type()), prevOpKey);
+                // Attempt to group
+                auto query = CreateOpGroupQuery(nextOp);
+                auto result = primaryOp->_opGroup->Add(query, {prevOp->Uid()});
+                if ( result == ArchitectureOpGroup::Result::Rejected )
+                {
+                    LOG_TRACE1("Opgroup can't take op\n");
+                    break;
+                }
+
+                LOG_TRACE1("Added {} (UID {}) to {} (UID {})\n", OpTypeToString(nextOp->Type()), nextOp->Uid(),
+                    OpTypeToString(prevOp->Type()), prevOp->Uid());
 
                 // Replace the last non-fused op's OFM by nextOp's OFM if nextOp is fused. Also adjust producers and
                 // consumers of the tensors involved like below.
@@ -527,16 +534,9 @@ void SchedulerPacking::PackOperations()
                     // Reshape the activation function to the OFM shape of the tensor it's getting fused to
                     nextOp->IFM(0)->shape = ofmConn->shape;
                     nextOp->OFM()->shape = ofmConn->shape;
-
-                    auto quantMin = ofmConn->quantization.quantMin;
-                    auto quantMax = ofmConn->quantization.quantMax;
-                    // Clamping is defined as disabled when quantMin[0] and quantmax[0] are at the int64 limits
-                    bool clampingDisabled =
-                        !quantMin.empty() && quantMin[0] == std::numeric_limits<int64_t>::min() && !quantMax.empty() &&
-                        quantMax[0] == std::numeric_limits<int64_t>::max();
-                    // If clamping has been explicitly unset this if-statement makes sure we don't re-enable it.
-                    if ( !clampingDisabled && IsClipping(nextOp->Type()) )
+                    if ( IsClipping(nextOp->Type()) )
                     {
+                        assert(!lastNonFusedOp->OFM()->quantization.IsTruncation() && "clipping activation fused to a truncating operation");
                         ofmConn->quantization.quantMin = nextOp->Output(TensorUsage::OFM)->quantization.quantMin;
                         ofmConn->quantization.quantMax = nextOp->Output(TensorUsage::OFM)->quantization.quantMax;
                     }
@@ -584,8 +584,8 @@ void SchedulerPacking::PackOperations()
                     else
                     {
                         // Binary EW op
-                        const bool ifm0IsScalar = ifmConn0->shape.Elements() == 1;
-                        const bool ifm1IsScalar = ifmConn1->shape.Elements() == 1;
+                        const bool ifm0IsScalar = ifmConn0->SliceShape().IsScalar();
+                        const bool ifm1IsScalar = ifmConn1->SliceShape().IsScalar();
                         const bool ifm0IsBC = ifmConn0->shape.Elements() != ofmConn->shape.Elements();
                         const bool ifm1IsBC = ifmConn1->shape.Elements() != ofmConn->shape.Elements();
                         if ( ifm0IsScalar && !ifm1IsBC )
@@ -608,7 +608,6 @@ void SchedulerPacking::PackOperations()
                 }
 
                 primaryOp->AddSubOp(std::move(*cur));
-                prevOpKey = key;
                 prevOp = nextOp;
                 cur++;
             }
@@ -709,25 +708,25 @@ void SchedulerPacking::ReorderOperations()
     }
 }
 
-int SchedulerPacking::CanPack(const SchedulerOperation *schedOp, const SchedulerOperation *prevOp,
-    const SchedulerOperation *nextOp, const int prevOpKey) const
+bool SchedulerPacking::CanPack(const SchedulerOperation *schedOp, const SchedulerOperation *prevOp,
+    const SchedulerOperation *lastNonFusedOp, const SchedulerOperation *nextOp) const
 {
     const auto prevConnOfm = prevOp->OFM();
     auto nextConnIfm = nextOp->IFM(0);
-    const auto nextConnIfm2 = nextOp->TryIFM(1);
+    const auto *otherIfmConn = nextOp->TryIFM(1);
     const auto nextConnOfm = nextOp->OFM();
 
     SchedulerTensor *prevOFM = prevConnOfm->tensor.get();
 
     // Previous op connects via IFM1
-    if ( nextConnIfm2 && nextConnIfm2->tensor.get() == prevOFM )
+    if ( otherIfmConn && otherIfmConn->tensor.get() == prevOFM )
     {
-        nextConnIfm = nextConnIfm2;
+        std::swap(nextConnIfm, otherIfmConn);
     }
     // Previous op in execution order doesn't connect to this one via IFM0 or IFM1
     else if ( prevOFM != nextConnIfm->tensor.get() )
     {
-        return 0;
+        return false;
     }
 
     SchedulerTensor *ifmTensor = nextConnIfm->tensor.get();
@@ -738,19 +737,25 @@ int SchedulerPacking::CanPack(const SchedulerOperation *schedOp, const Scheduler
     // can't pack CPU operations
     if ( !nextOp->IsNpuOp() )
     {
+        return false;
+    }
+
+    // A fused transpose or reverse leaves the last data-producing op's quantization unchanged.
+    if ( IsClipping(nextOp->Type()) && lastNonFusedOp->OFM()->quantization.IsTruncation() )
+    {
         return 0;
     }
 
     // Do not pack persistent tensors with non persistent tensors
     if ( prevOFM->isPersistent != nextOp->OFM()->tensor->isPersistent )
     {
-        return 0;
+        return false;
     }
 
     // Do not pack elementwise operations if chaining is disabled
     if ( _disableChaining && IsElementwise(nextOp->Type()) )
     {
-        return 0;
+        return false;
     }
 
     // Highly unlikely constant tensor between ops
@@ -759,13 +764,13 @@ int SchedulerPacking::CanPack(const SchedulerOperation *schedOp, const Scheduler
     // Only pack tensors on single-reader/writer paths (i.e. can't pack across concat/split)
     if ( prevOFM->producers.size() != 1 || prevOFM->consumers.size() != 1 )
     {
-        return 0;
+        return false;
     }
 
     // Previous op has OFM slice
     if ( !Shape::IsReducedEqual(prevConnOfm->shape, prevConnOfm->SliceShape()) )
     {
-        return 0;
+        return false;
     }
 
     // Can not have both reshape and slice/transpose/reverse
@@ -776,25 +781,32 @@ int SchedulerPacking::CanPack(const SchedulerOperation *schedOp, const Scheduler
     const bool isReshape = prevConnOfm->shape != nextConnIfm->shape;
     const bool hasIfmSlice = nextConnIfm->shape != nextConnIfm->SliceShape();
     bool shapeDependent =
-        IsConvolution(schedOp->Type()) || prevOp->Kernel()->DilatedWH() != Point2i(1, 1) || prevOp->Kernel()->Stride() != Point2i(1, 1);
+        IsConvolution(prevOp->Type()) || prevOp->Kernel()->DilatedWH() != Point2i(1, 1) || prevOp->Kernel()->Stride() != Point2i(1, 1);
     if ( diffOffset || hasIfmSlice || (isReshape && (hasOfmSlice || nextOp->IsReordering())) || (isReshape && shapeDependent) )
     {
-        return 0;
+        return false;
+    }
+
+    // The other (non chained) input has the correct volume, but is sliced and cannot be reshaped
+    // to match the primary shape.
+    const Shape &ofmShape = schedOp->OFM()->shape;
+    if ( otherIfmConn && otherIfmConn->slice.shape && otherIfmConn->slice.shape.Elements() == ofmShape.Elements() &&
+         !Shape::IsReducedEqual(otherIfmConn->slice.shape, ofmShape) )
+    {
+        return false;
     }
 
     if ( schedOp->OFM()->tensor->isGraphOutput || prevOp->OFM()->tensor->isGraphOutput )
     {
-        return 0;
+        return false;
     }
 
     // Can only fuse activations with unit scaling
     if ( !IsElementwise(nextOp->Type()) && !(nextConnOfm->quantization.IsUnitScale() && nextConnIfm->quantization.IsUnitScale()) )
     {
-        return 0;
+        return false;
     }
-
-    auto op1 = CreateOpGroupQuery(nextOp);
-    return schedOp->_opGroup->Add(op1, {prevOpKey});
+    return true;
 }
 
 void SchedulerPacking::InitSchedulerConnection(SchedulerConnection *schedConn, TensorUsage usage,
@@ -841,15 +853,23 @@ void SchedulerPacking::InitSchedulerTensor(SchedulerTensor *schedTensor, Tensor 
     // Take scheduler-local copies of graph tensor parameters.
     schedTensor->srcTensor = tensor->shared_from_this();
     schedTensor->format = TensorFormat::NHWC;
-    schedTensor->memArea = tensor->IsConstant() ? _arch->ReadonlyMemory() : _arch->FeatureMapMemory();
+    if ( _separatePersistentRegion && _graph->IsPersistent(tensor) )
+    {
+        schedTensor->memArea = _arch->PersistentMemory();
+    }
+    else
+    {
+        schedTensor->memArea = tensor->IsConstant() ? _arch->ReadonlyMemory() : _arch->FeatureMapMemory();
+    }
     schedTensor->storageShape = Shape::PadAxes(tensor->StorageShape(), 4, 1);
     schedTensor->dataType = type;
     schedTensor->bufferView = (IsVariablySized(type) || type == DataType::None) ? BufferView() : tensor->View();
     schedTensor->isGraphInput = _graph->IsInput(tensor);
     schedTensor->isGraphOutput = _graph->IsOutput(tensor);
     schedTensor->isPersistent = _graph->IsPersistent(tensor);
+    schedTensor->SetHasInitialData(tensor->HasInitialData());
     schedTensor->uid = tensor->Uid();
-    if ( schedTensor->bufferView.HasBuffer() )
+    if ( schedTensor->IsConstant() )
     {
         // Assign equivalenceIds based on the underlying buffer of the SchedIR tensor (if present).
         // This ensures that all tensors sharing a buffer will be allocated to the same memory.

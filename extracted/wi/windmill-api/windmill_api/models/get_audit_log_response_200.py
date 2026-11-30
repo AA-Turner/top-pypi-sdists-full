@@ -30,10 +30,15 @@ class GetAuditLogResponse200:
         parameters (Union[Unset, GetAuditLogResponse200Parameters]):
         span (Union[Unset, str]):
         client_ip (Union[Unset, str]): Address of the client that made the request. Forwarding headers are believed only
-            from the proxies listed in the TRUSTED_PROXIES environment variable (loopback by default, plus the private
-            ranges on Windmill Cloud), so behind a reverse proxy this is the proxy's address until it is listed. Absent on
-            entries no request stands behind.
+            from the proxies listed in the TRUSTED_PROXIES environment variable, or, when it is unset, from loopback and the
+            private ranges, where a reverse proxy usually sits. Any host that reaches the server directly from a private
+            address can then name any address here; peer_ip and forwarded_for tell such an entry apart. Absent on entries no
+            request stands behind.
         user_agent (Union[Unset, str]): User-Agent header of the request.
+        peer_ip (Union[Unset, str]): Address the connection itself came from, when it is not client_ip (the proxy that
+            forwarded the request).
+        forwarded_for (Union[Unset, str]): The forwarding header as the request carried it (CLIENT_IP_HEADER when set,
+            else X-Forwarded-For), whether or not its sender was trusted.
     """
 
     workspace_id: str
@@ -47,6 +52,8 @@ class GetAuditLogResponse200:
     span: Union[Unset, str] = UNSET
     client_ip: Union[Unset, str] = UNSET
     user_agent: Union[Unset, str] = UNSET
+    peer_ip: Union[Unset, str] = UNSET
+    forwarded_for: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -67,6 +74,8 @@ class GetAuditLogResponse200:
         span = self.span
         client_ip = self.client_ip
         user_agent = self.user_agent
+        peer_ip = self.peer_ip
+        forwarded_for = self.forwarded_for
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -90,6 +99,10 @@ class GetAuditLogResponse200:
             field_dict["client_ip"] = client_ip
         if user_agent is not UNSET:
             field_dict["user_agent"] = user_agent
+        if peer_ip is not UNSET:
+            field_dict["peer_ip"] = peer_ip
+        if forwarded_for is not UNSET:
+            field_dict["forwarded_for"] = forwarded_for
 
         return field_dict
 
@@ -125,6 +138,10 @@ class GetAuditLogResponse200:
 
         user_agent = d.pop("user_agent", UNSET)
 
+        peer_ip = d.pop("peer_ip", UNSET)
+
+        forwarded_for = d.pop("forwarded_for", UNSET)
+
         get_audit_log_response_200 = cls(
             workspace_id=workspace_id,
             id=id,
@@ -137,6 +154,8 @@ class GetAuditLogResponse200:
             span=span,
             client_ip=client_ip,
             user_agent=user_agent,
+            peer_ip=peer_ip,
+            forwarded_for=forwarded_for,
         )
 
         get_audit_log_response_200.additional_properties = d

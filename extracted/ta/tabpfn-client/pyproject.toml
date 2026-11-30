@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tabpfn-client"
-version = "0.10.1"
+version = "0.11.1"
 requires-python = ">=3.10"
 
 description = "API access for TabPFN: Foundation model for tabular data"
@@ -78,7 +78,7 @@ dev = [
     "matplotlib>=3.7.0,<=3.11.1",
     "respx==0.23.1",
     "pytest==9.2.0",
-    "ruff==0.17.4",
+    "ruff==0.17.5",
     "licensecheck==2025.1.0",
     "basedpyright>=1.39.9,<1.41.0",
     # numba, a shap dependency, ships no Intel macOS wheels.

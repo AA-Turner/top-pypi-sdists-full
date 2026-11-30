@@ -647,6 +647,8 @@ VirtualClusterTypeDef = TypedDict(
         "sessionEnabled": NotRequired[bool],
         "schedulerConfiguration": NotRequired[SchedulerConfigurationTypeDef],
         "schedulerStatus": NotRequired[SchedulerStatusTypeDef],
+        "stateDetails": NotRequired[str],
+        "failureReason": NotRequired[FailureReasonType],
     },
 )
 

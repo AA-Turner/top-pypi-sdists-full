@@ -57,6 +57,12 @@ enum class ArchRequirement
     Decompose = 0x04,       // Decompose
 };
 
+enum class ArchOptimisation
+{
+    None = 0,
+    RemoveKernelStride = 1 << 0,
+};
+
 enum class ArchProperty
 {
     None = 0,
@@ -87,6 +93,7 @@ struct ArchRequirements
     ArchTensorRequirement tensor;
     OpType substitution = OpType::None;
     Flags<ArchProperty> decomposeProps;
+    Flags<ArchOptimisation> optimisations;
 };
 
 enum class TransposeSupport

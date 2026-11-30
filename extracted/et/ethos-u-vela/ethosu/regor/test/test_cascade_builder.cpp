@@ -76,8 +76,9 @@ std::unique_ptr<SchedulerOperation> CreateTestSchedulerOperation(std::unique_ptr
     auto schedOp = ::CreateSchedulerOperation(type, ifmUsage, ifm, ofmUsage, ofm);
     schedOp->SetNpuOp(true);
     auto query = CreateOpGroupQuery(*schedOp, ifm, ofm);
-    auto opGroup = arch->CreateOpGroup(query);
-    assert(opGroup);
+    auto opGroup = arch->CreateOpGroup();
+    auto result = opGroup->Add(query);
+    assert(result == ArchitectureOpGroup::Result::Added);
     schedOp->SetOpGroup(std::move(opGroup));
     return schedOp;
 }
@@ -89,8 +90,9 @@ std::unique_ptr<SchedulerOperation> CreateTestSchedulerOperation(std::unique_ptr
     auto schedOp = ::CreateSchedulerOperation(type, ifmUsage, ifm, ifm2Usage, ifm2, ofmUsage, ofm);
     schedOp->SetNpuOp(true);
     auto query = CreateOpGroupQuery(*schedOp, ifm, ifm2, ofm);
-    auto opGroup = arch->CreateOpGroup(query);
-    assert(opGroup);
+    auto opGroup = arch->CreateOpGroup();
+    auto result = opGroup->Add(query);
+    assert(result == ArchitectureOpGroup::Result::Added);
     schedOp->SetOpGroup(std::move(opGroup));
     return schedOp;
 }

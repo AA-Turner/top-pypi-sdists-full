@@ -56,7 +56,7 @@ def _robot(spec: dict) -> str:
     if spec.get("state_dim") is None:
         return "Custom robot"
     unit = f" ({spec['joint_unit']})" if spec.get("joint_unit") else ""
-    return f"Custom robot · {cmd._widths(spec)}{unit}"
+    return f"Custom robot · {cmd.widths_text(spec)}{unit}"
 
 
 def gr00t_n17_robot_line(checkpoint: dict) -> str:
@@ -68,7 +68,7 @@ def gr00t_n17_robot_line(checkpoint: dict) -> str:
     executed = spec.get("executed_actions") or horizon // 2
     rate = spec.get("action_hz") or (C.ACTION_HZ if spec.get("preset") in RUNNERS else None)
     parts.append(f"{executed} of {horizon} actions"
-                 + (f" at {cmd._hz(rate)} Hz" if rate is not None else ""))
+                 + (f" at {cmd.hz_text(rate)} Hz" if rate is not None else ""))
     return " · ".join(parts)
 
 
@@ -110,22 +110,22 @@ def gr00t_n17_embodiment(detected: dict, *, preset=None, cameras=None, hz=None,
     custom robot's cameras (default: the checkpoint's own names), rate and joint unit."""
     preset = preset or detected.get("preset") or "custom"
     if preset not in C.PRESETS:
-        raise cmd._invalid(f"{LABEL} runs {', '.join(C.PRESETS)}",
-                           f"use --preset {' or --preset '.join(C.PRESETS)}")
+        raise cmd.invalid_deployment(f"{LABEL} runs {', '.join(C.PRESETS)}",
+                                     f"use --preset {' or --preset '.join(C.PRESETS)}")
     if preset == C.PRESET:
         if cameras or hz is not None or joint_unit is not None:
-            raise cmd._invalid(
+            raise cmd.invalid_deployment(
                 f"--preset {C.PRESET} fixes its cameras, rate and units",
                 "omit --camera, --hz and --joint-unit, or declare your robot with --preset "
                 "custom")
         embodiment: dict = {"preset": C.PRESET}
     elif preset == C.SO101_PRESET:
         if cameras or hz is not None:
-            raise cmd._invalid(f"--preset {C.SO101_PRESET} fixes its cameras and rate",
-                               "omit --camera and --hz, or declare your robot with --preset "
-                               "custom")
+            raise cmd.invalid_deployment(
+                f"--preset {C.SO101_PRESET} fixes its cameras and rate",
+                "omit --camera and --hz, or declare your robot with --preset custom")
         if joint_unit not in SO101_UNITS:
-            raise cmd._invalid(
+            raise cmd.invalid_deployment(
                 "an SO-101 checkpoint names the unit its joints were trained in",
                 "pass --joint-unit deg for current LeRobot degrees (what `dreamscale run "
                 "so101` sends), or --joint-unit range_m100_100 for LeRobot's ±100 range",
@@ -133,14 +133,15 @@ def gr00t_n17_embodiment(detected: dict, *, preset=None, cameras=None, hz=None,
         embodiment = {"preset": C.SO101_PRESET, "joint_unit": joint_unit}
     else:
         if hz is None:
-            raise cmd._invalid(
+            raise cmd.invalid_deployment(
                 "a custom GR00T N1.7 robot names its control rate",
                 "pass --hz, the rate its dataset was recorded at",
                 cause="the checkpoint doesn't record it")
         cameras = cameras or [dict(camera) for camera in detected.get("cameras") or []]
         if not cameras:
-            raise cmd._invalid("a custom robot names its cameras",
-                               "pass --camera key=feature for each of the checkpoint's cameras")
+            raise cmd.invalid_deployment(
+                "a custom robot names its cameras",
+                "pass --camera key=feature for each of the checkpoint's cameras")
         embodiment = {"preset": "custom", "cameras": cameras, "action_hz": hz}
         if joint_unit is not None:
             embodiment.update(action_space="absolute_joint_position", joint_unit=joint_unit)
@@ -161,22 +162,22 @@ def run_add_gr00t_n17(*, repo: str, revision=None, name=None, hf_token=None, pat
 
         client_factory = ControlPlaneClient
     if rtc not in (None, "off") or rtc_prefix is not None:
-        raise cmd._invalid(f"{LABEL} runs RTC off", "omit --rtc and --rtc-prefix")
-    region = cmd._check_region(client_factory, NAME, LABEL, region, print_fn=print_fn)
-    folder = cmd._local_source(repo, NAME)
+        raise cmd.invalid_deployment(f"{LABEL} runs RTC off", "omit --rtc and --rtc-prefix")
+    region = cmd.check_region(client_factory, NAME, LABEL, region, print_fn=print_fn)
+    folder = cmd.local_source(repo, NAME)
     if folder and (revision is not None or hf_token is not None):
-        raise cmd._invalid("a local checkpoint has no Hub revision or token",
-                           "omit --revision and --hf-token")
+        raise cmd.invalid_deployment("a local checkpoint has no Hub revision or token",
+                                     "omit --revision and --hf-token")
     token = cmd.hugging_face.token(hf_token) if folder is None else None
     if folder:
-        found = cmd._inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
+        found = cmd.inspect_local(client_factory, folder, print_fn, path=path, base=NAME)
     else:
-        _, found = cmd._inspect_with_status(
+        _, found = cmd.inspect_with_status(
             client_factory, repo, revision, token, print_fn, base=NAME, path=path,
         )
     if found.get("source_format") != C.GR00T_N17_SOURCE_FORMAT:
-        raise cmd._invalid(f"the server did not read a {LABEL} checkpoint",
-                           "update the SDK and retry")
+        raise cmd.invalid_deployment(f"the server did not read a {LABEL} checkpoint",
+                                     "update the SDK and retry")
     for line in gr00t_n17_found_lines(found):
         print_fn(line)
     embodiment = gr00t_n17_embodiment(
@@ -187,7 +188,7 @@ def run_add_gr00t_n17(*, repo: str, revision=None, name=None, hf_token=None, pat
     local = {}
     if folder:
         local = {
-            "upload_id": cmd._upload_checkpoint(
+            "upload_id": cmd.upload_checkpoint(
                 client_factory, folder, found, print_fn, base_model=NAME
             ),
             "source_format": C.GR00T_N17_SOURCE_FORMAT, "shown": str(Path(repo).expanduser()),
@@ -217,7 +218,7 @@ def _create(*, repo, given, preset, camera, hz, path, executed, steps, joint_uni
     if robot.get("preset") not in (None, *C.PRESETS):
         raise cli.typer.BadParameter(f"--preset is {', '.join(C.PRESETS)} for {LABEL}")
     result: dict = {}
-    cli._run(
+    cli.run_or_exit(
         lambda **kwargs: result.update(run_add_gr00t_n17(**kwargs)),
         repo=repo, revision=revision, name=name, hf_token=hf_token, path=path,
         preset=robot.get("preset"), cameras=robot.get("cameras"), hz=robot.get("action_hz"),
@@ -249,13 +250,13 @@ def runner(embodiment, checkpoint_id, row, model):
     if robot == embodiment.name:
         return NAME
     if robot is not None:
-        raise cmd._invalid(
+        raise cmd.invalid_deployment(
             f"{checkpoint_id} is a {LABEL} deployment for {C.PRESET_LABELS[spec['preset']]}, "
             f"not {embodiment.label}",
             f"run it with `dreamscale run {robot} --deployment {checkpoint_id}`",
             cause=f"`dreamscale run {embodiment.name}` drives {embodiment.label} only",
         )
-    raise cmd._invalid(
+    raise cmd.invalid_deployment(
         f"{checkpoint_id} is a {LABEL} deployment for a custom robot, which `dreamscale run` "
         "doesn't drive",
         f'drive it from Python: dreamscale.connect("{PUBLIC}", deployment="{checkpoint_id}"), '
@@ -280,7 +281,7 @@ EXPORTED = ExportedBase(
     "dreamscale.policy.gr00t_n17_deployment:runtime_contract",
 )
 BASE = DeployBase(
-    family="gr00t_n17", name=NAME, label=LABEL, cli=CLI, aliases=(PUBLIC,), listed_as=PUBLIC,
+    family="gr00t_n17", name=NAME, label=LABEL, cli=CLI, aliases=(PUBLIC,),
     creates_as=PUBLIC,
     create=Create(command=_create),
     show=Show(robot_line=gr00t_n17_robot_line),

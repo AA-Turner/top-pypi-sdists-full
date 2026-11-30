@@ -17,8 +17,8 @@ conversation costs one call and a revoked token stops within minutes.
 
 A visitor without an account holds a token ai-inference minted for them,
 naming the visitor and the one application it is for: it is what
-ai-inference's ``/anonymous/whoami`` accepts, and only the visitors' runtime
-answers it (`agent_runtimes.apps.visitors`), which in turn
+ai-inference's ``/anonymous/whoami`` accepts, and only the Anonymous Shared Runtime
+answers it (`agent_runtimes.apps.anonymous_shared`), which in turn
 answers nobody signed in.
 
 A host — Datalayer's Slack app, an editor, a desktop app — holds no person's
@@ -118,7 +118,7 @@ LOCAL = Caller(kind="local")
 
 def is_host_visitor(caller: Any) -> bool:
     """Whether a caller is a host's visitor: a ``visitor``
-    whose host token names one deployment. Unlike a visitor of the visitors'
+    whose host token names one deployment. Unlike a visitor of the anonymous shared
     runtime, whose own token calls the models, the deployment's principal
     acts for them; like one, their turn only reads and asks nobody.
     """
@@ -285,23 +285,23 @@ class CallerVerifier:
     async def verify(self, token: str, app_uid: str = "") -> Caller:
         """The caller a token is, or `CallerRefused`."""
         from agent_runtimes.apps.principal import a_deployment_is_served
-        from agent_runtimes.apps.visitors import (
+        from agent_runtimes.apps.anonymous_shared import (
             NOT_HERE,
             ONLY_VISITORS,
             is_anonymous_audience,
-            visitors_runtime,
+            anonymous_shared_runtime,
         )
 
         claims = _unverified_claims(token)
         if not claims:
             raise CallerRefused(401, "The token is not one this platform issues.")
         visitor = is_anonymous_audience(claims)
-        if not visitor and visitors_runtime():
+        if not visitor and anonymous_shared_runtime():
             raise CallerRefused(403, ONLY_VISITORS)
-        # A visitor is answered by the visitors' runtime, and by the runtime a
+        # A visitor is answered by the Anonymous Shared Runtime, and by the runtime a
         # deployment with code of its own is kept on, which runs it for them
         # (decided 14 October 2026): nowhere else.
-        if visitor and not (visitors_runtime() or a_deployment_is_served()):
+        if visitor and not (anonymous_shared_runtime() or a_deployment_is_served()):
             raise CallerRefused(403, NOT_HERE)
         if visitor:
             return await self._visitor(token)
@@ -347,7 +347,7 @@ class CallerVerifier:
                     "This runtime does not know where IAM is, so it cannot verify a token.",
                 )
             if str(claims.get("task_grant_uid") or "").strip():
-                # A run's key, a deployment's principal, a kept runtime's key:
+                # A run's key, a deployment's principal, an always-on runtime's key:
                 # each exchanged from a task grant, verified where IAM takes
                 # them, and refused once the grant no longer stands.
                 status, live = await self._ask_live(f"{iam}{TASK_GRANT_LIVE}", token)
@@ -388,11 +388,11 @@ class CallerVerifier:
         """The visitor a token is, on any runtime, or `CallerRefused`.
 
         Only for a route that answers visitors although the runtime is not the
-        visitors' one: an application its owner served over A2A open to
+        anonymous shared one: an application its owner served over A2A open to
         visitors (`agent_runtimes.apps.a2a`). Everything else goes
         through :meth:`verify`, which refuses a visitor off that runtime.
         """
-        from agent_runtimes.apps.visitors import is_anonymous_audience
+        from agent_runtimes.apps.anonymous_shared import is_anonymous_audience
 
         claims = _unverified_claims(token)
         if not claims or not is_anonymous_audience(claims):
@@ -958,10 +958,11 @@ def sandbox_token() -> str:
     """The token of the runtime's own Jupyter sandbox, or ``""`` when it has none.
 
     What its sandbox manager holds; before the companion configures it, the
-    token of the sandbox the pod names at launch
-    (``AGENT_RUNTIMES_JUPYTER_SANDBOX``, whose ``token`` the platform gives
-    the owner with the runtime's record), so that a call signed with it is
-    the owner's from the runtime's first second.
+    token of the sandbox the pod names at launch (``AGENT_RUNTIMES_JUPYTER_SANDBOX``):
+    ``JUPYTER_TOKEN``, which the runtime's Secret sets in this container and
+    the platform gives the owner with the runtime's record, so that a call
+    signed with it is the owner's from the runtime's first second. Never a
+    token read from the sandbox's URL, which carries none.
     """
     try:
         from agent_runtimes.services.code_sandbox_manager import (
@@ -973,20 +974,17 @@ def sandbox_token() -> str:
         held = ""
     if held:
         return held
-    from urllib.parse import parse_qs, urlsplit
-
     from agent_runtimes.apps.egress_principal import is_placeholder
+    from agent_runtimes.services.code_sandbox_manager import JUPYTER_TOKEN_ENV
 
-    named = (os.environ.get("AGENT_RUNTIMES_JUPYTER_SANDBOX") or "").strip()
-    try:
-        said = (parse_qs(urlsplit(named).query).get("token") or [""])[0].strip()
-    except ValueError:
+    if not (os.environ.get("AGENT_RUNTIMES_JUPYTER_SANDBOX") or "").strip():
         return ""
+    said = (os.environ.get(JUPYTER_TOKEN_ENV) or "").strip()
     return "" if not said or is_placeholder(said) else said
 
 
 #: Where the runtime's own token is said, for a runtime started on a person's
-#: machine (`agent-runtimes serve`, the CLI's local runtime) or by a client
+#: machine (`agent-runtimes serve local:`, the CLI's local runtime) or by a client
 #: that starts one and signs its calls with it.
 RUNTIME_TOKEN_ENV = "AGENT_RUNTIMES_TOKEN"
 
@@ -999,7 +997,7 @@ def runtime_token() -> str:
     :data:`RUNTIME_TOKEN_ENV` when it is set; else one drawn when first asked,
     held in this process alone and never written to its environment, so that
     nothing it starts inherits it. Whoever holds it proves the runtime is
-    theirs, as the owner does: `agent-runtimes serve` on a person's machine
+    theirs, as the owner does: `agent-runtimes serve local:` on a person's machine
     prints it, and the runtime's own calls to itself send it
     (:func:`runtime_auth_headers`).
     """
@@ -1023,7 +1021,7 @@ def runtime_auth_headers() -> Dict[str, str]:
 #: The few that are its owner's otherwise; each guards itself too (a browser's
 #: page refused, `refuse_unless_a_skill`; on a runtime held to its
 #: application's routes, only while code the agent was let run is running,
-#: `apps.visitors.OwnRoutesOnly` and `enforcement.code_is_running`).
+#: `apps.anonymous_shared.OwnRoutesOnly` and `enforcement.code_is_running`).
 SKILL_ROUTES: Tuple[Tuple[frozenset, "re.Pattern[str]"], ...] = (
     # The runtime's agents, to find its only one (the memory skills).
     (frozenset({"GET"}), re.compile(r"^/api/v1/agents/?$")),
@@ -1280,7 +1278,7 @@ async def reads_the_sandbox_token(scope: Any) -> bool:
         return True
     if proof.reason != "loopback-no-credential":
         return False
-    from agent_runtimes.apps.visitors import ACCESS_MODE_SCOPE_KEY, access_mode
+    from agent_runtimes.apps.anonymous_shared import ACCESS_MODE_SCOPE_KEY, access_mode
 
     mode = scope.get(ACCESS_MODE_SCOPE_KEY)
     if mode is None:

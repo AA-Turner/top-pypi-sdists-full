@@ -47,7 +47,7 @@ dev = [
     "pytest-cov",
     "pre-commit",
     "build",
-    "setuptools_scm[toml]~=7.1.0"
+    "setuptools_scm[toml] >= 7.1.0"
 ]
 
 [project.urls]
@@ -55,13 +55,14 @@ Homepage = "https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela"
 
 [project.scripts]
 vela = "ethosu.vela.vela:main"
+ethosu-trace = "ethosu.trace.cli:main"
 
 [build-system]
 requires = [
-    "setuptools >= 83.0.0",
+    "setuptools >= 84.1.0",
     "wheel>=0.46.2",
     "numpy>=1.23.0",
-    "setuptools_scm[toml]~=7.1.0",
+    "setuptools_scm[toml] >= 7.1.0",
     "cmake >= 3.16.3"
 ]
 build-backend = "setuptools.build_meta"

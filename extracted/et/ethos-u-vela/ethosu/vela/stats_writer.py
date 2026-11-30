@@ -19,6 +19,7 @@
 # Writes out per-pass and summary performance statistics to CSV files.
 import csv
 import sys
+from xml.sax.saxutils import quoteattr
 
 import numpy as np
 
@@ -522,7 +523,7 @@ def regor_operations_from_database(opt_database):
         src_id = entry[src_idx]
         name = entry[name_idx]
         operator = entry[operator_idx]
-        ofm_shape = ofm_shapes[src_id]
+        ofm_shape = ofm_shapes.get(src_id, ["N/A"])
         # TODO add ifm shapes
         op_desc = f"{operator} = {name} (outputs {ofm_shape})"
         if opt_id in npu_optimised_ids or op_id in group_ids:
@@ -676,6 +677,27 @@ def postprocess_regor_performance_database(arch, opt_database, performance_repor
             return 100
         return (x * 100) / y
 
+    def format_npu_ops(npu_ops):
+        op_count = len(npu_ops)
+        for pattern_size in range(1, op_count // 2 + 1):
+            if op_count % pattern_size != 0:
+                continue
+            repetitions = op_count // pattern_size
+            pattern = npu_ops[:pattern_size]
+            if pattern * repetitions == npu_ops:
+                pattern_text = " + ".join(pattern)
+                if pattern_size > 1:
+                    pattern_text = f"({pattern_text})"
+                return f"{pattern_text} x {repetitions}"
+
+        formatted = []
+        for npu_op in npu_ops:
+            if formatted and formatted[-1][0] == npu_op:
+                formatted[-1][1] += 1
+            else:
+                formatted.append([npu_op, 1])
+        return " + ".join(f"{npu_op} x {count}" if count > 1 else npu_op for npu_op, count in formatted)
+
     # Set of operations in the optimised-table that ended up as commands
     npu_operators = set()
     if "queue" in opt_database.tables:
@@ -690,6 +712,26 @@ def postprocess_regor_performance_database(arch, opt_database, performance_repor
     perf_table = opt_database.tables["perf"]
     perf_header = perf_table.header
     perf_rows = perf_table.data
+
+    # Join hardware operation IDs to their names, grouped by scheduled operation.
+    hw_op_names = {}
+    if "hw_op_names" in opt_database.tables:
+        hw_op_names_table = opt_database.tables["hw_op_names"]
+        id_idx = find_in_header("id", hw_op_names_table.header)
+        name_idx = find_in_header("name", hw_op_names_table.header)
+        if id_idx != -1 and name_idx != -1:
+            for row in hw_op_names_table.data:
+                hw_op_names[row[id_idx]] = row[name_idx]
+
+    npu_ops_by_scheduled_id = {}
+    if "queue" in opt_database.tables:
+        queue_table = opt_database.tables["queue"]
+        scheduled_idx = find_in_header("scheduled_id", queue_table.header)
+        hw_op_idx = find_in_header("hw_op", queue_table.header)
+        if scheduled_idx != -1 and hw_op_idx != -1:
+            for row in queue_table.data:
+                if row[hw_op_idx] in hw_op_names:
+                    npu_ops_by_scheduled_id.setdefault(row[scheduled_idx], []).append(hw_op_names[row[hw_op_idx]])
 
     # populate id -> name map for source operations
     source_names = {}
@@ -708,6 +750,7 @@ def postprocess_regor_performance_database(arch, opt_database, performance_repor
 
     # maps vela-columns to columns in the regor performance-database
     col_map = {
+        "ScheduledId": find_in_header("id", perf_header),
         "SourceId": find_in_header("source_id", perf_header),
         "OptId": find_in_header("optimised_id", perf_header),
         "NNG Operator": find_in_header("operator", perf_header),
@@ -726,6 +769,7 @@ def postprocess_regor_performance_database(arch, opt_database, performance_repor
     new_header = [
         "Original Operator",
         "NNG Operator",
+        "NPU_OP",
         "Target",
         "Staging Usage",
         "Peak% (Staging)",
@@ -753,7 +797,14 @@ def postprocess_regor_performance_database(arch, opt_database, performance_repor
                     new_row.append(row[idx])
             # post-processing for things not contained in regors performance-database
             else:
-                if col == "Target":
+                if col == "NPU_OP":
+                    scheduled_id_idx = col_map["ScheduledId"]
+                    if scheduled_id_idx != -1:
+                        npu_ops = npu_ops_by_scheduled_id.get(row[scheduled_id_idx], [])
+                        new_row.append(format_npu_ops(npu_ops) if npu_ops else "N/A")
+                    else:
+                        new_row.append("N/A")
+                elif col == "Target":
                     nng_op_idx = col_map["NNG Operator"]
                     if nng_op_idx != -1:
                         nng_op = row[nng_op_idx]
@@ -818,9 +869,9 @@ def postprocess_regor_performance_database(arch, opt_database, performance_repor
     return new_header, new_data
 
 
-def write_regor_db(opt_database, output_basename):
+def write_regor_db(opt_database, output_basename, input_format):
     out = "<?xml version='1.0' encoding='UTF-8'?>\n"
-    out += f'<debug source="{output_basename}">\n'
+    out += f"<debug source={quoteattr(output_basename)} input_format={quoteattr(input_format)}>\n"
     for name, table in opt_database.tables.items():
         out += f'<table name="{name}">\n'
         out += "<![CDATA[\n"
@@ -865,6 +916,7 @@ def print_regor_perlayer_performance(arch, opt_database, performance_report, out
     header = {
         "Original Operator": ("<", 20, -1),
         "NNG Operator": ("<", 20, -1),
+        "NPU_OP": ("<", 24, -1),
         "Target": ("<", 6, -1),
         "Staging Usage": (">", 13, 0.0),
         "Peak% (Staging)": (">", 16, 0.2),

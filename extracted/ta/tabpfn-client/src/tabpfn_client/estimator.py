@@ -14,6 +14,7 @@ from typing import Any, Literal, TypeVar, cast, get_args, overload
 from typing_extensions import Self
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 from sklearn.base import ClassifierMixin, RegressorMixin
 from sklearn.exceptions import NotFittedError
@@ -44,6 +45,7 @@ from tabpfn_client.api_models import ModelVersion
 from tabpfn_client.utils import (
     model_limit_from_version,
     model_version_from_path,
+    row_weights_frame,
     validate_text_handling,
 )
 from tabpfn_client.service_wrapper import InferenceClient
@@ -264,6 +266,9 @@ class _AsyncMixin(ModelPersistenceMixin):
         self,
         X: pd.DataFrame | np.ndarray,
         y: pd.Series | np.ndarray,
+        sample_weight: npt.ArrayLike | None = None,
+        label_reliability: npt.ArrayLike | None = None,
+        *,
         description: str | None = None,
     ) -> Self:
         """Start fitting the model on the server, without waiting for the fit.
@@ -280,6 +285,14 @@ class _AsyncMixin(ModelPersistenceMixin):
         Args:
             X: The input data.
             y: The target variable.
+            sample_weight: Experimental. One non-negative weight per training
+                row, roughly how many rows it stands for. Only relative values
+                matter. Not every model takes weights; the server rejects them
+                for one that does not, for thinking mode and for
+                `fit_mode="fit_with_cache"`.
+            label_reliability: Experimental. One value in [0, 1] per training
+                row: how much to trust its label, from 1 (known to be right) to
+                0 (carries no information).
             description: Description of the dataset and task for the server.
 
         Returns:
@@ -289,7 +302,14 @@ class _AsyncMixin(ModelPersistenceMixin):
             ValueError: If the data or the estimator's parameters are invalid,
                 or the data exceeds the model limits.
         """
-        return self._fit(X, y, description, submit=True)
+        return self._fit(
+            X,
+            y,
+            description,
+            submit=True,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
+        )
 
     def wait_for_fit(self) -> Self:
         """Wait for the server to complete the fit `submit_fit()` started.
@@ -342,6 +362,8 @@ class _AsyncMixin(ModelPersistenceMixin):
         description: str | None,
         *,
         submit: bool,
+        sample_weight: npt.ArrayLike | None,
+        label_reliability: npt.ArrayLike | None,
     ) -> Self:
         """Fit as `fit()` does or, with `submit`, as `submit_fit()` does."""
         raise NotImplementedError  # Each estimator fits its own task.
@@ -617,6 +639,7 @@ class _AsyncMixin(ModelPersistenceMixin):
         y: pd.Series | np.ndarray,
         *,
         fold_ids: list[int],
+        row_weights: pd.DataFrame | None,
         text_handling: TextHandling,
         task_config: ClassifierConfig | RegressorConfig,
         method: str,
@@ -636,6 +659,7 @@ class _AsyncMixin(ModelPersistenceMixin):
             X_clean,
             y,
             fold_ids=[fold_ids],
+            row_weights=row_weights,
             task_config=task_config,
             tabpfn_systems=_build_tabpfn_systems(self.paper_version, False),
             text_handling=text_handling,
@@ -679,6 +703,8 @@ class _AsyncMixin(ModelPersistenceMixin):
         splits: Any,
         categorical_features_indices: list[list[int] | None] | None,
         *,
+        sample_weight: list[npt.ArrayLike | None] | None,
+        label_reliability: list[npt.ArrayLike | None] | None,
         make_task_config: Callable[[], ClassifierConfig | RegressorConfig],
         method: str,
         validate_targets: Callable[[np.ndarray], np.ndarray | None],
@@ -687,8 +713,8 @@ class _AsyncMixin(ModelPersistenceMixin):
 
         Raises:
             ValueError: If thinking mode is on, there are no splits, a split's
-                data is invalid, or its test rows have other columns than its
-                training rows.
+                data or weights are invalid, or its test rows have other
+                columns than its training rows.
         """
         text_handling = validate_text_handling(self.text_handling)
         if _resolve_thinking_mode(self.thinking_mode, self.thinking_effort):
@@ -698,10 +724,21 @@ class _AsyncMixin(ModelPersistenceMixin):
         splits = list(splits)
         if not splits:
             raise ValueError("There are no splits to cross-validate.")
+        sample_weights = _per_split("sample_weight", sample_weight, len(splits))
+        reliabilities = _per_split("label_reliability", label_reliability, len(splits))
         init()
         model_path = self._get_tabpfn_config().model_path
         uploads = []
+        row_weights: list[pd.DataFrame | None] = []
         for index, (X_train, y_train, X_test) in enumerate(splits):
+            try:
+                row_weights.append(
+                    row_weights_frame(
+                        sample_weights[index], reliabilities[index], len(X_train)
+                    )
+                )
+            except ValueError as e:
+                raise ValueError(f"Split {index}: {e}") from e
             _validate_group_columns(
                 X_train,
                 enabled=False,
@@ -728,6 +765,7 @@ class _AsyncMixin(ModelPersistenceMixin):
             api_mode=ApiMode(self.api_mode),
             client_options=client_options,
             wait=False,
+            row_weights=None if all(w is None for w in row_weights) else row_weights,
         )
         split_rows = tuple(num_val_rows for _, _, num_val_rows in uploads)
         pending = _PendingCrossValPredict(
@@ -1055,6 +1093,9 @@ class TabPFNClassifier(
         self,
         X: pd.DataFrame | np.ndarray,
         y: pd.Series | np.ndarray,
+        sample_weight: npt.ArrayLike | None = None,
+        label_reliability: npt.ArrayLike | None = None,
+        *,
         description: str | None = None,
     ):
         """Fit the model.
@@ -1073,6 +1114,14 @@ class TabPFNClassifier(
         Args:
             X: The input data.
             y: The target variable.
+            sample_weight: Experimental. One non-negative weight per training
+                row, roughly how many rows it stands for. Only relative values
+                matter. Not every model takes weights; the server rejects them
+                for one that does not, for thinking mode and for
+                `fit_mode="fit_with_cache"`.
+            label_reliability: Experimental. One value in [0, 1] per training
+                row: how much to trust its label, from 1 (known to be right) to
+                0 (carries no information).
             description: Description of the dataset and task for the server.
 
         Returns:
@@ -1089,7 +1138,14 @@ class TabPFNClassifier(
                 within `TABPFN_CLIENT_ASYNC_POLL_TIMEOUT` seconds. The model is
                 then pending on the new fit.
         """
-        return self._fit(X, y, description, submit=False)
+        return self._fit(
+            X,
+            y,
+            description,
+            submit=False,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
+        )
 
     def _fit(
         self,
@@ -1098,6 +1154,8 @@ class TabPFNClassifier(
         description: str | None,
         *,
         submit: bool,
+        sample_weight: npt.ArrayLike | None,
+        label_reliability: npt.ArrayLike | None,
     ) -> Self:
         """Fit as `fit()` does or, with `submit`, as `submit_fit()` does."""
         text_handling = validate_text_handling(self.text_handling)
@@ -1107,9 +1165,11 @@ class TabPFNClassifier(
 
         # NOTE: Always resolve, do not re-assign to self.thinking_mode, user could change effort.
         thinking_mode = _resolve_thinking_mode(self.thinking_mode, self.thinking_effort)
+        _validate_model_options(tabpfn_config.model_path, thinking=thinking_mode)
         validate_train_set(
             X, y, model_path=tabpfn_config.model_path, thinking=thinking_mode
         )
+        row_weights = row_weights_frame(sample_weight, label_reliability, X.shape[0])
         X_clean = _clean_text_features(X)
         classes = self._validate_targets_and_classes(y)
 
@@ -1157,6 +1217,7 @@ class TabPFNClassifier(
                 description=description,
                 # Waited for below, once the model holds the new fit.
                 wait=False,
+                row_weights=row_weights,
             )
             self._set_fit(fit_result, n_train_rows=X.shape[0])
             # Set only after the server has accepted the fit, so a failed refit
@@ -1315,6 +1376,8 @@ class TabPFNClassifier(
         cv: Any = 5,
         *,
         groups: Any = None,
+        sample_weight: npt.ArrayLike | None = None,
+        label_reliability: npt.ArrayLike | None = None,
         method: ClassifierCrossValMethodLiteral = "predict",
     ) -> np.ndarray:
         """Cross-validate on the server, and return the out-of-fold predictions.
@@ -1337,6 +1400,10 @@ class TabPFNClassifier(
                 train every fold and come back as NaN.
             groups: Group labels for the rows, for a splitter that takes them,
                 such as `GroupKFold`.
+            sample_weight: Experimental. One weight per row, as for `fit()`.
+                Each fold fits with the weights of its training rows.
+            label_reliability: Experimental. One value in [0, 1] per row, as
+                for `fit()`.
             method: `"predict"` for class labels, `"predict_proba"` for the
                 probabilities of the classes in sorted order.
 
@@ -1355,7 +1422,16 @@ class TabPFNClassifier(
                 within `TABPFN_CLIENT_ASYNC_POLL_TIMEOUT` seconds. The model
                 then holds it: call `wait_for_cross_val_predict()`.
         """
-        output = self._cross_val_predict(X, y, cv, groups, method, submit=False)
+        output = self._cross_val_predict(
+            X,
+            y,
+            cv,
+            groups,
+            method,
+            submit=False,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
+        )
         return cast("np.ndarray", output)
 
     def submit_cross_val_predict(
@@ -1365,6 +1441,8 @@ class TabPFNClassifier(
         cv: Any = 5,
         *,
         groups: Any = None,
+        sample_weight: npt.ArrayLike | None = None,
+        label_reliability: npt.ArrayLike | None = None,
         method: ClassifierCrossValMethodLiteral = "predict",
     ) -> Self:
         """Start a cross-validation on the server, without waiting for it.
@@ -1380,6 +1458,8 @@ class TabPFNClassifier(
             y: The target variable.
             cv: The splits, as for `cross_val_predict()`.
             groups: Group labels for the rows, as for `cross_val_predict()`.
+            sample_weight: One weight per row, as for `cross_val_predict()`.
+            label_reliability: One value per row, as for `cross_val_predict()`.
             method: `"predict"` or `"predict_proba"`, as for
                 `cross_val_predict()`.
 
@@ -1391,7 +1471,16 @@ class TabPFNClassifier(
                 exceeds the model limits, or the splits are invalid.
             RuntimeError: If the server rejects the request.
         """
-        self._cross_val_predict(X, y, cv, groups, method, submit=True)
+        self._cross_val_predict(
+            X,
+            y,
+            cv,
+            groups,
+            method,
+            submit=True,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
+        )
         return self
 
     def cross_val_predict_splits(
@@ -1400,6 +1489,8 @@ class TabPFNClassifier(
         *,
         method: ClassifierCrossValMethodLiteral = "predict",
         categorical_features_indices: list[list[int] | None] | None = None,
+        sample_weight: list[npt.ArrayLike | None] | None = None,
+        label_reliability: list[npt.ArrayLike | None] | None = None,
     ) -> list[np.ndarray]:
         """Fit and predict splits you built yourself, in one job on the server.
 
@@ -1419,6 +1510,12 @@ class TabPFNClassifier(
             categorical_features_indices: Per split, the categorical columns
                 of its features; None, or None for a split, keeps the model's
                 `categorical_features_indices`.
+            sample_weight: Experimental. Per split, one weight per row of its
+                `X_train`, as for `fit()`; None, or None for a split, fits it
+                unweighted.
+            label_reliability: Experimental. Per split, one value in [0, 1]
+                per row of its `X_train`, as for `fit()`; None, or None for a
+                split, trusts every label.
 
         Returns:
             One array per split, for its `X_test` rows in order: shape
@@ -1430,8 +1527,10 @@ class TabPFNClassifier(
         Raises:
             ValueError: If `method` is unknown, thinking mode is on, there are
                 no splits, a split's training and test rows together exceed
-                the model limits, or a split's `X_test` has other columns, or
-                columns of another kind, than its `X_train`.
+                the model limits, a split's `X_test` has other columns, or
+                columns of another kind, than its `X_train`, `sample_weight`
+                or `label_reliability` is not one entry per split, or a split's
+                weights are invalid as `fit()` checks them.
             CrossValidateFailedError: If the server reports that the job
                 failed.
             RuntimeError: If the server rejects the request.
@@ -1443,6 +1542,8 @@ class TabPFNClassifier(
         return self._cross_val_predict_splits(
             splits,
             categorical_features_indices,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
             make_task_config=lambda: ClassifierConfig(
                 tabpfn_config=self._get_tabpfn_config(),
                 predict_params=ClassifierPredictParams(
@@ -1462,6 +1563,8 @@ class TabPFNClassifier(
         method: str,
         *,
         submit: bool,
+        sample_weight: npt.ArrayLike | None,
+        label_reliability: npt.ArrayLike | None,
     ) -> np.ndarray | None:
         """Cross-validate as `cross_val_predict()` or, with `submit`, as
         `submit_cross_val_predict()` does.
@@ -1470,6 +1573,7 @@ class TabPFNClassifier(
         X_clean, fold_ids, text_handling = self._prepare_cross_val_predict(
             X, y, cv, groups, classifier=True
         )
+        row_weights = row_weights_frame(sample_weight, label_reliability, len(fold_ids))
         classes = self._validate_targets_and_classes(y)
         task_config = ClassifierConfig(
             tabpfn_config=self._get_tabpfn_config(),
@@ -1481,6 +1585,7 @@ class TabPFNClassifier(
             X_clean,
             y,
             fold_ids=fold_ids,
+            row_weights=row_weights,
             text_handling=text_handling,
             task_config=task_config,
             method=method,
@@ -1911,6 +2016,9 @@ class TabPFNRegressor(
         self,
         X: pd.DataFrame | np.ndarray,
         y: pd.Series | np.ndarray,
+        sample_weight: npt.ArrayLike | None = None,
+        label_reliability: npt.ArrayLike | None = None,
+        *,
         description: str | None = None,
     ):
         """Fit the model.
@@ -1929,6 +2037,14 @@ class TabPFNRegressor(
         Args:
             X: The input data.
             y: The target variable.
+            sample_weight: Experimental. One non-negative weight per training
+                row, roughly how many rows it stands for. Only relative values
+                matter. Not every model takes weights; the server rejects them
+                for one that does not, for thinking mode and for
+                `fit_mode="fit_with_cache"`.
+            label_reliability: Experimental. One value in [0, 1] per training
+                row: how much to trust its label, from 1 (known to be right) to
+                0 (carries no information).
             description: Description of the dataset and task for the server.
 
         Returns:
@@ -1945,7 +2061,14 @@ class TabPFNRegressor(
                 within `TABPFN_CLIENT_ASYNC_POLL_TIMEOUT` seconds. The model is
                 then pending on the new fit.
         """
-        return self._fit(X, y, description, submit=False)
+        return self._fit(
+            X,
+            y,
+            description,
+            submit=False,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
+        )
 
     def _fit(
         self,
@@ -1954,6 +2077,8 @@ class TabPFNRegressor(
         description: str | None,
         *,
         submit: bool,
+        sample_weight: npt.ArrayLike | None,
+        label_reliability: npt.ArrayLike | None,
     ) -> Self:
         """Fit as `fit()` does or, with `submit`, as `submit_fit()` does."""
         text_handling = validate_text_handling(self.text_handling)
@@ -1962,9 +2087,11 @@ class TabPFNRegressor(
         tabpfn_config = self._get_tabpfn_config()
 
         thinking_mode = _resolve_thinking_mode(self.thinking_mode, self.thinking_effort)
+        _validate_model_options(tabpfn_config.model_path, thinking=thinking_mode)
         validate_train_set(
             X, y, model_path=tabpfn_config.model_path, thinking=thinking_mode
         )
+        row_weights = row_weights_frame(sample_weight, label_reliability, X.shape[0])
         self._validate_targets(y)
         X_clean = _clean_text_features(X)
 
@@ -2002,6 +2129,7 @@ class TabPFNRegressor(
                 description=description,
                 # Waited for below, once the model holds the new fit.
                 wait=False,
+                row_weights=row_weights,
             )
             self._set_fit(fit_result, n_train_rows=X.shape[0])
             self._fit_count += 1
@@ -2217,6 +2345,8 @@ class TabPFNRegressor(
         cv: Any = 5,
         *,
         groups: Any = None,
+        sample_weight: npt.ArrayLike | None = None,
+        label_reliability: npt.ArrayLike | None = None,
         method: RegressorCrossValMethodLiteral = "predict",
         output_type: RegressorCrossValOutputLiteral = "mean",
     ) -> np.ndarray:
@@ -2240,6 +2370,10 @@ class TabPFNRegressor(
                 come back as NaN.
             groups: Group labels for the rows, for a splitter that takes them,
                 such as `GroupKFold`.
+            sample_weight: Experimental. One weight per row, as for `fit()`.
+                Each fold fits with the weights of its training rows.
+            label_reliability: Experimental. One value in [0, 1] per row, as
+                for `fit()`.
             method: `"predict"`, the only method of a regressor.
             output_type: `"mean"`, `"median"` or `"mode"` of the predicted
                 distribution, as for `predict()`.
@@ -2259,7 +2393,15 @@ class TabPFNRegressor(
                 then holds it: call `wait_for_cross_val_predict()`.
         """
         output = self._cross_val_predict(
-            X, y, cv, groups, method, output_type, submit=False
+            X,
+            y,
+            cv,
+            groups,
+            method,
+            output_type,
+            submit=False,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
         )
         return cast("np.ndarray", output)
 
@@ -2270,6 +2412,8 @@ class TabPFNRegressor(
         cv: Any = 5,
         *,
         groups: Any = None,
+        sample_weight: npt.ArrayLike | None = None,
+        label_reliability: npt.ArrayLike | None = None,
         method: RegressorCrossValMethodLiteral = "predict",
         output_type: RegressorCrossValOutputLiteral = "mean",
     ) -> Self:
@@ -2286,6 +2430,8 @@ class TabPFNRegressor(
             y: The target variable.
             cv: The splits, as for `cross_val_predict()`.
             groups: Group labels for the rows, as for `cross_val_predict()`.
+            sample_weight: One weight per row, as for `cross_val_predict()`.
+            label_reliability: One value per row, as for `cross_val_predict()`.
             method: `"predict"`, as for `cross_val_predict()`.
             output_type: `"mean"`, `"median"` or `"mode"`, as for
                 `cross_val_predict()`.
@@ -2299,7 +2445,17 @@ class TabPFNRegressor(
                 invalid.
             RuntimeError: If the server rejects the request.
         """
-        self._cross_val_predict(X, y, cv, groups, method, output_type, submit=True)
+        self._cross_val_predict(
+            X,
+            y,
+            cv,
+            groups,
+            method,
+            output_type,
+            submit=True,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
+        )
         return self
 
     def cross_val_predict_splits(
@@ -2309,6 +2465,8 @@ class TabPFNRegressor(
         method: RegressorCrossValMethodLiteral = "predict",
         output_type: RegressorCrossValOutputLiteral = "mean",
         categorical_features_indices: list[list[int] | None] | None = None,
+        sample_weight: list[npt.ArrayLike | None] | None = None,
+        label_reliability: list[npt.ArrayLike | None] | None = None,
     ) -> list[np.ndarray]:
         """Fit and predict splits you built yourself, in one job on the server.
 
@@ -2329,6 +2487,12 @@ class TabPFNRegressor(
             categorical_features_indices: Per split, the categorical columns
                 of its features; None, or None for a split, keeps the model's
                 `categorical_features_indices`.
+            sample_weight: Experimental. Per split, one weight per row of its
+                `X_train`, as for `fit()`; None, or None for a split, fits it
+                unweighted.
+            label_reliability: Experimental. Per split, one value in [0, 1]
+                per row of its `X_train`, as for `fit()`; None, or None for a
+                split, trusts every label.
 
         Returns:
             One array of shape (n_test,) per split, for its `X_test` rows in
@@ -2337,8 +2501,10 @@ class TabPFNRegressor(
         Raises:
             ValueError: If `method` or `output_type` is unknown, thinking mode
                 is on, there are no splits, a split's training and test rows
-                together exceed the model limits, or a split's `X_test` has
-                other columns, or columns of another kind, than its `X_train`.
+                together exceed the model limits, a split's `X_test` has other
+                columns, or columns of another kind, than its `X_train`,
+                `sample_weight` or `label_reliability` is not one entry per
+                split, or a split's weights are invalid as `fit()` checks them.
             CrossValidateFailedError: If the server reports that the job
                 failed.
             RuntimeError: If the server rejects the request.
@@ -2351,6 +2517,8 @@ class TabPFNRegressor(
         return self._cross_val_predict_splits(
             splits,
             categorical_features_indices,
+            sample_weight=sample_weight,
+            label_reliability=label_reliability,
             make_task_config=lambda: RegressorConfig(
                 tabpfn_config=self._get_tabpfn_config(),
                 predict_params=RegressorPredictParams.model_validate(
@@ -2371,6 +2539,8 @@ class TabPFNRegressor(
         output_type: str,
         *,
         submit: bool,
+        sample_weight: npt.ArrayLike | None,
+        label_reliability: npt.ArrayLike | None,
     ) -> np.ndarray | None:
         """Cross-validate as `cross_val_predict()` or, with `submit`, as
         `submit_cross_val_predict()` does.
@@ -2380,6 +2550,7 @@ class TabPFNRegressor(
         X_clean, fold_ids, text_handling = self._prepare_cross_val_predict(
             X, y, cv, groups, classifier=False
         )
+        row_weights = row_weights_frame(sample_weight, label_reliability, len(fold_ids))
         self._validate_targets(y)
         task_config = RegressorConfig(
             tabpfn_config=self._get_tabpfn_config(),
@@ -2391,6 +2562,7 @@ class TabPFNRegressor(
             X_clean,
             y,
             fold_ids=fold_ids,
+            row_weights=row_weights,
             text_handling=text_handling,
             task_config=task_config,
             method=method,
@@ -2871,6 +3043,32 @@ def _resolve_thinking_mode(enabled: bool, effort: str | None = None) -> bool:
     return False
 
 
+def _is_v4(model_path: str | None) -> bool:
+    """Whether `model_path` names a TabPFN v4 model rather than the server default."""
+    if model_path in _AUTO_MODEL_PATH_ALIASES:
+        return False
+    return model_version_from_path(model_path, ()) == ModelVersion.V4
+
+
+def _validate_model_options(model_path: str | None, *, thinking: bool) -> None:
+    """Reject options the chosen model does not support, before the upload.
+
+    Args:
+        model_path: The model the fit runs with.
+        thinking: Whether the fit runs in thinking mode.
+
+    Raises:
+        ValueError: If a TabPFN v4 model is combined with thinking mode.
+    """
+    if not _is_v4(model_path):
+        return
+    if thinking:
+        raise ValueError(
+            "TabPFN v4 does not support thinking mode yet. Disable thinking mode, "
+            "or use another model version."
+        )
+
+
 def _fit_api_mode(api_mode: ApiMode, *, submit: bool, thinking: bool) -> ApiMode:
     """Return the mode a fit runs in, for `fit()` or, with `submit`, `submit_fit()`.
 
@@ -3069,6 +3267,23 @@ def _cv_fold_ids(
         if train.size == 0:
             raise ValueError(f"Split {fold} has an empty train set.")
     return fold_ids.tolist()
+
+
+def _per_split(name: str, values: list[Any] | None, n_splits: int) -> list[Any]:
+    """A per-split argument as one entry per split, None for each when absent.
+
+    Raises:
+        ValueError: If `values` is not one entry per split.
+    """
+    if values is None:
+        return [None] * n_splits
+    values = list(values)
+    if len(values) != n_splits:
+        raise ValueError(
+            f"`{name}` has {len(values)} entries for {n_splits} splits: give one "
+            "per split, None for a split without."
+        )
+    return values
 
 
 def _split_upload(

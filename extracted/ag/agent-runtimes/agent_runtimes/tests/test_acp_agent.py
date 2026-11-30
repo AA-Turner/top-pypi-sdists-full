@@ -720,13 +720,15 @@ class TestPermissionsAreRules:
         policy = rules_policy(app)
         assert policy is not None and policy.scope == "team"
         assert [(r.name, r.decision, r.classes) for r in policy.rules] == [
-            # The commands: one that only reads as reading, any other as writing.
+            # The commands: one that only reads as reading, any other as
+            # writing — each once its command is known.
             ("read freely: a command that only reads", "allow", ["execute"]),
-            ("never change my files", "deny", ["write", "execute"]),
+            ("never change my files", "deny", ["write"]),
             ("read freely", "allow", ["read"]),
             ("only if I asked", "ask", ["send"]),
+            ("never change my files: any other command", "deny", ["execute"]),
         ]
-        assert policy.rules[0].commands
+        assert policy.rules[0].commands and policy.rules[-1].commands
         assert rules_policy(SimpleNamespace(rules=[])) is None
         agent = an_agent(workspace, policies=policies_of(app), approvals=Approvals())
         try:
@@ -819,6 +821,50 @@ class TestLentRepository:
         assert not any(workspace.iterdir())
 
 
+def code_explainer_rules() -> Any:
+    """The Code Explainer's Rules: reading done, changing a file left to a person."""
+    return SimpleNamespace(
+        rules=[
+            AppRuleSpec(
+                action="Read the repository", applies_to=["read"], behaviour="do_it"
+            ),
+            AppRuleSpec(
+                action="Change a file",
+                applies_to=["write", "delete"],
+                behaviour="leave_to_me",
+            ),
+        ]
+    )
+
+
+class TestAShellToolSaidBeforeItsCommand:
+    """OpenCode's bash: a pending ``tool_call`` with no command, then the permission that says it."""
+
+    pytestmark = pytest.mark.asyncio
+
+    async def test_a_command_that_only_reads_runs(self, workspace: Path) -> None:
+        agent = an_agent(workspace, policies=policies_of(code_explainer_rules()))
+        try:
+            events = await turn(agent, "shell:ls -la")
+        finally:
+            await agent.cleanup()
+        said = texts(events)
+        assert "shell: allowed" in said and "Change a file" not in said
+        [done] = of(events, "done")
+        assert done["stop_reason"] == "end_turn"
+
+    async def test_a_command_that_writes_is_refused_by_the_rule(
+        self, workspace: Path
+    ) -> None:
+        agent = an_agent(workspace, policies=policies_of(code_explainer_rules()))
+        try:
+            events = await turn(agent, "shell:echo hi > README.md")
+        finally:
+            await agent.cleanup()
+        said = texts(events)
+        assert "Change a file" in said and "shell: allowed" not in said
+
+
 def self_less_app() -> Any:
     """An application with a computer and no repository."""
     return SimpleNamespace(
@@ -882,12 +928,27 @@ class TestCommandsByTheRules:
             ("allow", "Read the repository: a command that only reads"),
             ("allow", "Read the repository: a command that only reads"),
             ("allow", "Read the repository: a command that only reads"),
+            ("deny", "Change a file: any other command"),
             ("deny", "Change a file"),
             ("deny", "Change a file"),
-            ("deny", "Change a file"),
-            ("deny", "Change a file"),
-            ("deny", "Change a file"),
+            ("deny", "Change a file: any other command"),
+            ("deny", "Change a file: any other command"),
         ]
+
+    def test_a_command_not_yet_said_is_asked_not_refused(
+        self, tmp_path: Path
+    ) -> None:
+        from agent_shield.policy import Action
+
+        # OpenCode's bash, pending: titled *bash*, its working directory, no
+        # command. Refusing it refused `ls` before it was said.
+        decision = decide(
+            Action(kind="execute", title="bash", path=".", inside=True, **{"class": "execute"}),
+            Context(workspace=str(tmp_path)),
+            policies_of(code_explainer_rules()),
+        )
+        assert decision.verdict == "ask"
+        assert not (decision.rule or "").startswith("Change a file")
 
     def test_a_rule_that_lets_writes_be_done_never_widens_commands(
         self, tmp_path: Path
@@ -2164,7 +2225,7 @@ class TestResolvingACatalogueHarness:
     async def test_a_routed_harness_waits_for_the_token_the_companion_is_giving_the_runtime(
         self, monkeypatch, tmp_path: Path
     ) -> None:
-        """A kept deployment's first keep on a fresh runtime (r1, 28 October
+        """An always-on deployment's first keep on a fresh runtime (r1, 28 October
         2026, an OpenCode application) started its harness as the companion
         was still giving the runtime its token: refused "This runtime has no
         ai-inference token yet", and fine on the next try. The start waits,
@@ -2317,7 +2378,7 @@ class TestPapThroughTheShield:
     GATEWAY = "https://mcp.datalayer.run/mcp"
 
     def test_the_companies_are_lent_as_the_gateways_pap_toolset(self) -> None:
-        from agent_runtimes.apps import pap_connections
+        from agent_runtimes.apps import poppy_connections
 
         app = SimpleNamespace(
             connections=[SimpleNamespace(server="earthdata")],
@@ -2333,7 +2394,7 @@ class TestPapThroughTheShield:
             ),
         )
         lent = lent_toolsets(fake_harness(), app)
-        sid = pap_connections.server_id("manzanita.examples.datalayer.run")
+        sid = poppy_connections.server_id("manzanita.examples.datalayer.run")
         assert lent == [
             LentToolset("earthdata", f"{self.GATEWAY}?only=earthdata"),
             LentToolset(
@@ -2359,7 +2420,7 @@ class TestPapThroughTheShield:
     def test_a_companys_tool_is_classed_by_agentspecs_table_and_names_the_company(
         self,
     ) -> None:
-        from agent_runtimes.apps import pap_connections
+        from agent_runtimes.apps import poppy_connections
         from agent_runtimes.guardrails import shield_authorizer
 
         app = SimpleNamespace(
@@ -2367,7 +2428,7 @@ class TestPapThroughTheShield:
                 connections=[{"id": "o", "company": "acme.example", "access": "read"}]
             )
         )
-        sid = pap_connections.remember(app)[0]
+        sid = poppy_connections.remember(app)[0]
         assert shield_authorizer.lent_tool_class(f"{sid}_pap_confirm") == (
             "buy",
             "connection:acme.example",
@@ -2475,7 +2536,7 @@ class TestPapThroughTheShield:
     def test_the_subject_follows_the_held_principal_token(
         self, workspace: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A kept application loads its agent before the keeper hands the
+        """An always-on application loads its agent before the keeper hands the
         deployment's principal token. On r1 (21 October 2026, image 0.0.59)
         the subject stayed the creator's account, bound at creation, while
         the credential moved on to the principal token, and IAM answered

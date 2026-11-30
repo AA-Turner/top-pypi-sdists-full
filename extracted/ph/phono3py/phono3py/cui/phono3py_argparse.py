@@ -509,6 +509,18 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
         help="Isotope scattering lifetime",
     )
     parser.add_argument(
+        "--isotope-two-sided-weights",
+        dest="use_isotope_two_sided_weights",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Tetrahedron weights of isotope scattering are the mean of those "
+            "at the frequency points shifted by -1e-12 and +1e-12 THz, so "
+            "that they do not depend on rounding errors of the frequencies "
+            "(default: off)"
+        ),
+    )
+    parser.add_argument(
         "--jdos",
         dest="is_joint_dos",
         action="store_true",
@@ -911,6 +923,17 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
         help="Disable taking average in fc3-r2q transformation around three atoms",
     )
     parser.add_argument(
+        "--v5",
+        dest="v5",
+        action="store_true",
+        default=None,
+        help=(
+            "Turn on the options that will be on by default in v5.0, which "
+            "are listed in the documentation of --v5. Each of these options "
+            "given explicitly takes precedence"
+        ),
+    )
+    parser.add_argument(
         "--wgp",
         "--write-grid-points",
         dest="write_grid_points",
@@ -1159,6 +1182,7 @@ class Phono3pyMockArgs:
     is_fc3_r0_average: bool | None = None
     is_full_fc: bool | None = None
     is_isotope: bool | None = None
+    use_isotope_two_sided_weights: bool | None = None
     is_N_U: bool | None = None
     is_lbte: bool | None = None
     mesh_numbers: Sequence[str] | None = None
@@ -1179,6 +1203,7 @@ class Phono3pyMockArgs:
     use_pypolymlp: bool | None = None
     use_rust: bool | None = None  # REMOVE-AT-V5
     use_legacy_backend: bool | None = None
+    v5: bool | None = None
     write_collision: bool | None = None
     write_gamma: bool | None = None
     write_gamma_detail: bool | None = None
